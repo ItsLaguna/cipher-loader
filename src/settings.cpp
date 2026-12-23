@@ -1,0 +1,45 @@
+// cipher\settings.ini, plain "key = value" lines.
+#include "common.h"
+Settings g_set;
+void settings_load()
+{
+    FILE *f = _wfopen((g_home + L"\\settings.ini").c_str(), L"rb"); if (!f) return;
+    char l[600], k[64], v[160];
+    while (fgets(l, sizeof l, f)) {
+        if (!strncmp(l, "open:", 5)) { std::string o = l + 5; size_t e = o.rfind(" = "); if (e != std::string::npos) g_set.open[o.substr(0, e)] = atoi(o.c_str() + e + 3) != 0; continue; }
+        if (sscanf(l, " %63[a-z_] = %159[^\r\n]", k, v) != 2) continue;
+        float fv = (float)atof(v); int iv = atoi(v); std::string s = k;
+        if (s == "theme") g_set.theme = iv; else if (s == "pad_combo") g_set.pad_combo = iv; else if (s == "block_input") g_set.block_input = iv != 0; else if (s == "trace_log") g_set.trace_log = iv != 0; else if (s == "toast_seconds") g_set.toast_seconds = fv;
+        else if (s == "ui_scale") g_set.ui_scale = fv; else if (s == "font") g_set.font = iv;
+        else if (s == "opacity") g_set.opacity = fv; else if (s == "rounding") g_set.rounding = fv;
+        else if (s == "custom_accent") g_set.custom_accent = iv != 0;
+        else if (s == "accent") sscanf(v, "%f %f %f %f", &g_set.accent[0], &g_set.accent[1], &g_set.accent[2], &g_set.accent[3]);
+        else if (s == "toggle_key") g_set.toggle_key = iv; else if (s == "pad_game") g_set.pad_game = iv != 0; else if (s == "live_textures") g_set.live_textures = iv != 0; else if (s == "hide_swaps") g_set.hide_swaps = iv != 0; else if (s == "pad_toggle") g_set.pad_toggle = iv != 0;
+        else if (s == "toast") g_set.toast = iv != 0; else if (s == "new_mods_enabled") g_set.new_mods_enabled = iv != 0;
+        else if (s == "show_activity") g_set.show_activity = iv != 0;
+        else if (s == "feed_height") g_set.feed_height = fv; else if (s == "detail_width") g_set.detail_width = fv;
+    }
+    fclose(f);
+    // Keep values sane if the file was edited by hand.
+    if (!(g_set.ui_scale >= 0.5f && g_set.ui_scale <= 3)) g_set.ui_scale = 1;
+    if (!(g_set.opacity >= 0.2f && g_set.opacity <= 1)) g_set.opacity = 0.94f;
+    if (!(g_set.rounding >= 0 && g_set.rounding <= 12)) g_set.rounding = 6;
+    if (g_set.font < 0 || g_set.font > 2) g_set.font = 0;
+    if (g_set.theme < 0 || g_set.theme > 2) g_set.theme = 0;
+    if (!(g_set.toast_seconds >= 2 && g_set.toast_seconds <= 20)) g_set.toast_seconds = 8;
+    if (g_set.pad_combo <= 0 || g_set.pad_combo > 0xffff) g_set.pad_combo = 0x30;
+    if (g_set.toggle_key <= 0 || g_set.toggle_key > 0xfe) g_set.toggle_key = VK_F9;
+    if (!(g_set.feed_height >= 40 && g_set.feed_height <= 2000)) g_set.feed_height = 130;
+    if (!(g_set.detail_width >= 200 && g_set.detail_width <= 4000)) g_set.detail_width = 340;
+    for (float &c : g_set.accent) if (!(c >= 0 && c <= 1)) c = 1;
+}
+void settings_save()
+{
+    FILE *f = _wfopen((g_home + L"\\settings.ini").c_str(), L"wb"); if (!f) return;
+    fprintf(f, "ui_scale = %g\nfont = %d\nopacity = %g\nrounding = %g\ncustom_accent = %d\naccent = %g %g %g %g\ntoggle_key = %d\npad_toggle = %d\npad_game = %d\nlive_textures = %d\nhide_swaps = %d\ntoast = %d\nnew_mods_enabled = %d\nshow_activity = %d\nfeed_height = %g\ndetail_width = %g\n",
+        g_set.ui_scale, g_set.font, g_set.opacity, g_set.rounding, g_set.custom_accent, g_set.accent[0], g_set.accent[1], g_set.accent[2], g_set.accent[3],
+        g_set.toggle_key, g_set.pad_toggle, g_set.pad_game, g_set.live_textures, g_set.hide_swaps, g_set.toast, g_set.new_mods_enabled, g_set.show_activity, g_set.feed_height, g_set.detail_width);
+    fprintf(f, "theme = %d\npad_combo = %d\nblock_input = %d\ntrace_log = %d\ntoast_seconds = %g\n", g_set.theme, g_set.pad_combo, g_set.block_input, g_set.trace_log, g_set.toast_seconds);
+    for (auto &o : g_set.open) fprintf(f, "open:%s = %d\n", o.first.c_str(), o.second);
+    fclose(f);
+}
