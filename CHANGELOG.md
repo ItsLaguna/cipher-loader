@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.11.1
+
+- **New:** an **Infinite Heaven** tab with all of its options, in Cipher's own window. Tick boxes, sliders and lists instead of one line at a time, with a search, help on every option, and a button that puts it back to its default.
+- Options of Infinite Heaven's add-ons are in there too.
+- **New:** move mods, separators and folders with the controller. Hold **A** (Cross) on one and press up or down. Let go to leave it there, or press **B** (Circle) to put it back.
+- Fixed the controller going from the tabs straight to the recent activity, past the list of mods, once there was enough in the recent activity to scroll.
+
 ## 0.10.3
 
 - **New:** go back to the game while Cipher's window stays open, by clicking in the game or with a second controller shortcut (L3 + R3, can be changed). Mouse, keyboard and controller then work in the game again. The same shortcut or the open/close key lets you use the window again.

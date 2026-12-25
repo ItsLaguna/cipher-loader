@@ -1,6 +1,6 @@
 # Cipher documentation
 
-This document covers Cipher 0.10.3.
+This document covers Cipher 0.11.0.
 
 - [Overview](#overview)
 - [Folders and files](#folders-and-files)
@@ -9,6 +9,7 @@ This document covers Cipher 0.10.3.
 - [Conflicts and merging](#conflicts-and-merging)
 - [What changes while you play](#what-changes-while-you-play)
 - [Scripts through Infinite Heaven](#scripts-through-infinite-heaven)
+- [Infinite Heaven's options](#infinite-heavens-options)
 - [Looks](#looks)
 - [Files in the game folder](#files-in-the-game-folder)
 - [Infinite Heaven, IHHook and Zeta](#infinite-heaven-ihhook-and-zeta)
@@ -44,6 +45,7 @@ Everything is in a `cipher` folder next to `mgsvtpp.exe`:
 | `old/` | Replaced files and deleted `.mgsv` mods, emptied when the game starts |
 | `deleted/` | Mod folders you deleted in the window. Cipher never empties it |
 | `live/`, `live.txt`, `live_ok.txt`, `live_busy.txt` | Scripts being handed to Infinite Heaven, see [Scripts through Infinite Heaven](#scripts-through-infinite-heaven) |
+| `ih_ask.txt`, `ih_say.txt` | Cipher and Infinite Heaven talking about its options, see [Infinite Heaven's options](#infinite-heavens-options) |
 | `look.tmp` | Only there while a look is loading, see [Looks](#looks) |
 | `incoming/` | Mods being added. Usually not there |
 | `imgui.ini` | Size and position of the window |
@@ -59,6 +61,7 @@ Open it with **F9**, or **Back + Start** on a controller. Both can be changed in
 The top of the list has the highest priority. New mods are added at the top.
 
 - **Move a mod** by dragging it onto another row. A line shows where it will go. Drop it on a folder to put it inside, or on the bar under the list to take it out.
+- **Move with a controller** by holding **A** (Cross) on a mod, separator or folder and pressing up or down. Let go to leave it there, or press **B** (Circle) while still holding to put it back. A mod goes into the open folders it meets and out again at the other end. A separator takes everything under it along, and a folder stays in the folder it is in.
 - **Select several** by holding Ctrl or Shift while clicking, then drag one of them to move them all.
 - **Right-click** a mod, folder or separator for more: rename, move, add separators, and so on. A given name is only used in the list, the file keeps its own.
 - **Folders** can hold other folders. With **Only one mod at a time**, turning on a mod in the folder turns the others in it off. This is good for different versions of the same thing.
@@ -151,6 +154,23 @@ Cipher adds a small add-on of its own, `mod/modules/CipherLive.lua`, and takes i
 Staff tables are tried out first, without reaching the game. If the script has an error, or does anything besides filling in those tables, it isn't used live and the mod asks for a restart.
 
 **If the game closes while a script is being loaded,** `live_busy.txt` is left behind. Cipher then doesn't change scripts live until the start after that, so a broken script can't stop the game from starting again and again.
+
+## Infinite Heaven's options
+
+With Infinite Heaven on, the **Infinite Heaven** tab shows its whole menu, including the options of its add-ons. Anything you change is applied and saved by Infinite Heaven itself, as if you had used its own menu, which keeps working as well.
+
+- Its menus are different during missions, in the Aerial Command Center (ACC), in cutscenes and on the title screen. The tab shows the ones for where you are, and changes by itself.
+- **Search options** looks in the names and the help of all of them.
+- Hover over an option for its help and default. Options that you changed are in another colour and have a **Default** button.
+- Right-click a menu to put the options in it back to their defaults.
+- **Use** next to an option does what it says with the setting shown. Other actions, such as **Warp to latest marker**, are buttons.
+- Hold Ctrl and click a slider to type a number.
+
+**The free camera** is in **Cam - AroundCam - FreeCam**: set **AroundCam mode** to Free cam. To move it, turn on **Adjust-cam [Mode]** and go [back to the game](#the-window).
+
+While the game loads there is nothing to show, and it isn't available online.
+
+How it works: Infinite Heaven's scripts run inside the game, so Cipher asks the add-on it puts in (see [How it is done](#how-it-is-done)) through `cipher/ih_ask.txt`, and it answers in `cipher/ih_say.txt`. This only happens while the tab is shown.
 
 ## Looks
 
@@ -304,6 +324,7 @@ IHHook changes some of the same functions. The two are made to work side by side
 | `gamedir.cpp` | Files in the game folder, `snakebite.xml`, conflicts, Zeta's menu, scripts through Infinite Heaven |
 | `updates.cpp` | Looking for new versions of Cipher and the mods |
 | `live.cpp` | Swapping textures the game has loaded |
+| `ihmenu.cpp` | Infinite Heaven's options: asking for them and changing them |
 | `player.cpp` | Loading the player's character again when its files change |
 | `look.cpp` | Looks |
 | `points.cpp` | Adding the points that weapons and gear hang from to models without them |

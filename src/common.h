@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.10.3"
+#define CIPHER_VERSION "0.11.1"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -150,6 +150,21 @@ struct UpdateState { int state = UP_IDLE; bool checked = false; std::string msg;
 UpdateState updates_state();
 void updates_check(); // both on a thread of their own
 void updates_apply(); void updates_tidy(); // Cipher itself
+
+// ---- Infinite Heaven's menu, see ihmenu.cpp ----
+struct IhOption {
+    std::string ref, name, help, text, flags; // text: what the setting is called now, if Infinite Heaven works that out itself
+    char kind = 0;                            // M a menu, C something to do, V a value
+    double v = 0, min = 0, max = 0, step = 1, def = 0; std::vector<std::string> names;
+    bool has(char f) const { return flags.find(f) != std::string::npos; } // a: can be used, s: saved, f: not whole, n: may go past its limits, p: percent, m: closes the menu
+};
+struct IhMenu { std::string ref, name, help; std::vector<IhOption> items; };
+struct IhState { bool all = false; std::string top, why, error; std::map<std::string, IhMenu> menus; }; // all: every menu under top is here, why: there is nothing to show
+bool gamedir_bridge(); // is Infinite Heaven on, and did it get Cipher's add-on?
+std::shared_ptr<const IhState> ih_state();
+void ih_look(const std::vector<std::string> &menus); // every frame that the tab is shown: these are open
+void ih_do(const std::string &what, const std::string &ref, double v = 0); // set, reset, act, run, resetmenu
+bool ih_pending(const std::string &ref, double *v); // a change that Infinite Heaven has not confirmed yet
 int version_cmp(const std::string &a, const std::string &b); // <0, 0, >0
 int nexus_page(const std::string &site);
 int mod_page(const Mod &m); // the one set by hand, or the one its file names. 0: none

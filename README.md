@@ -26,13 +26,14 @@ Why name it "Cipher"? Besides the obvious nod to the game, [a cipher](https://di
 - **In-game window** (F9, or Back + Start on a controller): turn mods on and off, order them, rename them, delete them, and group them in folders and separators. Several can be selected and moved at once.
 - **Changes apply while you play:** textures change on the spot, and your character's model is loaded again when a mod for it changes. Most other files change when you go to another area.
 - **Scripts without a restart:** with Infinite Heaven installed, its add-ons, Zeta mods, camera mods and staff mods can be turned on and off while you play. See [Scripts through Infinite Heaven](docs/cipher.md#scripts-through-infinite-heaven).
+- **Infinite Heaven's options in Cipher's window:** search, sliders, lists and tick boxes, with help on every option. Works with a controller too.
 - **Looks:** wear one outfit and show another. The one you selected keeps its stats. Ocelot, Quiet and the hospital patient are in there too.
 - **Packs are merged:** when several mods change different files in the same `.fpk` or `.fpkd`, all of them work together.
 - **Conflicts:** see which mods change the same file and which one wins. Move a mod up to let it win, or set it to **Always win**.
 - **IHHook, Infinite Heaven and Zeta support:** files they need in the game folder are put there and taken out again for you, and your changed settings are kept.
 - **Zeta's menu:** the mods in Cipher show up in it, where they can be turned on and off and moved.
 - **Updates:** Cipher can update itself, and tells you when a mod has a new version on Nexus Mods. Both only when you ask for it.
-- **Controller support** in the window, with a shortcut you can change.
+- **Controller support** in the window, including moving mods in the list, with a shortcut you can change.
 - **Themes, fonts, size, opacity and your own colours**, a list of recent activity, and a button that restarts the game.
 
 ## Installing

@@ -461,12 +461,126 @@ local function look(checks,time)
   if not ok then said[#said+1]="! Cipher" log("could not apply: "..tostring(err)) end
   write("live_ok.txt",want.n.."\n"..table.concat(said,"\n").."\n")
 end
+-- ---- Infinite Heaven's menu in Cipher's window ----
+-- Cipher asks in ih_ask.txt, the answer goes to ih_say.txt. Options are read, changed and run with the functions
+-- that the menu itself uses, so what they do and how they are saved stays the same.
+local menu={}
+local skip={["InfMenuCommands.GoBackItem"]=1,["InfMenuCommands.GoBackTopItem"]=1,["InfMenuCommands.MenuOffItem"]=1,["InfMenuCommands.ResetSettingsItem"]=1,["InfMenuCommands.GeneralHelpItem"]=1,
+  ["InfMenuDefs.searchMenu"]=1,["InfMgsvToExt.TakeFocus"]=1,["Ivars.searchItem"]=1}
+local function clean(s) return (tostring(s or ""):gsub("[\\\t\n\r\30\31]",{["\\"]="\\\\",["\t"]=" ",["\n"]="\\n",["\r"]="",["\30"]="",["\31"]=""})) end
+local function call(f,...) if type(f)~="function" then return nil end local ok,r=pcall(f,...) if ok then return r end end
+local function root(checks) -- the menu that Infinite Heaven would open right now
+  if not checks or not checks.missionCanStart or (TppScriptVars and TppScriptVars.IsSavingOrLoading and TppScriptVars.IsSavingOrLoading()) then return nil,"wait" end
+  if call(IvarProc.IsOnlineMission,vars.missionCode) then return nil,"online" end
+  local d=InfMenuDefs
+  if checks.inDemo then return "inDemoMenu" elseif InfMain.isAtTitle then return "titleMenu" elseif not checks.inGame then return nil,"wait" elseif checks.inSafeSpace then return "safeSpaceMenu" end
+  return "inMissionMenu"
+end
+local function item(ref) if skip[ref] then return nil end return call(InfMenu.GetOptionFromRef,ref) end
+local function text_for(o,v) local s=call(InfMenu.GetSettingText,o,v) return s and tostring(s) or "" end
+local function bounds(o) local ok,a,b=pcall(IvarProc.GetRange,o) if not ok or type(a)~="number" or type(b)~="number" then return 0,0 end return a,b end
+local function names_of(o,a,b,all) -- what the settings are called, if they have names
+  if o.isFloat or b<a or b-a>600 then return "" end
+  local r={}
+  if type(o.GetSettingText)=="function" then
+    if not all then return "" end
+    for v=a,b do r[#r+1]=clean(text_for(o,v)) end
+    local plain=true for i,s in ipairs(r) do if s~=tostring(a+i-1) then plain=false break end end
+    if plain then return "" end
+  elseif o.settingNames then
+    local list=o.settingNames
+    if type(list)=="string" then list=call(InfLangProc.LangTable,list) end
+    if type(list)~="table" then return "" end
+    for v=a,b do r[#r+1]=clean(list[v+1] or v) end
+  end
+  return table.concat(r,"\31")
+end
+local function title(o,name) return clean(o.description or call(InfLangProc.LangString,o.name or name) or name) end
+local function help(o,name) return clean(call(InfLangProc.LangStringHelp,o.name or name)) end
+local function tell_menu(ref,m,out,all) -- all: this menu is being looked at
+  out[#out+1]="m\t"..ref.."\t"..title(m,ref).."\t"..help(m,ref)
+  for _,r in ipairs(m.options) do
+    local o=type(r)=="string" and item(r)
+    if o and o.name then
+      if o.options then out[#out+1]="o\t"..r.."\tM\t0\t0\t0\t0\t0\t\t\t\t"..title(o,r).."\t"..help(o,r)
+      elseif o.optionType=="COMMAND" then out[#out+1]="o\t"..r.."\tC\t0\t0\t0\t0\t0\t"..(o.isMenuOff and "m" or "").."\t\t\t"..title(o,r).."\t"..help(o,r)
+      elseif ivars[o.name]~=nil then
+        if all and type(o.OnSelect)=="function" and not menu.seen[r] then menu.seen[r]=true pcall(o.OnSelect,o,ivars[o.name]) end
+        local a,b=bounds(o)
+        local v=ivars[o.name]
+        if type(v)=="number" then
+          local flags=(o.OnActivate and "a" or "")..(o.isFloat and "f" or "")..(o.save and "s" or "")..(o.isPercent and "p" or "")..(o.noBounds and "n" or "")..(o.isMode and "g" or "")
+          out[#out+1]=table.concat({"o",r,"V",tostring(v),tostring(a),tostring(b),tostring(o.range and o.range.increment or 1),tostring(o.default or 0),flags,names_of(o,a,b,all),type(o.GetSettingText)=="function" and clean(text_for(o,v)) or "",title(o,r),help(o,r)},"\t")
+        end
+      end
+    end
+  end
+end
+local function find_menu(ref) local m=call(InfCore.GetStringRef,ref) if type(m)=="table" and m.options then return m end end
+local function tell_all(ref,out,done)
+  if done[ref] or skip[ref] then return end
+  done[ref]=true
+  local m=find_menu(ref)
+  if not m then return end
+  tell_menu(ref,m,out,false)
+  for _,r in ipairs(m.options) do if type(r)=="string" and not skip[r] then local o=call(InfCore.GetStringRef,r) if type(o)=="table" and o.options then tell_all(r,out,done) end end end
+end
+local function change(o,v)
+  local a,b=bounds(o)
+  if not o.noBounds then if v<a then v=a elseif v>b then v=b end end
+  IvarProc.SetSetting(o,v)
+end
+local function answer(checks,time)
+  local text=text_of("ih_ask.txt")
+  local n=text and text:match("^(%d+)\n")
+  if not n or not text:find("\n%.\n?$") then return end
+  if n==menu.n then return end
+  menu.n=n menu.asked=time
+  local top,why=root(checks)
+  local out={n.." "..(top and "InfMenuDefs."..top or "-"..why)}
+  if top then
+    if menu.top~=top then menu.top=top menu.seen={} end
+    for what,ref,value in text:gmatch("\n(%a+) ?(%S*) ?(%S*)") do
+      local ok,err=true,nil
+      if what=="tree" then ok,err=pcall(tell_all,"InfMenuDefs."..top,out,{})
+      elseif what=="open" then menu.seen={}
+      elseif what=="menu" then local m=find_menu(ref) if m then ok,err=pcall(tell_menu,ref,m,out,true) end
+      elseif what=="resetmenu" then
+        local m=find_menu(ref)
+        if m then for _,r in ipairs(m.options) do local o=item(r) if o and o.save and not o.options and ivars[o.name]~=o.default then ok,err=pcall(IvarProc.SetSetting,o,o.default) end end menu.changed=time menu.seen={} end
+      else
+        local o=item(ref)
+        if not o then ok,err=false,"not found"
+        elseif what=="set" and tonumber(value) then ok,err=pcall(change,o,tonumber(value)) menu.changed=time menu.seen={}
+        elseif what=="reset" then ok,err=pcall(IvarProc.SetSetting,o,o.default) menu.changed=time menu.seen={}
+        elseif what=="act" then ok,err=pcall(o.OnActivate,o,ivars[o.name]) menu.changed=time menu.seen={}
+)LUA"
+    R"LUA(        elseif what=="run" then ok,err=pcall(IvarProc.SetSetting,o,ivars[o.name]==1 and 0 or 1) menu.changed=time menu.seen={} end
+        log("menu: "..what.." "..ref.." "..value)
+      end
+      if not ok then out[#out+1]="e\t"..clean(ref).."\t"..clean(err) log("menu: "..what.." "..ref..": "..tostring(err)) end
+    end
+  end
+  out[#out+1]=".\n"
+  write("ih_say.txt",table.concat(out,"\n"))
+end
+local function menu_update(checks,time)
+  if menu.changed and (time-menu.changed>1 or time<menu.changed) then -- as when its menu is closed: this saves, and starts the camera or warp mode
+    menu.changed=nil
+    if not InfMenu.menuOn then local ok,err=pcall(InfMain.OnMenuClose,false) if not ok then log("menu: "..tostring(err)) end end
+  end
+  local rate=menu.asked and time-menu.asked<4 and time>=menu.asked and .1 or 1 -- quick only while it is being used
+  if menu.next and time<menu.next and menu.next-time<=1 then return end
+  menu.next=time+rate
+  answer(checks,time)
+end
 function this.Update(checks,time)
   if not nextTime or time>=nextTime or nextTime-time>5 then
     nextTime=time+1
     local ok,err=pcall(look,checks,time)
     if not ok then log(tostring(err)) end
   end
+  if InfMenu and InfMenuDefs and IvarProc and ivars then local ok,err=pcall(menu_update,checks,time) if not ok then log("menu: "..tostring(err)) end end
   forward("Update")
 end
 function this.OnAllocate(...) forward("OnAllocate",...) end
@@ -506,11 +620,12 @@ static void table_live(const std::vector<ModP> &on, const Index &x, Live *w) // 
     else if (write_file(g_home + L"\\live\\" TABLE L".lua", b, n)) { w->table = c; s_table_from = is; s_table_asked = s_asked + 1; }
     free(b);
 }
+bool gamedir_bridge() { return s_bridge; }
 static void write_live(const std::vector<ModP> &on, const std::unordered_map<std::string, ModFile> &ih_own, const std::map<std::string, std::pair<std::string, uint32_t>> &files, bool start, const Index &x, GameDir &g)
 {
     bool ih = false; for (auto &m : on) ih |= m->is_ih;
     std::wstring me = root() + L"mod\\modules\\CipherLive.lua"; if (start) {
-        s_bridge = ih; std::wstring busy = g_home + L"\\live_busy.txt"; DeleteFileW((g_home + L"\\live.lua").c_str()); DeleteFileW((g_home + L"\\live.txt").c_str()); DeleteFileW((g_home + L"\\live_ok.txt").c_str());
+        s_bridge = ih; std::wstring busy = g_home + L"\\live_busy.txt"; DeleteFileW((g_home + L"\\live.lua").c_str()); DeleteFileW((g_home + L"\\live.txt").c_str()); DeleteFileW((g_home + L"\\live_ok.txt").c_str()); DeleteFileW((g_home + L"\\ih_ask.txt").c_str()); DeleteFileW((g_home + L"\\ih_say.txt").c_str());
         if (there(busy)) { DeleteFileW(busy.c_str()); if (s_bridge) { s_bridge = false; feed("! The game closed while scripts were being loaded, so this time they only change with a restart"); } }
         if (s_bridge) write_file(me, BRIDGE, sizeof BRIDGE - 1); else if (there(me)) DeleteFileW(me.c_str()); }
     if (!s_bridge) return;

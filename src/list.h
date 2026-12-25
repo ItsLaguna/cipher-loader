@@ -48,3 +48,41 @@ static inline void move_mods(ModList &l, const ModList &group, const ModP &next_
     for (auto &m : part) m->folder = folder;
     rest.insert(rest.begin() + to, part.begin(), part.end()); l.swap(rest);
 }
+// One step up or down with the controller. A mod goes into the folders it meets when they are open, and
+// out of its own at either end. Sections change places with the next one, folders with the next thing in
+// the same folder. False when there is nowhere to go.
+static inline std::string outer(const std::string &f) { size_t p = f.rfind('/'); return p == std::string::npos ? "" : f.substr(0, p); }
+static inline std::string inner(const std::string &f, const std::string &F) { return f.substr(0, f.find('/', F.empty() ? 0 : F.size() + 1)); } // the folder in F that f is in
+template <class Open> static inline bool step_mod(ModList &l, const ModP &m, int dir, Open open)
+{
+    int n = (int)l.size(), i = index_of(l, m), j = i + dir; if (i < 0) return false;
+    const std::string F = m->folder; while (j >= 0 && j < n && l[j]->folder == F && placeholder(*l[j])) j += dir;
+    bool past = false; // does it go to the other side of j, or stop in front of it?
+    if (j < 0 || j >= n || !in_folder(l[j]->folder, F)) { if (F.empty()) return false; m->folder = outer(F); }
+    else if (l[j]->folder == F) past = true;
+    else { std::string sub = inner(l[j]->folder, F); if (open(sub)) m->folder = sub; else while (j >= 0 && j < n && in_folder(l[j]->folder, sub)) j += dir; }
+    l.erase(l.begin() + i); l.insert(l.begin() + (past ? j : dir > 0 ? j - 1 : j + 1), m); return true;
+}
+static inline bool step_section(ModList &l, const ModP &sep, int dir)
+{
+    int a = index_of(l, sep); if (a < 0) return false;
+    const std::string F = sep->folder; int k = dir > 0 ? section_end(l, a, F) : a - 1;
+    if (dir < 0) while (k >= 0 && in_folder(l[k]->folder, F) && !is_title(*l[k], F)) k--;
+    if (k < 0 || k >= (int)l.size() || !is_title(*l[k], F)) return false;
+    ModP next = l[k]; move_section(l, sep, next, dir > 0, F); return true;
+}
+static inline bool step_folder(ModList &l, const std::string &P, int dir)
+{
+    int n = (int)l.size(), a = 0; while (a < n && !in_folder(l[a]->folder, P)) a++;
+    int b = a; while (b < n && in_folder(l[b]->folder, P)) b++;
+    if (P.empty() || a == b) return false;
+    const std::string F = outer(P); int j = dir > 0 ? b : a - 1; while (j >= 0 && j < n && l[j]->folder == F && placeholder(*l[j])) j += dir;
+    if (j < 0 || j >= n || !in_folder(l[j]->folder, F)) return false;
+    if (l[j]->folder == F) j += dir; else { std::string sub = inner(l[j]->folder, F); while (j >= 0 && j < n && in_folder(l[j]->folder, sub)) j += dir; }
+    if (dir > 0) std::rotate(l.begin() + a, l.begin() + b, l.begin() + j); else std::rotate(l.begin() + j + 1, l.begin() + a, l.begin() + b);
+    return true;
+}
+template <class Show> static inline void show_row(const ModList &l, int i, std::string F, Show show) // calls show for every separator that the row at i, in folder F, is under
+{
+    for (int k = i - 1;; F = outer(F)) { while (k >= 0 && in_folder(l[k]->folder, F) && !is_title(*l[k], F)) k--; if (k >= 0 && is_title(*l[k], F)) show(l[k]); while (k >= 0 && in_folder(l[k]->folder, F)) k--; if (F.empty()) return; }
+}
