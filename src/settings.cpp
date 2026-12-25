@@ -1,15 +1,24 @@
 // cipher\settings.ini, plain "key = value" lines.
 #include "common.h"
 Settings g_set;
+static std::mutex s_mtx, s_file; static std::map<std::string, std::string> s_pages; // s_mtx guards s_pages, s_file the file
+std::string page_version(const std::string &mod) { std::lock_guard<std::mutex> lk(s_mtx); auto i = s_pages.find(mod); return i == s_pages.end() ? "" : i->second; }
+void page_version_set(const std::string &mod, const std::string &v)
+{
+    { std::lock_guard<std::mutex> lk(s_mtx); auto i = s_pages.find(mod); if (v.empty() ? i == s_pages.end() : i != s_pages.end() && i->second == v) return; if (v.empty()) s_pages.erase(i); else s_pages[mod] = v; }
+    settings_save();
+}
 void settings_load()
 {
     FILE *f = _wfopen((g_home + L"\\settings.ini").c_str(), L"rb"); if (!f) return;
     char l[600], k[64], v[160];
     while (fgets(l, sizeof l, f)) {
         if (!strncmp(l, "open:", 5)) { std::string o = l + 5; size_t e = o.rfind(" = "); if (e != std::string::npos) g_set.open[o.substr(0, e)] = atoi(o.c_str() + e + 3) != 0; continue; }
+        if (!strncmp(l, "ignore:", 7)) { std::string o = l + 7; while (!o.empty() && (o.back() == '\n' || o.back() == '\r')) o.pop_back(); size_t e = o.rfind(" = "); if (e != std::string::npos) g_set.ignored[o.substr(0, e)] = o.substr(e + 3); continue; }
+        if (!strncmp(l, "page:", 5)) { std::string o = l + 5; while (!o.empty() && (o.back() == '\n' || o.back() == '\r')) o.pop_back(); size_t e = o.rfind(" = "); if (e != std::string::npos) s_pages[o.substr(0, e)] = o.substr(e + 3); continue; }
         if (sscanf(l, " %63[a-z_] = %159[^\r\n]", k, v) != 2) continue;
         float fv = (float)atof(v); int iv = atoi(v); std::string s = k;
-        if (s == "theme") g_set.theme = iv; else if (s == "pad_combo") g_set.pad_combo = iv; else if (s == "block_input") g_set.block_input = iv != 0; else if (s == "trace_log") g_set.trace_log = iv != 0; else if (s == "toast_seconds") g_set.toast_seconds = fv;
+        if (s == "update_check") g_set.update_check = iv != 0; else if (s == "theme") g_set.theme = iv; else if (s == "pad_combo") g_set.pad_combo = iv; else if (s == "block_input") g_set.block_input = iv != 0; else if (s == "trace_log") g_set.trace_log = iv != 0; else if (s == "toast_seconds") g_set.toast_seconds = fv;
         else if (s == "ui_scale") g_set.ui_scale = fv; else if (s == "font") g_set.font = iv;
         else if (s == "opacity") g_set.opacity = fv; else if (s == "rounding") g_set.rounding = fv;
         else if (s == "custom_accent") g_set.custom_accent = iv != 0;
@@ -35,11 +44,15 @@ void settings_load()
 }
 void settings_save()
 {
+    std::lock_guard<std::mutex> one(s_file);
     FILE *f = _wfopen((g_home + L"\\settings.ini").c_str(), L"wb"); if (!f) return;
     fprintf(f, "ui_scale = %g\nfont = %d\nopacity = %g\nrounding = %g\ncustom_accent = %d\naccent = %g %g %g %g\ntoggle_key = %d\npad_toggle = %d\npad_game = %d\nlive_textures = %d\nhide_swaps = %d\ntoast = %d\nnew_mods_enabled = %d\nshow_activity = %d\nfeed_height = %g\ndetail_width = %g\n",
         g_set.ui_scale, g_set.font, g_set.opacity, g_set.rounding, g_set.custom_accent, g_set.accent[0], g_set.accent[1], g_set.accent[2], g_set.accent[3],
         g_set.toggle_key, g_set.pad_toggle, g_set.pad_game, g_set.live_textures, g_set.hide_swaps, g_set.toast, g_set.new_mods_enabled, g_set.show_activity, g_set.feed_height, g_set.detail_width);
     fprintf(f, "theme = %d\npad_combo = %d\nblock_input = %d\ntrace_log = %d\ntoast_seconds = %g\n", g_set.theme, g_set.pad_combo, g_set.block_input, g_set.trace_log, g_set.toast_seconds);
+    fprintf(f, "update_check = %d\n", g_set.update_check);
+    for (auto &o : g_set.ignored) fprintf(f, "ignore:%s = %s\n", o.first.c_str(), o.second.c_str());
+    { std::lock_guard<std::mutex> lk(s_mtx); for (auto &o : s_pages) fprintf(f, "page:%s = %s\n", o.first.c_str(), o.second.c_str()); }
     for (auto &o : g_set.open) fprintf(f, "open:%s = %d\n", o.first.c_str(), o.second);
     fclose(f);
 }

@@ -1,0 +1,58 @@
+# Builds and publishes a release whenever main has a version (CIPHER_VERSION in src/common.h) that
+# has no release yet. Pushes that don't change the version do nothing.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the version
+        id: ver
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(sed -n 's/^#define CIPHER_VERSION "\(.*\)"/\1/p' src/common.h)
+          echo "version $v"
+          echo "v=$v" >> "$GITHUB_OUTPUT"
+          if gh release view "v$v" >/dev/null 2>&1; then echo "v$v is already released, nothing to do"; echo "skip=1" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Install the Windows compiler
+        if: steps.ver.outputs.skip != '1'
+        timeout-minutes: 12
+        run: |
+          # the package servers sometimes stop answering: give up on a try after 3 minutes and start again
+          for i in 1 2 3; do
+            if sudo timeout -k 10 180 sh -c 'apt-get update && apt-get install -y g++-mingw-w64-x86-64 libz-mingw-w64-dev'; then exit 0; fi
+            echo "try $i failed"
+            sudo dpkg --configure -a
+          done
+          exit 1
+
+      - name: Build
+        if: steps.ver.outputs.skip != '1'
+        run: |
+          make CXX=x86_64-w64-mingw32-g++-posix
+          mkdir dist
+          cp msacm32.dll dist/
+          (cd dist && sha256sum msacm32.dll > SHA256SUMS.txt)
+          # the notes are this version's part of CHANGELOG.md
+          awk -v v="## ${{ steps.ver.outputs.v }}" '$0 == v { on = 1; next } /^## / { on = 0 } on' CHANGELOG.md > notes.md
+          printf '\n**Installing:** put `msacm32.dll` next to `mgsvtpp.exe`. On Linux, set the launch options to `WINEDLLOVERRIDES="msacm32=n,b" %%command%%`. The README has the rest.\n' >> notes.md
+
+      - name: Publish the release
+        if: steps.ver.outputs.skip != '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.ver.outputs.v }}" dist/* --target "$GITHUB_SHA" \
+            --title "Cipher ${{ steps.ver.outputs.v }}" --notes-file notes.md

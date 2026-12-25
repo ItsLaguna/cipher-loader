@@ -122,7 +122,7 @@ static void apply_look()
         o[ImGuiCol_Button] = c(.40f); o[ImGuiCol_ButtonHovered] = c(1); o[ImGuiCol_ButtonActive] = c(1, .85f); o[ImGuiCol_Header] = c(.31f); o[ImGuiCol_HeaderHovered] = c(.80f); o[ImGuiCol_HeaderActive] = c(1);
         o[ImGuiCol_CheckMark] = c(1); o[ImGuiCol_SliderGrab] = c(1, .9f); o[ImGuiCol_SliderGrabActive] = c(1); o[ImGuiCol_FrameBgHovered] = c(.40f); o[ImGuiCol_FrameBgActive] = c(.67f); o[ImGuiCol_TitleBgActive] = c(1, .5f);
         o[ImGuiCol_Tab] = c(.86f, .6f); o[ImGuiCol_TabHovered] = c(.80f); o[ImGuiCol_TabSelected] = c(1, .75f); o[ImGuiCol_TabSelectedOverline] = c(1); o[ImGuiCol_SeparatorHovered] = c(.78f); o[ImGuiCol_SeparatorActive] = c(1);
-        o[ImGuiCol_ResizeGrip] = c(.20f); o[ImGuiCol_ResizeGripHovered] = c(.67f); o[ImGuiCol_ResizeGripActive] = c(.95f); o[ImGuiCol_TextSelectedBg] = c(.35f);
+        o[ImGuiCol_ResizeGrip] = c(.20f); o[ImGuiCol_ResizeGripHovered] = c(.67f); o[ImGuiCol_ResizeGripActive] = c(.95f); o[ImGuiCol_TextSelectedBg] = c(.35f); o[ImGuiCol_TextLink] = c(1);
     }
     st.Colors[ImGuiCol_WindowBg].w = g_set.opacity; st.Colors[ImGuiCol_ModalWindowDimBg].w = 0; /* dialogs dim only Cipher's window */ st.WindowRounding = g_set.rounding; st.ChildRounding = st.FrameRounding = st.GrabRounding = st.PopupRounding = st.TabRounding = g_set.rounding * .5f;
     st.WindowPadding = ImVec2(12, 12); st.FramePadding = ImVec2(8, 4); st.ItemSpacing = ImVec2(9, 7); st.CellPadding = ImVec2(6, 4); st.ItemInnerSpacing = ImVec2(8, 4); st.ScrollbarSize = 13; st.ScaleAllSizes(s_scale);
@@ -141,6 +141,68 @@ static void help_circle(const char *text) // a small "?" in a circle that shows 
     ImFont *f = ImGui::GetFont(); float fs = ImGui::GetFontSize() * .85f; ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, 0, "?");
     dl->AddText(f, fs, ImVec2(floorf(c.x - ts.x * .5f + .5f), floorf(c.y - ts.y * .5f + fs * .06f + .5f)), col, "?"); tip(text);
 }
+
+// ---- updates ----
+static void open_url(const std::string &u) { if (!u.compare(0, 8, "https://") || !u.compare(0, 7, "http://")) ShellExecuteW(NULL, L"open", wide(u).c_str(), NULL, NULL, SW_SHOWNORMAL); }
+static size_t find_link(const std::string &s, size_t from, size_t *end) // the next web address in a text
+{
+    size_t a = std::min(s.find("http://", from), s.find("https://", from)); if (a == std::string::npos) return a;
+    size_t e = a; while (e < s.size() && (unsigned char)s[e] > 32 && !strchr("<>\"[]{}|", s[e])) e++;
+    while (e > a && (strchr(".,;:!?'*_", s[e - 1]) || (s[e - 1] == ')' && std::count(s.begin() + a, s.begin() + e, '(') < std::count(s.begin() + a, s.begin() + e, ')')))) e--; // the end of the sentence isn't part of it
+    *end = e; return a;
+}
+static void text_links(const std::string &t) // wrapped text in which web addresses can be clicked
+{
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(0, 0)); const float full = ImGui::GetContentRegionAvail().x, space = ImGui::CalcTextSize(" ").x; std::string plain; int id = 0;
+    auto flush = [&]() { if (plain.empty()) return; plain.pop_back(); if (plain.empty()) ImGui::NewLine(); else { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(plain.c_str()); ImGui::PopTextWrapPos(); } plain.clear(); };
+    for (size_t p = 0; p < t.size();) {
+        size_t nl = std::min(t.find('\n', p), t.size()), e = 0; std::string line = t.substr(p, nl - p); p = nl + 1;
+        if (find_link(line, 0, &e) == std::string::npos) { plain += line + "\n"; continue; }
+        flush(); float x = 0; size_t i = 0;
+        auto put_word = [&](const std::string &w, float before, const std::string *url) {
+            std::string rest = w; while (!rest.empty()) {
+                float n = ImGui::CalcTextSize(rest.c_str()).x; if (x > 0 && x + before + n > full) { x = 0; before = 0; }
+                size_t fit = rest.size(); if (n > full) { while (fit > 1 && ImGui::CalcTextSize(rest.c_str(), rest.c_str() + fit).x > full) fit--; while (fit > 1 && fit < rest.size() && ((unsigned char)rest[fit] & 0xc0) == 0x80) fit--; }
+                std::string part = rest.substr(0, fit); rest.erase(0, fit); if (x > 0) ImGui::SameLine(0, before); else before = 0;
+                if (url) { ImGui::PushID(id++); if (ImGui::TextLink(part.c_str())) open_url(*url); if (part != *url) tip(url->c_str()); ImGui::PopID(); } else ImGui::TextUnformatted(part.c_str());
+                x += before + ImGui::CalcTextSize(part.c_str()).x; before = 0;
+            }
+        };
+        while (i < line.size()) {
+            float before = 0; while (i < line.size() && line[i] == ' ') { before += space; i++; }
+            if (i >= line.size()) break;
+            size_t a = find_link(line, i, &e), w = std::min(line.find(' ', i), line.size());
+            if (a == i) { std::string u = line.substr(a, e - a); put_word(u, before, &u); i = e; } else { size_t end = std::min(a, w); put_word(line.substr(i, end - i), before, nullptr); i = end; }
+        }
+    }
+    flush(); ImGui::PopStyleVar(); ImGui::Dummy(ImVec2(0, 0));
+}
+static bool page_button(const char *label, const Mod &m, int *page) // asks for the mod's page. True when it was changed: a number, or 0 for the one its file names
+{
+    static char buf[300]; static bool wrong, again; bool done = false; int own = nexus_page(m.website);
+    if (ImGui::Button(label)) { buf[0] = 0; if (mod_page(m)) snprintf(buf, sizeof buf, "%s", nexus_url(mod_page(m)).c_str()); wrong = false; ImGui::OpenPopup("page"); }
+    tip("For when the mod's file names no page, or the wrong one.");
+    if (!ImGui::BeginPopup("page")) return false;
+    ImGui::TextUnformatted(m.shown().c_str()); ImGui::TextDisabled("The link of its page on Nexus Mods:"); if (ImGui::IsWindowAppearing() || again) ImGui::SetKeyboardFocusHere();
+    again = false; ImGui::SetNextItemWidth(430 * s_scale); bool go = ImGui::InputText("##link", buf, sizeof buf, ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+    ImGui::SameLine(); if (ImGui::Button("Paste")) { const char *c = ImGui::GetClipboardText(); snprintf(buf, sizeof buf, "%s", c ? c : ""); wrong = false; }
+    if (ImGui::Button("Save") || go) { int n = nexus_page(buf); if (n) { *page = n == own ? 0 : n; done = true; } else wrong = again = true; }
+    if (m.page) { ImGui::SameLine(); if (ImGui::Button(own ? "Use the one from its file" : "Forget it")) { *page = 0; done = true; } }
+    ImGui::SameLine(); if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    if (wrong) ImGui::TextColored(C_BAD, "That isn't the page of a mod for MGSV: The Phantom Pain.");
+    if (done) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup(); return done;
+}
+static void page_set(Mod &m, int page) { m.page = page; g_set.ignored.erase(m.id); if (page_version(m.id)[0] != '?') page_version_set(m.id, ""); mods_changed(); if (updates_state().checked) updates_check(); } // g_mods_mtx held
+static void open_page(int page) { ShellExecuteW(NULL, L"open", wide(nexus_url(page)).c_str(), NULL, NULL, SW_SHOWNORMAL); }
+static bool ignored(const UpdateItem &it) { auto i = g_set.ignored.find(it.id); return i != g_set.ignored.end() && i->second == it.next; }
+static std::string ver_key(const std::string &v, int page) { return v + "|" + std::to_string(page); }
+static int new_mods(const UpdateState &u, const std::map<std::string, std::string> &have, std::vector<const UpdateItem *> *out) // still as they were at the check, and not ignored
+{
+    int n = 0; for (auto &it : u.mods) { auto h = have.find(it.id); if (it.st != IT_NEWER || h == have.end() || h->second != ver_key(it.now, it.page) || ignored(it)) continue; n++; if (out) out->push_back(&it); }
+    return n;
+}
+static std::map<std::string, std::string> versions() { std::map<std::string, std::string> v; std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &m : g_mods) if (!m->sep) v[m->id] = ver_key(m->version, mod_page(*m)); return v; }
 
 // ---- mods tab ----
 struct Count { int loaded = 0, waiting = 0, lost = 0, failed = 0, applying = 0; bool dll_bad = false; std::string dll; };
@@ -281,11 +343,13 @@ static void sep_row(Mod &m, bool &save) // a title between two lines. A click hi
 }
 static void draw_list()
 {
+    static UpdateState up; static DWORD up_at; if (GetTickCount() - up_at > 500) { up_at = GetTickCount(); up = updates_state(); }
+    std::map<std::string, const UpdateItem *> newer; auto vs = versions(); { std::vector<const UpdateItem *> l; new_mods(up, vs, &l); for (auto i : l) newer[i->id] = i; }
     std::lock_guard<std::mutex> lk(g_mods_mtx); auto x = mods_index(); count_files(*x); bool changed = false, save = false; Later later;
     auto gd = gamedir_get(); bool ih = false; for (auto &m : g_mods) ih |= m->is_ih && m->enabled;
     float gap = 6 * s_scale, bar = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y * 3 + gap + 1;
     ImGui::BeginChild("rows", ImVec2(0, -bar), ImGuiChildFlags_NavFlattened);
-    if (g_mods.empty()) { ImGui::Spacing(); note("No mods yet. Use Add mods, drop .mgsv files onto the game window, or put them in cipher\\mods and press Rescan."); }
+    if (g_mods.empty()) { ImGui::Spacing(); note("No mods yet. Use Add mods, drop .mgsv or .zip files onto the game window, or put them in cipher\\mods and press Rescan."); }
     else if (ImGui::BeginTable("t", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_PadOuterX)) {
         ImGui::TableSetupColumn("Mod (top = highest priority, right-click for options)"); ImGui::TableSetupColumn("Files", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Files").x + 30 * s_scale); ImGui::TableHeadersRow();
         std::vector<std::string> path; std::vector<bool> open; bool hiding = false; std::string hide_in; // hiding: under a closed separator, up to the next one or the end of its folder
@@ -299,9 +363,10 @@ static void draw_list()
             ImGui::PushID(i); ImGui::TableNextRow(); ImGui::TableNextColumn();
             if (m.sep) { sep_row(m, save); drag_source(i); drop_target(i, m.folder, later); item_menu(i, later); if (m.sep_closed) { hiding = true; hide_in = m.folder; } ImGui::TableNextColumn(); ImGui::PopID(); continue; }
             const Count &c = s_counts[&m];
-            struct Tag { ImVec4 col; std::string text, why; }; std::vector<Tag> tags; char b[80]; auto tag = [&](const ImVec4 &col, const char *t, const char *why) { tags.push_back({ col, t, why }); };
+            struct Tag { ImVec4 col; std::string text, why; };  std::vector<Tag> tags; char b[80]; auto tag = [&](const ImVec4 &col, const char *t, const char *why) { tags.push_back({ col, t, why }); };
             if (m.broken) tag(C_BAD, "(not readable)", "This file is damaged, or not a .mgsv mod.");
             if (m.fresh) tag(C_OK, "(new)", "Found since the last time.");
+            auto nw = newer.find(m.id); if (nw != newer.end()) tag(C_OK, "(update)", ("Nexus Mods has version " + nw->second->next + ", this one is " + m.version + ".\nSettings, Updates has a button for its page.").c_str());
             if (m.enabled && c.loaded) { snprintf(b, sizeof b, "(%d loaded)", c.loaded); tag(C_INFO, b, "Files of this mod the game has opened so far.\nIt opens the others when it needs them."); }
             if (c.lost) { snprintf(b, sizeof b, "(%d overridden)", c.lost); tag(C_WARN, b, "A mod higher in the list changes these files too, and wins.\nSelect this mod to see which ones."); }
             if (c.applying) tag(C_INFO, "(applying...)", "These textures are being swapped right now.");
@@ -331,7 +396,7 @@ static void draw_list()
     const ImGuiPayload *dp = ImGui::GetDragDropPayload();
     if (dp && (dp->IsDataType("ITEM") || dp->IsDataType("FOLDER"))) { ImGui::Button("Drop here to move to the top level", ImVec2(-1, 0)); drop_target(-1, "", later); }
     else {
-        help_circle("Drag a mod onto another row to move it. A line shows where it will go.\nDrop it on a folder to put it inside, or on this bar to take it out.\nMods higher in the list win when two of them change the same file.\nPacks changed by several mods are merged.\n\nClick a separator to hide or show what is under it.\nRight-click a mod, folder or separator for more options.\n\nYou can also drop .mgsv files or mod folders onto the game window.");
+        help_circle("Drag a mod onto another row to move it. A line shows where it will go.\nDrop it on a folder to put it inside, or on this bar to take it out.\nMods higher in the list win when two of them change the same file.\nPacks changed by several mods are merged.\n\nClick a separator to hide or show what is under it.\nRight-click a mod, folder or separator for more options.\n\nYou can also drop .mgsv or .zip files, or mod folders, onto the game window.\nA newer version of a mod takes the old one's place.");
         ImGui::SameLine(); if (ImGui::Button("Add mods")) mods_add_dialog();
         ImGui::SameLine(); if (ImGui::Button("New folder")) { s_name_buf[0] = 0; ImGui::OpenPopup("newfolder"); }
         ImGui::SameLine(); if (ImGui::Button("New separator")) { s_name_buf[0] = 0; ImGui::OpenPopup("newsep"); }
@@ -376,7 +441,10 @@ static void draw_details()
         ImGui::Spacing();
     }
     draw_clashes(m, *gd);
-    if (!m.about.empty() && ImGui::CollapsingHeader("Description", ImGuiTreeNodeFlags_DefaultOpen)) { ImGui::PushTextWrapPos(0); ImGui::TextUnformatted(m.about.c_str()); ImGui::PopTextWrapPos(); if (!m.website.empty()) note("%s", m.website.c_str()); ImGui::Spacing(); }
+    if (int pg = mod_page(m)) { if (ImGui::Button("Nexus Mods page")) open_page(pg); tip(nexus_url(pg).c_str()); ImGui::SameLine(); }
+    int np; if (page_button(mod_page(m) ? "Change" : "Set Nexus Mods page", m, &np)) page_set(m, np);
+    ImGui::Spacing();
+    if (!m.about.empty() && ImGui::CollapsingHeader("Description", ImGuiTreeNodeFlags_DefaultOpen)) { ImGui::Spacing(); text_links(m.about); if (!m.website.empty() && !nexus_page(m.website)) { ImGui::Spacing(); text_links(m.website); } ImGui::Spacing(); }
     int nf = (int)m.files.size(), all = nf + (int)m.game.size();
     if (!all || !ImGui::CollapsingHeader(("Files (" + std::to_string(all) + ")###files").c_str(), ImGuiTreeNodeFlags_DefaultOpen)) return;
     ImGui::BeginChild("files", ImVec2(0, std::max(120 * s_scale, ImGui::GetContentRegionAvail().y)), 0, ImGuiWindowFlags_HorizontalScrollbar);
@@ -450,9 +518,53 @@ static bool section(const char *name) // collapsible, open by default, remembere
     if (open) ImGui::Spacing();
     return open;
 }
+static bool draw_updates()
+{
+    const float gap = 14 * s_scale; bool save = ImGui::Checkbox("Check for updates when the game starts", &g_set.update_check);
+    tip("Looks for a new version of Cipher on GitHub, and of your mods on Nexus Mods.\nOnly the numbers of the mods' pages are sent, no account is needed.\nNothing is downloaded until you choose to update.");
+    UpdateState u = updates_state(); auto have = versions(); bool busy = u.state == UP_BUSY; const UpdateItem &c = u.cipher; if (u.state == UP_DONE && c.st != IT_NEWER && c.st != IT_INSTALLED && !new_mods(u, have, nullptr)) u.msg = "Up to date."; // the rest is ignored
+    ImGui::BeginDisabled(busy);
+    if (ImGui::Button("Check now")) updates_check();
+    if (u.checked && c.st == IT_NEWER) { ImGui::SameLine(); if (ImGui::Button("Update Cipher")) updates_apply(); tip("Downloads the new version, checks it against the release's checksum and puts it in place.\nIt is used from the next start."); }
+    ImGui::EndDisabled(); if (c.st == IT_INSTALLED) { ImGui::SameLine(); restart_button(); }
+    if (!u.msg.empty()) { ImGui::SameLine(0, gap); ImGui::PushStyleColor(ImGuiCol_Text, u.state == UP_ERROR ? C_BAD : busy ? C_WARN : C_OK); ImGui::TextWrapped("%s", u.msg.c_str()); ImGui::PopStyleColor(); }
+    if (!u.checked) return save;
+    ImGui::Spacing(); ImGui::TextDisabled("Cipher"); ImGui::Bullet(); ImGui::Text("Cipher " CIPHER_VERSION); ImGui::SameLine(0, gap);
+    if (c.st == IT_NEWER) ImGui::TextColored(C_OK, "%s available", c.next.c_str()); else if (c.st == IT_INSTALLED) ImGui::TextColored(C_OK, "Updated to %s, restart to use it", c.next.c_str()); else if (c.st == IT_FAILED) { ImGui::TextColored(C_BAD, "Update failed"); tip(c.why.c_str()); }
+    else ImGui::TextDisabled("%s", c.st == IT_UNREACHABLE ? "GitHub didn't answer" : c.st == IT_NONE ? "No release found" : "Up to date");
+    auto change = [](const char *label, const std::string &id) { std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &m : g_mods) if (!m->sep && m->id == id) { int p; if (page_button(label, *m, &p)) page_set(*m, p); return; } };
+    ImGui::Spacing(); ImGui::TextDisabled("Mods on Nexus Mods"); std::vector<const UpdateItem *> l; new_mods(u, have, &l);
+    if (!l.empty() && ImGui::BeginTable("mods", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("m", 0, 1); ImGui::TableSetupColumn("v", ImGuiTableColumnFlags_WidthFixed); ImGui::TableSetupColumn("b", ImGuiTableColumnFlags_WidthFixed);
+        for (auto it : l) {
+            ImGui::PushID(it->id.c_str()); ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(it->what.c_str()); tip((it->what + "\nIts page: " + it->title + ", " + nexus_url(it->page)).c_str());
+            ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", it->now.c_str()); ImGui::SameLine(0, gap); ImGui::TextColored(C_OK, "%s available", it->next.c_str());
+            ImGui::TableNextColumn(); if (ImGui::Button("Open page")) open_page(it->page); tip((nexus_url(it->page) + "\nDownload it there, then use Add mods or drop the .zip onto the game. It takes the old one's place.").c_str());
+            ImGui::SameLine(); if (ImGui::Button("Copy link")) ImGui::SetClipboardText(nexus_url(it->page).c_str());
+            ImGui::SameLine(); if (ImGui::Button("Ignore")) { g_set.ignored[it->id] = it->next; save = true; } tip("Not shown again until there is a version after this one.\nSome mods keep an old version number in their file. If you download the .zip again\nand add it, Cipher knows that you have the latest.");
+            ImGui::SameLine(); change("Change page", it->id); ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    int same = 0, hid = 0, down = 0; std::string gone, unknown, none; for (auto &it : u.mods) {
+        auto h = have.find(it.id); if (h == have.end() || h->second != ver_key(it.now, it.page)) continue;
+        auto add = [&](std::string &s) { s += (s.empty() ? "" : "\n") + it.what; };
+        if (it.st == IT_CURRENT) same++; else if (it.st == IT_NEWER) hid += ignored(it); else if (it.st == IT_UNREACHABLE) down++; else if (it.st == IT_GONE) add(gone); else if (it.st == IT_UNKNOWN) add(unknown); else add(none);
+    }
+    auto line = [&](int n, const char *what, const std::string *names) { if (!n) return; ImGui::Bullet(); ImGui::TextDisabled("%d %s", n, what); if (names) tip(names->c_str()); };
+    auto count = [](const std::string &s) { return s.empty() ? 0 : 1 + (int)std::count(s.begin(), s.end(), '\n'); };
+    line(same, "up to date", nullptr); line(down, "not checked", nullptr); line(count(gone), "no longer available there", &gone); line(count(unknown), "without a version number to compare", &unknown); line(hid, "ignored", nullptr);
+    if (hid) { ImGui::SameLine(0, gap); if (ImGui::SmallButton("Show")) { for (auto &it : u.mods) if (ignored(it)) g_set.ignored.erase(it.id); save = true; } }
+    if (int n = count(none)) if (ImGui::TreeNodeEx("none", 0, "%d that don't say where they come from", n)) {
+        for (auto &it : u.mods) { auto h = have.find(it.id); if (it.st != IT_NOSOURCE || h == have.end() || h->second != ver_key(it.now, 0)) continue; ImGui::PushID(it.id.c_str()); change("Set page", it.id); ImGui::SameLine(0, gap); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(it.what.c_str()); ImGui::PopID(); }
+        ImGui::TreePop();
+    }
+    return save;
+}
 static void draw_settings()
 {
     bool save = false, look = false; const float gap = 12 * s_scale; ImGui::BeginChild("settings", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+    if (section("Updates")) save |= draw_updates();
     if (section("Appearance")) {
         ImGui::PushItemWidth(260 * s_scale);
         static const char *themes[] = { "Dark", "Light", "Classic" }, *fonts[] = { "System (Segoe UI / Arial)", "Roboto", "Pixel (ImGui default)" };
@@ -501,7 +613,7 @@ static void draw_settings()
     }
     ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
     if (ImGui::Button("Open Cipher folder")) ShellExecuteW(NULL, L"open", g_home.c_str(), NULL, NULL, SW_SHOWNORMAL);
-    ImGui::SameLine(); if (ImGui::Button("Reset to defaults")) { Settings d; d.toggle_key = g_set.toggle_key; d.open = g_set.open; g_set = d; s_pad_msg.clear(); look = save = true; }
+    ImGui::SameLine(); if (ImGui::Button("Reset to defaults")) { Settings d; d.toggle_key = g_set.toggle_key; d.open = g_set.open; d.ignored = g_set.ignored; g_set = d; s_pad_msg.clear(); look = save = true; }
     tip("All settings on this tab. The open/close key stays as it is, and so do your mods.");
     ImGui::SameLine(); restart_button(); ImGui::SameLine(); if (ImGui::Button("Reset window size")) s_reset_size = true;
     ImGui::EndChild(); if (look) s_restyle = true;
@@ -516,6 +628,7 @@ static void draw_ui()
         int on = 0; { std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &m : g_mods) on += m->enabled && !m->broken; }
         ImGui::Text("Cipher " CIPHER_VERSION ": %d mod%s active. %s to open.", on, on == 1 ? "" : "s", key_name(g_set.toggle_key).c_str());
         auto g = gamedir_get(); std::string again; { std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &m : g_mods) if (g->restart.count(m->id)) again += (again.empty() ? "" : ", ") + m->shown(); }
+        UpdateState up = updates_state(); if (up.checked) { int n = new_mods(up, versions(), nullptr); std::string t = up.cipher.st == IT_NEWER ? "Cipher " + up.cipher.next : ""; if (n) t += (t.empty() ? "" : " and ") + std::to_string(n) + (n == 1 ? " mod" : " mods"); if (!t.empty()) ImGui::TextColored(C_OK, "Update available: %s", t.c_str()); }
         if (!again.empty()) ImGui::TextColored(C_WARN, "Restart the game to finish setting up %s.", again.c_str());
         ImGui::End(); return;
     }

@@ -1,5 +1,7 @@
 // The mods in cipher\mods: .mgsv files (read in place) and plain folders.
 #include "common.h"
+#include <time.h>
+#include <set>
 #include <zlib.h>
 #include <algorithm>
 #include <functional>
@@ -116,7 +118,7 @@ static void read_info(Mod &m, const std::string &x) // metadata.xml
     m.version = attr("Version"); m.author = attr("Author"); m.website = attr("Website");
     size_t a = x.find("<Description>"), b = a == std::string::npos ? a : x.find("</Description>", a); if (b != std::string::npos) m.about = unescape(x.substr(a + 13, b - a - 13));
 }
-static bool load_zip(Mod &m)
+static bool load_zip(Mod &m, std::vector<ModFile> *all = nullptr) // all: only list what is in it
 {
     LARGE_INTEGER fs; m.h = CreateFileW(m.path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0);
     if (m.h == INVALID_HANDLE_VALUE || !GetFileSizeEx(m.h, &fs) || fs.QuadPart < 22) return false;
@@ -130,7 +132,8 @@ static bool load_zip(Mod &m)
         ModFile f = {}; f.zip = true; f.crc = r32(&b[p + 16]); f.csize = r32(&b[p + 20]); f.size = r32(&b[p + 24]); f.at = r32(&b[p + 42]); f.rel.assign((char *)&b[p + 46], nl);
         for (char &c : f.rel) if (c == '\\') c = '/';
         f.rel.erase(0, std::min(f.rel.find_first_not_of('/'), f.rel.size()));
-        if (!_stricmp(f.rel.c_str(), "metadata.xml")) { if (uint8_t *x = zip_read(m.h, f.at, f.csize, f.size)) { read_info(m, std::string((char *)x, f.size)); free(x); } }
+        if (all) all->push_back(f);
+        else if (!_stricmp(f.rel.c_str(), "metadata.xml")) { if (uint8_t *x = zip_read(m.h, f.at, f.csize, f.size)) { read_info(m, std::string((char *)x, f.size)); free(x); } }
         else if (!f.rel.empty() && f.rel.back() != '/') add(m, std::move(f));
         p += 46 + nl + r16(&b[p + 30]) + r16(&b[p + 32]);
     }
@@ -158,7 +161,7 @@ uint8_t *mods_read(const Mod &m, const ModFile &f, size_t *size)
 
 // ---- the list ----
 // mods.cfg, top = highest priority: "1|file name" or "0|file name", "=|title" a separator, "*|folder" one
-// where only one mod can be on. Then optional fields after tabs: @folder, =given name, !c centered b bold x closed.
+// where only one mod can be on. Then optional fields after tabs: @folder, =given name, !c centered b bold x closed, #page on Nexus Mods.
 static std::wstring cfg() { return g_home + L"\\mods.cfg"; }
 std::set<std::string> g_exclusive;
 static void save_list() // g_mods_mtx held
@@ -168,6 +171,7 @@ static void save_list() // g_mods_mtx held
         fprintf(f, "%s|%s", m->sep ? "=" : m->enabled ? "1" : "0", (m->sep ? m->name : m->id).c_str());
         if (!m->folder.empty()) fprintf(f, "\t@%s", m->folder.c_str());
         if (!m->alias.empty()) fprintf(f, "\t=%s", m->alias.c_str());
+        if (m->page) fprintf(f, "\t#%d", m->page);
         if (m->sep_center || m->sep_bold || m->sep_closed) fprintf(f, "\t!%s%s%s", m->sep_center ? "c" : "", m->sep_bold ? "b" : "", m->sep_closed ? "x" : "");
         fputs("\n", f);
     }
@@ -185,7 +189,7 @@ static std::vector<ModP> read_list()
         while (t != std::string::npos) {
             size_t e = s.find('\t', t + 1); std::string v = s.substr(t + 1, e == std::string::npos ? e : e - t - 1); t = e;
             if (v.size() < 2) continue;
-            if (v[0] == '@') m->folder = v.substr(1); else if (v[0] == '=') m->alias = v.substr(1);
+            if (v[0] == '@') m->folder = v.substr(1); else if (v[0] == '=') m->alias = v.substr(1); else if (v[0] == '#') m->page = std::max(0, atoi(v.c_str() + 1));
             else if (v[0] == '!') { m->sep_center = v.find('c') != v.npos; m->sep_bold = v.find('b') != v.npos; m->sep_closed = v.find('x') != v.npos; }
         }
         r.push_back(m);
@@ -234,39 +238,146 @@ static void build_index() // g_mods_mtx held
 }
 void mods_changed() { save_list(); build_index(); gamedir_changed(); }
 
+// ---- new files: from Add mods, and .zip files as downloaded ----
+// They wait in cipher\incoming and go to cipher\mods from there. One that is a newer version of a mod
+// that is already there takes its place in the list, and the old file goes to cipher\old (emptied at the next start).
+static uint64_t stamp_of(const FILETIME &t, DWORD size) { return (((uint64_t)t.dwHighDateTime << 32) | t.dwLowDateTime) + size; }
+static std::mutex s_new_mtx; static std::set<std::wstring> s_new; // names of files being added that were downloaded lately
+static bool lately(const std::wstring &path) // written, or put where it is, in the last two days. Some browsers give a download the date it has on the server
+{
+    HANDLE h = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0); if (h == INVALID_HANDLE_VALUE) return false;
+    FILE_BASIC_INFO b = {}; bool ok = GetFileInformationByHandleEx(h, FileBasicInfo, &b, sizeof b); CloseHandle(h); FILETIME t; GetSystemTimeAsFileTime(&t); int64_t now = (int64_t)stamp_of(t, 0);
+    return ok && now - std::max(b.LastWriteTime.QuadPart, b.ChangeTime.QuadPart) < 2 * 864000000000ll;
+}
+static bool was_new(const std::wstring &name) { std::lock_guard<std::mutex> lk(s_new_mtx); return s_new.erase(name) > 0; }
+struct Hint { int page = 0; bool off = false, recent = false; }; // what a .zip says about a mod from it
+static std::map<std::string, Hint> s_hints; static std::map<std::string, std::string> s_renamed; // s_renamed: old id -> new id. Both only used while scanning
+static std::wstring incoming() { return g_home + L"\\incoming"; }
+static bool same_text(const std::string &a, const std::string &b) { return !_stricmp(a.c_str(), b.c_str()); }
+int page_in_name(const std::string &zip) // "IHHook_1226_r25_2026-09-22T04-45Z_JyUdJDbsN.zip" or "Zeta_IH_Add-on-1309-r22-1690401437.zip": Nexus Mods puts the page in the name
+{
+    std::string n = zip.substr(0, zip.rfind('.')); // without ".zip", and without " (1)" from downloading it twice
+    if (!n.empty() && n.back() == ')') { size_t o = n.rfind('('); if (o != std::string::npos && o + 2 < n.size() && n.find_first_not_of("0123456789", o + 1) == n.size() - 1) { n.erase(o); while (!n.empty() && n.back() == ' ') n.pop_back(); } }
+    for (char &c : n) if (c == ' ') c = '_';
+    auto split = [&](char sep) { std::vector<std::string> v; size_t p = 0, e; do { e = n.find(sep, p); v.push_back(n.substr(p, e == std::string::npos ? e : e - p)); p = e + 1; } while (e != std::string::npos); return v; };
+    auto digits = [](const std::string &t) { return !t.empty() && t.size() < 8 && t.find_first_not_of("0123456789") == std::string::npos; };
+    auto a = split('_'); for (size_t i = 2; i < a.size(); i++) if (a[i].size() == 17 && a[i][4] == '-' && a[i][10] == 'T' && a[i][16] == 'Z') { // name, page, version, date. A file without a version has none in the name either
+        int k = digits(a[i - 2]) ? (int)i - 2 : digits(a[i - 1]) ? (int)i - 1 : 0; if (k < 1 || (k > 1 && digits(a[k - 1])) || atoi(a[k].c_str()) < 10) return 0; // more numbers, or a small one: can't tell
+        return atoi(a[k].c_str());
+    }
+    auto b = split('-'); // without a version, only "-" comes after the page
+    for (size_t i = 1; i + 1 < b.size(); i++) if (digits(b[i])) { // name, page, version (dots are dashes), and the time as a number in newer ones
+        int k = atoi(b[i].c_str()); if (k < 10 || k >= 10000) return 0; // more likely part of the name
+        for (size_t v = i + 1; v < b.size(); v++) { if (b[v].empty()) continue; const char *t = b[v].c_str(); while (isalpha((unsigned char)*t)) t++; if (!isdigit((unsigned char)*t)) return 0; } // not a version, so that wasn't the page
+        return k;
+    }
+    return 0;
+}
+static bool put_file(const std::wstring &to, const uint8_t *b, size_t n)
+{
+    HANDLE h = CreateFileW(to.c_str(), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); if (h == INVALID_HANDLE_VALUE) return false;
+    bool ok = true; for (size_t at = 0; ok && at < n;) { DWORD w = 0, k = (DWORD)std::min<size_t>(n - at, 1 << 24); ok = WriteFile(h, b + at, k, &w, 0) && w == k; at += w; }
+    ok &= CloseHandle(h) != 0; if (!ok) DeleteFileW(to.c_str());
+    return ok;
+}
+static void unpack_zip(const std::wstring &path, const std::string &label) // takes the .mgsv files out, then deletes the .zip
+{
+    Mod z; z.path = path; std::vector<ModFile> l; if (!load_zip(z, &l)) { feed("! %s is not readable, is the download complete?", label.c_str()); return; }
+    std::vector<ModFile> m; for (auto &f : l) if (f.rel.size() > 5 && same_text(f.rel.substr(f.rel.size() - 5), ".mgsv")) m.push_back(f);
+    if (m.empty()) { feed("! There is no .mgsv in %s, so it was left alone", label.c_str()); return; }
+    int page = page_in_name(label); bool all = true, recent = was_new(path.substr(path.find_last_of(L'\\') + 1));
+    put("  %s: page %d in its name, %s", label.c_str(), page, recent ? "a recent download" : "not a recent download");
+    CreateDirectoryW(incoming().c_str(), 0);
+    for (auto &f : m) {
+        std::string name = f.rel.substr(f.rel.rfind('/') + 1); for (char &c : name) if (strchr(":*?\"<>|", c)) c = '_';
+        uint8_t *b = zip_read(z.h, f.at, f.csize, f.size); bool ok = b && crc32(0, b, f.size) == f.crc && put_file(incoming() + L"\\" + wide(name), b, f.size); free(b);
+        if (ok) s_hints[name] = { page, m.size() > 1, recent }; else { all = false; feed("! %s could not be taken out of %s", name.c_str(), label.c_str()); }
+    }
+    CloseHandle(z.h); z.h = INVALID_HANDLE_VALUE; if (!all) return;
+    if (!DeleteFileW(path.c_str())) feed("! %s could not be deleted", label.c_str());
+    if (m.size() > 1) feed("%s holds %d mods. New ones start turned off, so you can pick", label.c_str(), (int)m.size());
+}
+static bool same_file(const std::wstring &a, const std::wstring &b)
+{
+    HANDLE x = CreateFileW(a.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0), y = CreateFileW(b.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0);
+    LARGE_INTEGER n, k; bool same = x != INVALID_HANDLE_VALUE && y != INVALID_HANDLE_VALUE && GetFileSizeEx(x, &n) && GetFileSizeEx(y, &k) && n.QuadPart == k.QuadPart; std::vector<uint8_t> p(1 << 20), q(1 << 20);
+    for (int64_t at = 0; same && at < n.QuadPart; at += p.size()) { uint32_t c = (uint32_t)std::min<int64_t>(p.size(), n.QuadPart - at); same = read_at(x, at, p.data(), c) && read_at(y, at, q.data(), c) && !memcmp(p.data(), q.data(), c); }
+    if (x != INVALID_HANDLE_VALUE) CloseHandle(x);
+    if (y != INVALID_HANDLE_VALUE) CloseHandle(y);
+    return same;
+}
+static ModP load_mod(const std::string &id, const std::wstring &path, uint64_t stamp, bool folder)
+{
+    auto m = std::make_shared<Mod>(); m->id = m->name = id; m->stamp = stamp; m->is_folder = folder; m->path = path;
+    if (folder) walk(*m, path, ""); else m->broken = !load_zip(*m);
+    if (m->is_ih || m->is_ihhook) m->needs_ih = false;
+    return m;
+}
+static void take_in(std::vector<ModP> &found)
+{
+    std::vector<std::string> names; WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((incoming() + L"\\*.mgsv").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return;
+    do { const wchar_t *x = wcsrchr(d.cFileName, L'.'); if (x && !_wcsicmp(x, L".mgsv")) names.push_back(narrow(d.cFileName)); } while (FindNextFileW(h, &d));
+    FindClose(h);
+    for (auto &id : names) {
+        std::wstring from = incoming() + L"\\" + wide(id), to = mods_dir() + L"\\" + wide(id); std::string name, version, author; bool bad;
+        { ModP m = load_mod(id, from, 0, false); bad = m->broken; name = m->name; version = m->version; author = m->author; }
+        if (was_new(wide(id))) s_hints[id].recent = true;
+        if (bad) { feed("! %s is damaged, or not a .mgsv mod", id.c_str()); DeleteFileW(from.c_str()); s_hints.erase(id); continue; }
+        ModP old; for (auto &m : found) if (same_text(m->id, id)) old = m; // the same file name, or the same mod in a newer version
+        if (!old && name != id && !version.empty()) for (auto &m : found) if (!m->is_folder && !m->broken && same_text(m->name, name) && same_text(m->author, author) && !m->version.empty() && version_cmp(version, m->version) > 0 && (!old || version_cmp(m->version, old->version) > 0)) old = m;
+        if (old && same_text(old->id, id) && same_file(old->path, from)) { s_hints[id].recent = true; feed("%s is already in the mods folder", id.c_str()); DeleteFileW(from.c_str()); continue; } // adding it again says: this is what there is
+        if (old) {
+            static int n; std::wstring away = g_home + L"\\old"; CreateDirectoryW(away.c_str(), 0); away += L"\\" + std::to_wstring(GetTickCount()) + L"_" + std::to_wstring(n++) + L".mgsv";
+            if (!MoveFileExW(old->path.c_str(), away.c_str(), 0)) { feed("! %s could not be replaced (error %lu)", old->id.c_str(), GetLastError()); continue; }
+            if (!MoveFileExW(from.c_str(), to.c_str(), 0)) { feed("! %s could not be put in the mods folder (error %lu)", id.c_str(), GetLastError()); MoveFileExW(away.c_str(), old->path.c_str(), 0); continue; }
+            found.erase(std::remove(found.begin(), found.end(), old), found.end()); page_version_set(old->id, ""); if (old->id != id) s_renamed[old->id] = id;
+            if (!old->version.empty() && old->version != version) feed("Updated %s, %s to %s", name.c_str(), old->version.c_str(), version.c_str()); else feed("Replaced %s", name.c_str());
+        } else if (MoveFileExW(from.c_str(), to.c_str(), 0)) feed("Added %s", name.c_str());
+        else { feed("! %s could not be put in the mods folder (error %lu)", id.c_str(), GetLastError()); continue; }
+        WIN32_FILE_ATTRIBUTE_DATA a = {}; GetFileAttributesExW(to.c_str(), GetFileExInfoStandard, &a); found.push_back(load_mod(id, to, stamp_of(a.ftLastWriteTime, a.nFileSizeLow), false));
+    }
+    RemoveDirectoryW(incoming().c_str());
+}
+
 static void scan()
 {
+    std::vector<std::wstring> zips;
     std::vector<ModP> old, found; { std::lock_guard<std::mutex> lk(g_mods_mtx); old = g_mods; }
     WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((mods_dir() + L"\\*").c_str(), &d);
     if (h != INVALID_HANDLE_VALUE) {
         do {
             bool folder = d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY; const wchar_t *x = wcsrchr(d.cFileName, L'.');
+            if (d.cFileName[0] != L'.' && !folder && x && !_wcsicmp(x, L".zip")) zips.push_back(d.cFileName);
             if (d.cFileName[0] == L'.' || (!folder && (!x || _wcsicmp(x, L".mgsv")))) continue;
-            std::string id = narrow(d.cFileName); uint64_t stamp = (((uint64_t)d.ftLastWriteTime.dwHighDateTime << 32) | d.ftLastWriteTime.dwLowDateTime) + d.nFileSizeLow;
+            std::string id = narrow(d.cFileName); uint64_t stamp = stamp_of(d.ftLastWriteTime, d.nFileSizeLow);
             ModP same; for (auto &o : old) if (o->id == id && !folder && !o->is_folder && o->stamp == stamp && !o->broken) same = o;
             if (same) { found.push_back(same); continue; }
-            auto m = std::make_shared<Mod>(); m->id = m->name = id; m->stamp = stamp; m->is_folder = folder; m->path = mods_dir() + L"\\" + d.cFileName;
-            if (folder) walk(*m, m->path, ""); else m->broken = !load_zip(*m);
-            if (m->is_ih || m->is_ihhook) m->needs_ih = false;
-            put("  %s (%s): %d file(s), %d of them packs, %d for the game folder%s%s", m->name.c_str(), id.c_str(), (int)m->files.size(), m->packs, (int)m->game.size(), m->is_ih ? ", this is Infinite Heaven" : m->is_ihhook ? ", this is IHHook" : "", m->broken ? ", NOT READABLE" : "");
-            found.push_back(m);
+            found.push_back(load_mod(id, mods_dir() + L"\\" + d.cFileName, stamp, folder));
         } while (FindNextFileW(h, &d));
         FindClose(h);
     }
+    for (auto &z : zips) { std::lock_guard<std::mutex> lk(s_new_mtx); WIN32_FILE_ATTRIBUTE_DATA a; FILETIME t; GetSystemTimeAsFileTime(&t); if (GetFileAttributesExW((mods_dir() + L"\\" + z).c_str(), GetFileExInfoStandard, &a) && stamp_of(t, 0) - stamp_of(a.ftLastWriteTime, 0) < 2 * 864000000000ull) s_new.insert(z); } // put there by hand: only its own date counts
+    for (auto &z : zips) unpack_zip(mods_dir() + L"\\" + z, narrow(z));
+    take_in(found);
+    for (auto &m : found) if (std::find(old.begin(), old.end(), m) == old.end()) put("  %s (%s): %d file(s), %d of them packs, %d for the game folder%s%s", m->name.c_str(), m->id.c_str(), (int)m->files.size(), m->packs, (int)m->game.size(), m->is_ih ? ", this is Infinite Heaven" : m->is_ihhook ? ", this is IHHook" : "", m->broken ? ", NOT READABLE" : "");
     // the saved order, then new mods on top (of those, the last by name goes highest)
     std::lock_guard<std::mutex> lk(g_mods_mtx); std::vector<ModP> saved = g_mods.empty() ? read_list() : g_mods, list; int fresh = 0;
-    std::sort(found.begin(), found.end(), [](const ModP &a, const ModP &b) { return _stricmp(a->id.c_str(), b->id.c_str()) > 0; });
+    for (auto &m : saved) { auto n = m->sep ? s_renamed.end() : s_renamed.find(m->id); if (n == s_renamed.end()) continue; auto c = std::make_shared<Mod>(); c->id = n->second; c->enabled = m->enabled; c->folder = m->folder; c->alias = m->alias; c->page = m->page; m = c; } // an update with another file name keeps its place
+    s_renamed.clear(); std::sort(found.begin(), found.end(), [](const ModP &a, const ModP &b) { return _stricmp(a->id.c_str(), b->id.c_str()) > 0; });
     for (auto &m : found) {
         bool known = false; for (auto &s : saved) if (!s->sep && s->id == m->id) known = true;
-        if (!known) { m->enabled = g_set.new_mods_enabled; m->fresh = true; fresh++; list.push_back(m); }
+        if (!known) { m->enabled = g_set.new_mods_enabled && !(s_hints.count(m->id) && s_hints[m->id].off); m->fresh = true; fresh++; list.push_back(m); }
     }
     for (auto &s : saved) {
         if (s->sep) { list.push_back(s); continue; }
-        for (auto &m : found) if (m->id == s->id) { if (m != s) { m->enabled = s->enabled; m->folder = s->folder; m->alias = s->alias; } m->fresh = false; if (std::find(list.begin(), list.end(), m) == list.end()) list.push_back(m); }
+        for (auto &m : found) if (m->id == s->id) { if (m != s) { m->enabled = s->enabled; m->folder = s->folder; m->alias = s->alias; m->page = s->page; } m->fresh = false; if (std::find(list.begin(), list.end(), m) == list.end()) list.push_back(m); }
     }
-    mods_normalize(list); int total = (int)found.size();
+    for (auto &m : list) { auto t = s_hints.find(m->id); if (m->sep || t == s_hints.end() || !t->second.page || m->page || t->second.page == nexus_page(m->website)) continue; m->page = t->second.page; put("  %s: page %d on Nexus Mods, from the name of its .zip", m->name.c_str(), m->page); }
+    bool recent = false; for (auto &h : s_hints) if (h.second.recent) { recent = true; page_version_set(h.first, "?" + std::to_string((long long)time(nullptr))); }
+    s_hints.clear(); mods_normalize(list); int total = (int)found.size();
     g_mods = list; mods_changed(); int on = 0; for (auto &m : g_mods) on += m->enabled;
     feed("%d mod(s), %d enabled%s", total, on, fresh ? (", " + std::to_string(fresh) + " new").c_str() : "");
+    if (recent && updates_state().checked) updates_check();
 }
 void mods_start(uint64_t (*hash)(const char *))
 {
@@ -276,8 +387,9 @@ void mods_start(uint64_t (*hash)(const char *))
 }
 static void run(DWORD (WINAPI *fn)(void *), void *arg) { HANDLE t = CreateThread(0, 0, fn, arg, 0, 0); if (t) CloseHandle(t); }
 static volatile LONG s_scan_lock;
-static DWORD WINAPI scan_thread(void *) { scan(); g_scanning = false; InterlockedExchange(&s_scan_lock, 0); return 0; }
-void mods_rescan() { if (!s_hash || InterlockedExchange(&s_scan_lock, 1)) return; g_scanning = true; run(scan_thread, 0); }
+static volatile LONG s_again; // asked for while one was running
+static DWORD WINAPI scan_thread(void *) { do scan(); while (InterlockedExchange(&s_again, 0)); g_scanning = false; InterlockedExchange(&s_scan_lock, 0); if (InterlockedExchange(&s_again, 0)) mods_rescan(); return 0; }
+void mods_rescan() { if (!s_hash) return; if (InterlockedExchange(&s_scan_lock, 1)) { InterlockedExchange(&s_again, 1); return; } g_scanning = true; run(scan_thread, 0); }
 
 static int copy_tree(const std::wstring &from, const std::wstring &to)
 {
@@ -296,9 +408,13 @@ static DWORD WINAPI add_thread(void *p)
         std::wstring nm = src.substr(src.find_last_of(L"\\/") + 1), to = mods_dir() + L"\\" + nm; std::string label = narrow(nm); DWORD at = GetFileAttributesW(src.c_str());
         bool folder = at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY); size_t dot = nm.rfind(L'.');
         if (nm.empty() || at == INVALID_FILE_ATTRIBUTES) { feed("Not found: %s", label.c_str()); continue; }
-        if (!folder && (dot == std::wstring::npos || _wcsicmp(nm.c_str() + dot, L".mgsv"))) { feed("%s: only .mgsv files and folders can be added", label.c_str()); continue; }
-        if (GetFileAttributesW(to.c_str()) != INVALID_FILE_ATTRIBUTES) { feed("%s is already in the mods folder", label.c_str()); continue; }
-        if (folder ? copy_tree(src, to) > 0 : CopyFileW(src.c_str(), to.c_str(), TRUE)) { n++; feed("Added %s", label.c_str()); } else feed("Could not copy %s", label.c_str());
+        const wchar_t *x = dot == std::wstring::npos ? L"" : nm.c_str() + dot; bool mgsv = !folder && !_wcsicmp(x, L".mgsv"), zip = !folder && !_wcsicmp(x, L".zip");
+        if (!folder && !mgsv && !zip) { feed(!_wcsicmp(x, L".7z") || !_wcsicmp(x, L".rar") ? "%s: this kind of archive has to be extracted first" : "%s: only .mgsv, .zip and folders can be added", label.c_str()); continue; }
+        if (!folder && !_wcsicmp(src.c_str(), to.c_str())) { n++; continue; } // picked in the mods folder itself
+        if (folder) { if (GetFileAttributesW(to.c_str()) != INVALID_FILE_ATTRIBUTES) feed("%s is already in the mods folder", label.c_str()); else if (copy_tree(src, to) > 0) { n++; feed("Added %s", label.c_str()); } else feed("Could not copy %s", label.c_str()); continue; }
+        if (mgsv) { CreateDirectoryW(incoming().c_str(), 0); to = incoming() + L"\\" + nm; } // the scan takes it from there
+        if (lately(src)) { std::lock_guard<std::mutex> lk(s_new_mtx); s_new.insert(nm); }
+        std::wstring part = to + L".part"; if (CopyFileW(src.c_str(), part.c_str(), FALSE) && MoveFileExW(part.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) n++; else { DeleteFileW(part.c_str()); feed("Could not copy %s", label.c_str()); }
     }
     if (n) mods_rescan();
     return 0;
@@ -307,7 +423,7 @@ void mods_add(std::vector<std::wstring> paths) { if (!paths.empty()) run(add_thr
 static volatile LONG s_picking;
 static DWORD WINAPI pick_thread(void *)
 {
-    std::vector<wchar_t> b(65536); OPENFILENAMEW o = {}; o.lStructSize = sizeof o; o.hwndOwner = g_game_hwnd; o.lpstrFilter = L"Mods (*.mgsv)\0*.mgsv\0All files\0*.*\0"; o.lpstrFile = b.data(); o.nMaxFile = (DWORD)b.size(); o.lpstrTitle = L"Add mods";
+    std::vector<wchar_t> b(65536); OPENFILENAMEW o = {}; o.lStructSize = sizeof o; o.hwndOwner = g_game_hwnd; o.lpstrFilter = L"Mods (*.mgsv, *.zip)\0*.mgsv;*.zip\0All files\0*.*\0"; o.lpstrFile = b.data(); o.nMaxFile = (DWORD)b.size(); o.lpstrTitle = L"Add mods";
     o.Flags = OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR; std::vector<std::wstring> paths;
     if (GetOpenFileNameW(&o)) { std::wstring first = b.data(); const wchar_t *p = b.data() + first.size() + 1; if (!*p) paths.push_back(first); else for (; *p; p += wcslen(p) + 1) paths.push_back(first + L"\\" + p); }
     InterlockedExchange(&s_picking, 0); mods_add(paths); return 0;

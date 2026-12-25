@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.6.3"
+#define CIPHER_VERSION "0.7.4"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -44,6 +44,8 @@ struct Settings {
     bool trace_log = false;        // every file the game opens goes in cipher.log
     float toast_seconds = 8;
     bool toast = true;
+    bool update_check = false;     // look for updates when the game starts
+    std::map<std::string, std::string> ignored; // mod -> a version on Nexus Mods not to mention again
     bool new_mods_enabled = true;
     bool show_activity = true;
     std::map<std::string, bool> open; // folders in the list: open or closed
@@ -52,6 +54,10 @@ struct Settings {
 extern Settings g_set;
 void settings_load();
 void settings_save();
+// The version a mod's page had when it was downloaded. Many files carry another number than their page.
+// Until the page is checked the first time it is "?" and the time, which counts for two days.
+std::string page_version(const std::string &mod); // "" if not known
+void page_version_set(const std::string &mod, const std::string &version); // "" forgets it. Saved right away
 
 // ---- mods.cpp: the mods in cipher\mods ----
 struct ModFile { uint64_t hash; bool zip; uint32_t crc, csize, size; uint64_t at; std::string rel; std::wstring path; };
@@ -62,6 +68,7 @@ struct Mod {
     std::vector<ModFile> files, game; int packs = 0, refused = 0; // game: files for the game folder, refused: those Cipher won't put there
     bool sep = false, sep_center = false, sep_bold = false, sep_closed = false; // a separator line in the list: name is its title, and it is never enabled
     std::string folder, alias;                       // folder in the list ("A/B"), and a name given in the list
+    int page = 0;                                    // its page on Nexus Mods, when set by hand
     const std::string &shown() const { return alias.empty() ? name : alias; }
     bool is_ih = false, is_ihhook = false, is_zeta = false, needs_ih = false; // Infinite Heaven, IHHook, and add-ons for the first
     ~Mod() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
@@ -85,6 +92,7 @@ void mods_changed();                                 // after an edit in the win
 void mods_move(const Mod &m, bool up);               // past the next one in the same folder. g_mods_mtx held
 void mods_enable(Mod &m, bool on);                   // also turns the others off in an only-one-at-a-time folder. g_mods_mtx held
 void mods_normalize(std::vector<ModP> &mods);        // keeps the mods of a folder together
+int page_in_name(const std::string &zip);            // the Nexus Mods page in the name of a downloaded .zip, or 0
 void mods_add(std::vector<std::wstring> paths);      // copies files into the mods folder, on a thread
 void mods_add_dialog();
 std::shared_ptr<const Index> mods_index();
@@ -119,6 +127,19 @@ void gamedir_changed();                       // applies the list on a thread
 std::string gamedir_dll_note(const Mod &m, bool *bad); // is the game going to load this mod's DLL?
 
 void game_restart(); // cipher.cpp: starts the game again and ends this one
+
+// ---- updates.cpp: new versions of Cipher (GitHub) and of the mods (Nexus Mods) ----
+enum { UP_IDLE, UP_BUSY, UP_DONE, UP_ERROR };
+enum { IT_CURRENT, IT_NEWER, IT_UNREACHABLE, IT_NOSOURCE, IT_UNKNOWN, IT_GONE, IT_NONE, IT_INSTALLED, IT_FAILED }; // UNKNOWN: no version to compare, GONE: not on Nexus Mods any more, NONE: no release yet
+struct UpdateItem { std::string id, what, now, next, title, url, sum, why; int page = 0, st = IT_CURRENT; }; // page: its number on Nexus Mods
+struct UpdateState { int state = UP_IDLE; bool checked = false; std::string msg; UpdateItem cipher; std::vector<UpdateItem> mods; };
+UpdateState updates_state();
+void updates_check(); // both on a thread of their own
+void updates_apply(); // Cipher itself
+int version_cmp(const std::string &a, const std::string &b); // <0, 0, >0
+int nexus_page(const std::string &site);
+int mod_page(const Mod &m); // the one set by hand, or the one its file names. 0: none
+std::string nexus_url(int page);
 
 // ---- live.cpp: textures the game has already loaded ----
 void live_start(uint8_t *base);

@@ -27,13 +27,14 @@ The name was picked on purpose, too. Besides the obvious nod to the game, [a cip
 - **Conflicts:** see which mods change the same file and which one wins. Move a mod up to let it win.
 - **IHHook, Infinite Heaven and Zeta support:** files they need in the game folder are put there and taken out again for you, and your changed settings are kept.
 - **Zeta's menu:** the mods in Cipher show up in it, where they can be turned on and off and moved.
+- **Updates:** Cipher can update itself, and tells you when a mod has a new version on Nexus Mods. Both only when you ask for it.
 - **Controller support** in the window, with a shortcut you can change.
 - **Themes, fonts, size, opacity and accent colour**, a list of recent activity, and a button that restarts the game.
 
 ## Installing
 
 1. If you use SnakeBite, uninstall your mods in it first, so the game's files are clean.
-2. Put `msacm32.dll` in the game folder, next to `mgsvtpp.exe`.
+2. Download `msacm32.dll` from the [latest release](https://github.com/ItsLaguna/cipher-loader/releases/latest) and put it in the game folder, next to `mgsvtpp.exe`.
 3. **Linux (Steam/Proton):** set the game's launch options to
 
    ```
@@ -47,7 +48,9 @@ Tested with version 1.0.15.4 (English) of the Steam release.
 
 ## Adding mods
 
-Use **Add mods** in the window, drop the files onto the game window, or put them in `cipher/mods` in the game folder and press **Rescan**. Mods downloaded as a `.zip` have to be extracted first, Cipher needs the `.mgsv` inside.
+Use **Add mods** in the window, drop the files onto the game window, or put them in `cipher/mods` in the game folder and press **Rescan**. A `.zip` can be added as downloaded: Cipher takes the `.mgsv` out of it. Other archives, such as `.7z` and `.rar`, have to be extracted first.
+
+To update a mod, add the new version the same way. It takes the old one's place in the list.
 
 For Infinite Heaven, add **IHHook** and **Infinite Heaven**, plus **Zeta** if you want it, and restart the game.
 
@@ -75,6 +78,7 @@ make                                  # msacm32.dll
 ## Documentation
 
 - [Cipher documentation](docs/cipher.md): every feature, how it works, and what to do when something doesn't.
+- [Changelog](CHANGELOG.md): what is new in each version.
 
 ## Credits
 

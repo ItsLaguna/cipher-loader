@@ -1,6 +1,6 @@
 # Cipher documentation
 
-This document covers Cipher 0.6.3.
+This document covers Cipher 0.7.4.
 
 - [Overview](#overview)
 - [Folders and files](#folders-and-files)
@@ -11,6 +11,7 @@ This document covers Cipher 0.6.3.
 - [Files in the game folder](#files-in-the-game-folder)
 - [Infinite Heaven, IHHook and Zeta](#infinite-heaven-ihhook-and-zeta)
 - [Coming from SnakeBite](#coming-from-snakebite)
+- [Updates](#updates)
 - [Settings](#settings)
 - [Troubleshooting](#troubleshooting)
 - [How it works](#how-it-works)
@@ -38,7 +39,8 @@ Everything is in a `cipher` folder next to `mgsvtpp.exe`:
 | `gamefiles.cfg` | What Cipher has put in the game folder |
 | `backup/` | Files that were in the game folder before a mod replaced them |
 | `kept/` | Files from a mod that you or the game changed, such as settings |
-| `old/` | DLLs that were still in use when their mod was turned off |
+| `old/` | Replaced files, emptied when the game starts |
+| `incoming/` | Mods being added. Usually not there |
 | `imgui.ini` | Size and position of the window |
 
 ## The window
@@ -54,11 +56,12 @@ The top of the list has the highest priority. New mods are added at the top.
 - **Folders** can hold other folders. With **Only one mod at a time**, turning on a mod in the folder turns the others in it off. This is good for different versions of the same thing.
 - **Separators** are titles between mods. Click one to hide or show what is under it.
 
-Select a mod to see its version, author, description, conflicts and files. **Recent activity** at the bottom shows what Cipher just did.
+Select a mod to see its version, author, description, conflicts and files, and to open its Nexus Mods page. Links in the description can be clicked. **Recent activity** at the bottom shows what Cipher just did.
 
 | Next to a mod | Meaning |
 | --- | --- |
 | (new) | Found since the last time |
+| (update) | Nexus Mods has a newer version, see [Updates](#updates) |
 | (N loaded) | Files of this mod the game has opened so far |
 | (N overridden) | A mod higher in the list changes these files too, and wins |
 | (applying...) | Textures are being swapped right now |
@@ -77,7 +80,13 @@ A file shown as **[not needed yet]** is fine: the game just hasn't asked for it.
 - **`.mgsv` files**, made for SnakeBite. They are used as they are.
 - **Folders** with the same layout as the inside of a `.mgsv`, for example `cipher/mods/My mod/Assets/tpp/...`. This is handy while making a mod. Files for the game folder go in `GameDir`, and a `metadata.xml` can hold the name, version and author.
 
-`.zip` files are not read. Extract the `.mgsv` first.
+**`.zip` files** can be added as downloaded. Cipher takes the `.mgsv` out and deletes the `.zip`. This only happens to the one in `cipher/mods`: a file you add from somewhere else is copied first, and the original stays where it is. If there is more than one mod in a `.zip`, new ones start turned off so you can pick. `.7z` and `.rar` files have to be extracted first.
+
+### Updating a mod
+
+Add the new version like any other mod. If it has the same file name, or it is the same mod (by name and author) with a higher version number, it replaces the old one and keeps its place, folder, given name, and whether it is on. Otherwise it is added as another mod, and you can delete the old file yourself.
+
+The old file goes to `cipher/old` until the next start.
 
 ## Conflicts and merging
 
@@ -127,10 +136,31 @@ If `snakebite.xml` still lists mods, Cipher leaves it alone and says so in the a
 
 Don't use both at the same time.
 
+## Updates
+
+Settings, Updates looks for new versions. Nothing is asked unless you press **Check now**, or turn on **Check for updates when the game starts**, which is off by default.
+
+**Cipher** is checked on this repository's releases. **Update Cipher** downloads the new `msacm32.dll`, checks it against the release's checksum and puts it in place. It is used from the next start.
+
+**Mods** are checked on Nexus Mods, by comparing the version in the mod's file with the one on its page. Mods with a newer version are listed with these buttons:
+
+- **Open page:** opens the mod's page in your browser. **Copy link** is there in case that doesn't work.
+- **Ignore:** hides it until there is a version after that one. Some authors forget to change the version inside the file, so an updated mod can still look old.
+- **Change page:** for when it's the wrong mod. Some files name the page of another mod. Hover over the mod's name to see which page Cipher is looking at.
+
+**When it says there is an update, but you have the latest:** Nexus Mods has one version for the whole page, while a page can have several files, and some carry another number inside. Download the `.zip` again and add it, even if you already have the mod. Cipher then remembers that what you have is what the page has now, and only tells you when the page gets a newer version. For a mod you don't have yet, this works with files downloaded in the last two days. You can also press **Ignore**.
+
+Cipher doesn't download mods itself. Nexus Mods only allows that for apps they have approved, and mostly for Premium members. Download the new version on the page and add the `.zip`, see [Updating a mod](#updating-a-mod).
+
+A mod that doesn't say where it comes from can't be checked until you set its page. They are listed with a **Set page** button. For mods added from a `.zip` as downloaded, Cipher takes the right page from its name. You can also do this in the Mods tab: select the mod and press **Set Nexus Mods page**, or **Change** if it has one.
+
+**What is sent:** the numbers of the mods' pages go to Nexus Mods, with Cipher's name and version. No account, key or anything else about you or your game is needed or sent.
+
 ## Settings
 
 | Section | Option | What it does |
 | --- | --- | --- |
+| Updates | Check for updates when the game starts | See [Updates](#updates) |
 | Appearance | Theme, Font, Size, Background opacity, Corner rounding, Custom accent colour | How the window looks |
 | Controls | Open/close key | F9 by default. Press the button, then a key |
 | Controls | Controller shortcut | Press Change, hold two or more buttons, then let go |
@@ -187,6 +217,7 @@ IHHook changes some of the same functions. The two are made to work side by side
 | `mods.cpp` | The mod list, reading `.mgsv` files, the index of what mods change |
 | `fpk.c` | Reading and merging packs |
 | `gamedir.cpp` | Files in the game folder, `snakebite.xml`, conflicts, Zeta's menu |
+| `updates.cpp` | Looking for new versions of Cipher and the mods |
 | `live.cpp` | Swapping textures the game has loaded |
 | `ftex.c` | Reading the game's textures |
 | `overlay.cpp` | The window |
