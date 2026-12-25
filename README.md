@@ -2,7 +2,7 @@
 
 # Cipher
 
-Cipher is a runtime mod loader for METAL GEAR SOLID V: THE PHANTOM PAIN. It reads `.mgsv` mods straight from a folder and gives their files to the game while it runs. Nothing has to be unpacked or repacked, the game's archives are never written to, and SnakeBite isn't needed.
+Cipher is a runtime mod loader and manager for METAL GEAR SOLID V: THE PHANTOM PAIN. It reads `.mgsv` mods straight from a folder and gives their files to the game while it runs. Nothing has to be unpacked or repacked, the game's archives are never written to, and SnakeBite isn't needed.
 
 [IHHook](https://www.nexusmods.com/metalgearsolidvtpp/mods/1226), [Infinite Heaven](https://www.nexusmods.com/metalgearsolidvtpp/mods/45) and [Zeta](https://www.nexusmods.com/metalgearsolidvtpp/mods/1309) work through it: put their `.mgsv` files in the mods folder and start the game.
 
