@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/cipher.png" alt="Cipher" width="700"></p>
+
 # Cipher
 
 Cipher is a runtime mod loader for METAL GEAR SOLID V: THE PHANTOM PAIN. It reads `.mgsv` mods straight from a folder and gives their files to the game while it runs. Nothing has to be unpacked or repacked, the game's archives are never written to, and SnakeBite isn't needed.
