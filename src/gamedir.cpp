@@ -275,14 +275,282 @@ static void read_zeta()
     if (any) mods_changed();
 }
 
+// ---- scripts, while the game runs ----
+// Infinite Heaven loads the scripts in mod\\modules once, and Zeta its mods in mod\\zeta. A small script of
+// Cipher's own among them (CipherLive.lua) looks once a second whether cipher\\live.txt has a new list, and
+// loads or drops what changed. It answers in cipher\\live_ok.txt. Side ops, and what Zeta only reads
+// at the start, still need a restart.
+static const char BRIDGE[] =
+    R"LUA(-- Written by Cipher. Lets it turn scripts on and off while the game runs, through Infinite Heaven.
+local this={updateOutsideGame=true}
+local dir=InfCore.gamePath.."cipher/"
+local have,zeta,done,nextTime
+local libs={}
+local tables={}
+local function log(text) InfCore.Log("[Cipher] "..text,false,true) end
+-- The list and the scripts in it are read with io.open, not loadfile, so the game's own file loading has no part in it.
+local function text_of(name)
+  local f=io.open(dir..name,"r")
+  if not f then return nil end
+  local t=f:read("*all")
+  f:close()
+  return t
+end
+local function write(name,text)
+  local f=io.open(dir..name,"w")
+  if f then f:write(text) f:close() end
+end
+local function wanted() -- one thing on each line, a number on the first says which list this is
+  local text=text_of("live.txt")
+  local n=text and tonumber(text:match("^(%d+)"))
+  if not n then return nil end
+  local w={n=n,modules={},boot={},libs={},tables={},zeta="",bootZeta=""}
+  for kind,name,version,more in text:gmatch("(%a) (%S+) ?(%S*) ?(%S*)") do
+    if kind=="m" then w.modules[name]=version
+    elseif kind=="b" then w.boot[name]=version
+    elseif kind=="z" then w.zeta=name
+    elseif kind=="y" then w.bootZeta=name
+    elseif kind=="t" then w.tables[name]=version
+    elseif kind=="l" then w.libs[name]={version=version,update=more=="1"} end
+  end
+  return w
+end
+local function same(a,b)
+  for k,v in pairs(a) do if b[k]~=v then return false end end
+  for k,v in pairs(b) do if a[k]~=v then return false end end
+  return true
+end
+local function ready(checks)
+  if not checks or not checks.missionCanStart or not (checks.inGame or checks.inSafeSpace) or checks.inDemo then return false end
+  return not (TppScriptVars and TppScriptVars.IsSavingOrLoading and TppScriptVars.IsSavingOrLoading())
+end
+local function place(name,module) -- in the list Infinite Heaven goes through every frame
+  for i=1,#InfModules do
+    if InfModules[i].name==name then
+      if module then InfModules[i]=module else table.remove(InfModules,i) end
+      return
+    end
+  end
+  if module then table.insert(InfModules,module) end
+end
+-- A script the game itself runs only once, at its start: a long list of calls that fill in the staff tables. Each of
+-- these replaces the entry it is about (seen in the game's code), so they can be made again. First the script runs with
+-- stand-ins that only note the calls. If there is any other call in it, or an error, the game does not get to see it.
+local known={RegisterStaffTypePeaks=1,RegisterRandomRange=1,RegisterStaffBaseRankRange=1,RegisterStaffMinBaseRank=1,RegisterSectionLvLine=1,RegisterSkillDrawingParam=1,
+  SortSkillDrawingParamTable=1,RegisterQuestSkillDrawingParam=1,SortQuestSkillDrawingParamTable=1,RegisterUniqueStaff=1,RegisterMissionBaseStaffTypes=1,RegisterBaseInitEnmityParam=1,
+  RegisterInitEnmityOffset=1,RegisterTimeMinutePer1Enmity=1,RegisterMoraleParam=1,RegisterMedalParam=1,RegisterLanguageParam=1,RegisterPandemicParam=1,RegisterOgreUserVolunteerStaffParam=1,
+  RegisterOgreUserVolunteerStaffTypes=1,RegisterCommonVolunteerStaffHeroicParam=1,RegisterCommonVolunteerStaffOgreParam=1,RegisterCommonVolunteerStaffClearTimeParam=1}
+local function fill_table(name)
+  local text=text_of("live/"..name..".lua")
+  if not text then return "no file" end
+  local chunk,err=loadstring(text,"@"..name..".lua")
+  if not chunk then return err end
+  local calls,other={},nil
+  local stand=setmetatable({},{__index=function(_,k)
+    return function(...)
+      if not known[k] or type(TppMotherBaseManagement[k])~="function" then other=other or tostring(k) end
+      calls[#calls+1]={k,select("#",...),...}
+    end
+  end})
+  local env=setmetatable({TppMotherBaseManagement=stand},{__index=_G})
+  env._G=env
+  setfenv(chunk,env)
+  local ok,why=pcall(chunk)
+  if not ok then return why end
+  if other then return "calls "..other end
+  if #calls==0 then return "has no calls" end
+  for i=1,#calls do
+    local c=calls[i]
+    TppMotherBaseManagement[c[1]](unpack(c,3,2+c[2]))
+  end
+  log(name..": "..#calls.." calls made again")
+end
+local function put_camera_back(checks)
+  if checks.inGame and not checks.inSafeSpace and not checks.usingAltCamera and Player and Player.SetAroundCameraManualMode then pcall(Player.SetAroundCameraManualMode,false) end
+end
+local function apply(checks,want,say)
+  local gone=false
+  for name in pairs(have) do
+    if not want.modules[name] then
+      place(name,nil) _G[name]=nil package.loaded[name]=nil have[name]=nil gone=true
+      if InfModules.externalModules then InfModules.externalModules[name]=nil end
+      log(name.." is off")
+    end
+  end
+  for name,version in pairs(want.modules) do
+    if have[name]~=version then
+      have[name]=version
+      local ok,module=pcall(InfCore.LoadExternalModule,name,true)
+      if ok and type(module)=="table" then
+        module.name=name
+        if InfModules.externalModules then InfModules.externalModules[name]=true end
+        if module.registerIvars and Ivars and Ivars.RegisterIvars then pcall(Ivars.RegisterIvars,module,module.registerIvars) end
+        place(name,module)
+        if type(module.PostAllModulesLoad)=="function" then pcall(module.PostAllModulesLoad,true) end
+        if module.registerMenus then say("r "..name) end
+        log(name.." is on")
+      else
+        say("! "..name) log(name.." did not load: "..tostring(module))
+      end
+    end
+  end
+  for name in pairs(libs) do
+    if not want.libs[name] then
+      if _G[name]==libs[name].lib then _G[name]=nil end
+      libs[name]=nil gone=true log(name.." is off")
+    end
+  end
+  for name,w in pairs(want.libs) do
+    if not libs[name] or libs[name].version~=w.version then
+      local lib
+      local text=text_of("live/"..name..".lua")
+      local chunk,err
+      if text then chunk,err=loadstring(text,"@"..name..".lua") else err="no file" end
+      if chunk then
+        local ok,r=pcall(chunk)
+        if not ok then err=r elseif type(r)=="table" then lib=r else lib=_G[name] end
+      end
+      if type(lib)=="table" then
+        _G[name]=lib libs[name]={lib=lib,version=w.version,update=w.update,bad=0} log(name.." is on")
+      else
+        libs[name]={version=w.version,bad=99} say("! "..name) log(name.." did not load: "..tostring(err))
+      end
+    end
+  end
+  if gone then put_camera_back(checks) end
+  for name,version in pairs(want.tables) do
+    if tables[name]~=version then
+      tables[name]=version
+      local ok,err=pcall(fill_table,name)
+      if not ok or err then say("! "..name) log(name.." could not be used: "..tostring(err)) end
+    end
+  end
+  if want.zeta~=zeta then
+    zeta=want.zeta
+    if ZetaCore and ZetaCore.ReloadMods then
+      local ok,err=pcall(ZetaCore.ReloadMods,{force=true})
+      if ok then log("Zeta loaded its mods again") else say("! zeta") log("Zeta: "..tostring(err)) end
+    end
+  end
+end
+local function forward(what,...)
+  for name,l in pairs(libs) do
+    local f=l.lib and l.bad<3 and l.lib[what]
+    if type(f)=="function" and (what~="Update" or l.update) then
+      local ok,err=pcall(f,...)
+      if not ok then l.bad=l.bad+1 log(name.."."..what..": "..tostring(err)..(l.bad==3 and ", turned off" or "")) end
+    end
+  end
+end
+local since
+local function look(checks,time)
+  if not ready(checks) then since=nil return end
+  since=since or time
+  if time-since<4 then return end -- everything has settled after loading
+  local want=wanted()
+  if not want or want.n==done then return end
+  done=want.n
+  if not have then
+    have={} for k,v in pairs(want.boot) do have[k]=v end
+    zeta=want.bootZeta
+  end
+  if same(have,want.modules) and zeta==want.zeta and not next(want.libs) and not next(libs) and same(tables,want.tables) then return end -- nothing to do
+  write("live_busy.txt",tostring(want.n))
+  local said={}
+  local ok,err=pcall(apply,checks,want,function(t) said[#said+1]=t end)
+  if not ok then said[#said+1]="! Cipher" log("could not apply: "..tostring(err)) end
+  write("live_ok.txt",want.n.."\n"..table.concat(said,"\n").."\n")
+end
+function this.Update(checks,time)
+  if not nextTime or time>=nextTime or nextTime-time>5 then
+    nextTime=time+1
+    local ok,err=pcall(look,checks,time)
+    if not ok then log(tostring(err)) end
+  end
+  forward("Update")
+end
+function this.OnAllocate(...) forward("OnAllocate",...) end
+function this.Init(...) forward("Init",...) end
+function this.OnReload(...) forward("OnReload",...) end
+function this.OnMissionCanStart(...) forward("OnMissionCanStart",...) end
+return this
+)LUA";
+struct Live { std::map<std::string, std::string> modules; std::string zeta; std::map<std::string, std::pair<uint32_t, bool>> libs; std::string table; bool operator==(const Live &o) const { return modules == o.modules && zeta == o.zeta && libs == o.libs && table == o.table; } };
+static bool s_bridge; static int s_asked, s_answered; static Live s_live, s_live_boot; static std::map<std::string, std::pair<std::string, uint32_t>> s_asked_files; static std::set<std::string> s_stuck, s_fixed; // s_stuck: files that need a restart after all, s_fixed: those known beforehand
+static bool core(const Mod &m) { return m.is_ih || m.is_ihhook || m.is_zeta; }
+static bool live_key(const std::string &k) { for (char c : k) if (c == ' ') return false; return (!k.compare(0, 12, "mod/modules/") || !k.compare(0, 9, "mod/zeta/")) && k.size() > 4 && !k.compare(k.size() - 4, 4, ".lua") && k.find('/', k[4] == 'm' ? 12 : 9) == std::string::npos; }
+static bool zeta_static(const Mod &m, const ModFile &f) // Zeta uses these parts of a mod only when the game starts
+{
+    static const char *const T[] = { ".MbmCommonSetting", ".EquipDevelopConstSetting", ".WeaponPartsUiSetting", ".WeaponPartsCombinationSettings", ".MessageTable", ".SetMessageTable" };
+    size_t n = 0; uint8_t *b = mods_read(m, f, &n); std::string s(b ? (char *)b : "", b ? n : 0); free(b); for (auto t : T) if (s.find(t) != std::string::npos) return true;
+    return false;
+}
+static std::string stem(const std::string &rel) { size_t a = rel.find_last_of("/\\") + 1; return rel.substr(a, rel.size() - a - 4); }
+// The game's list of what staff is like. The game reads it only at its start, but it can be filled in again: see BRIDGE
+#define TABLE "MbmCommonSetting"
+static uint64_t s_table; static std::string s_table_from; static int s_table_asked; static bool s_table_bad; // the file, whose version was asked for, in which question, and whether that failed
+static void table_live(const std::vector<ModP> &on, const Index &x, Live *w) // notes the version it should have, if that is not the one it started with
+{
+    w->table = s_live.table; std::string was; if (!s_table || s_table_bad || !loaded_get(s_table, was) || (!was.empty() && was[0] == '!')) return; // not used so far: the game will read the right one
+    std::string is = x.source(s_table); if (is == was && w->table.empty()) return;
+    for (auto &m : on) for (auto &f : m->game) if (!gamedir_key(f.rel).compare(0, 9, "mod/zeta/")) { // Zeta has put changes of its own into it
+        static std::map<uint32_t, bool> known; auto k = known.find(f.crc);
+        if (k == known.end()) { size_t n = 0; uint8_t *b = mods_read(*m, f, &n); k = known.emplace(f.crc, std::string(b ? (char *)b : "", b ? n : 0).find("." TABLE) != std::string::npos).first; free(b); }
+        if (k->second && !core(*m)) return;
+    }
+    size_t n = 0; uint8_t *b; int r = x.find(s_table);
+    if (r >= 0) b = mods_read(*x.refs[r].mod, x.file(r), &n); else { b = game_read(s_table, &n); loaded_set(s_table, was); } // reading it is not using it
+    if (!b || !n || std::string((char *)b, n).find("TppMotherBaseManagement") == std::string::npos) { put("! " TABLE ": %s is not readable (%llu bytes)", r < 0 ? "the game's own" : is.c_str(), (uint64_t)n); free(b); return; }
+    char c[16]; snprintf(c, sizeof c, "%08lx", (unsigned long)crc32(0, b, (uInt)n));
+    if (w->table == c) { if (s_table_asked) s_table_from = is; else loaded_set(s_table, is); } // the same contents
+    else if (write_file(g_home + L"\\live\\" TABLE L".lua", b, n)) { w->table = c; s_table_from = is; s_table_asked = s_asked + 1; }
+    free(b);
+}
+static void write_live(const std::vector<ModP> &on, const std::unordered_map<std::string, ModFile> &ih_own, const std::map<std::string, std::pair<std::string, uint32_t>> &files, bool start, const Index &x, GameDir &g)
+{
+    bool ih = false; for (auto &m : on) ih |= m->is_ih;
+    std::wstring me = root() + L"mod\\modules\\CipherLive.lua"; if (start) {
+        s_bridge = ih; std::wstring busy = g_home + L"\\live_busy.txt"; DeleteFileW((g_home + L"\\live.lua").c_str()); DeleteFileW((g_home + L"\\live.txt").c_str()); DeleteFileW((g_home + L"\\live_ok.txt").c_str());
+        if (there(busy)) { DeleteFileW(busy.c_str()); if (s_bridge) { s_bridge = false; feed("! The game closed while scripts were being loaded, so this time they only change with a restart"); } }
+        if (s_bridge) write_file(me, BRIDGE, sizeof BRIDGE - 1); else if (there(me)) DeleteFileW(me.c_str()); }
+    if (!s_bridge) return;
+    Live w; uLong z = 0; std::vector<std::pair<const Mod *, const Extra *>> libs; char c[16];
+    for (auto &f : files) {
+        if (!live_key(f.first) || ih_own.count(f.first)) continue;
+        snprintf(c, sizeof c, "%08x", f.second.second); if (f.first[4] == 'm') w.modules[stem(s_own.count(f.first) ? s_own[f.first].rel : f.first)] = c; else { z = crc32(z, (const Bytef *)f.first.data(), (uInt)f.first.size()); z = crc32(z, (const Bytef *)c, 8); }
+    }
+    snprintf(c, sizeof c, "%08lx", (unsigned long)z); w.zeta = c;
+    if (ih) for (auto &m : on) for (auto &e : m->extras) if (!w.libs.count(e.name)) { uint32_t v = m->files[e.file].crc; if (!m->files[e.file].zip) { size_t n = 0; if (uint8_t *b = mods_read(*m, m->files[e.file], &n)) { v = crc32(0, b, (uInt)n); free(b); } } w.libs[e.name] = { v, e.update }; libs.push_back({ m.get(), &e }); g.through.insert(m->id); }
+    if (!start) table_live(on, x, &w);
+    if (start) s_live_boot = w, s_live_boot.libs.clear();
+    if (!start && w == s_live) return;
+    for (auto &l : libs) { size_t n = 0; if (uint8_t *b = mods_read(*l.first, l.first->files[l.second->file], &n)) { write_file(g_home + L"\\live\\" + wide(l.second->name) + L".lua", b, n); free(b); } }
+    std::string t = std::to_string(++s_asked) + "\n"; for (auto &m : w.modules) t += "m " + m.first + " " + m.second + "\n"; for (auto &m : s_live_boot.modules) t += "b " + m.first + " " + m.second + "\n";
+    t += "z " + w.zeta + "\ny " + s_live_boot.zeta + "\n"; for (auto &l : w.libs) t += "l " + l.first + " " + std::to_string(l.second.first) + (l.second.second ? " 1\n" : " 0\n");
+    if (!w.table.empty()) t += "t " TABLE " " + w.table + "\n";
+    std::wstring p = g_home + L"\\live.txt", n = p + L".new"; if (write_file(n, t.data(), t.size())) MoveFileExW(n.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING);
+    s_live = w; s_asked_files = files;
+}
+static void read_live() // the answer: a number, then a line for each script that did not work out
+{
+    std::wstring p = g_home + L"\\live_ok.txt"; HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0); if (h == INVALID_HANDLE_VALUE) return;
+    std::vector<char> b(8192); DWORD n = 0; ReadFile(h, b.data(), (DWORD)b.size() - 1, &n, 0); CloseHandle(h); DeleteFileW(p.c_str()); DeleteFileW((g_home + L"\\live_busy.txt").c_str());
+    std::istringstream f(std::string(b.data(), n)); std::string l; std::getline(f, l); int k = atoi(l.c_str()); if (k != s_asked || k == s_answered) return;
+    s_answered = k; s_stuck.clear(); int bad = 0; bool table = s_table_asked > 0; s_table_asked = 0;
+    while (std::getline(f, l)) { if (l.size() < 3) continue; std::string name = l.substr(2); while (!name.empty() && name.back() == '\r') name.pop_back(); if (l[0] == 'r') s_stuck.insert(gamedir_key("mod/modules/" + name + ".lua")); else { if (name == TABLE) { s_table_bad = true; table = false; } bad++; feed("! %s did not load, IHHook's log says why", name.c_str()); } }
+    for (auto i = s_boot.begin(); i != s_boot.end();) if (live_key(i->first) && !s_stuck.count(i->first) && !s_fixed.count(i->first)) i = s_boot.erase(i); else ++i;
+    for (auto &a : s_asked_files) if (live_key(a.first) && !s_stuck.count(a.first) && !s_fixed.count(a.first)) s_boot[a.first] = a.second;
+    if (table) { loaded_set(s_table, s_table_from); feed("Staff settings changed, for soldiers that appear from now on"); } else if (k > 1 && !bad) feed("Scripts loaded"); SetEvent(s_wake);
+}
+
 // ---- applying the list ----
 static void sync(bool start)
 {
-    std::vector<ModP> on; std::shared_ptr<const Index> x; { std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &m : g_mods) if (m->enabled && !m->broken) on.push_back(m); x = mods_index(); }
+    std::vector<ModP> on; std::shared_ptr<const Index> x; { std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &m : mods_order()) if (m->enabled && !m->broken) on.push_back(m); x = mods_index(); if (!s_table) for (auto &m : g_mods) for (auto &f : m->files) if (f.rel == "Assets/tpp/motherbase/script/" TABLE ".lua") s_table = f.hash; }
     Wanted want; for (auto &m : on) for (auto &f : m->game) want.emplace(gamedir_key(f.rel), Want{ m, &f }); // the top one wins
     if (start) for (auto &o : s_own) if (is_dll(o.first) && there(at(o.second.rel))) s_boot[o.first] = { o.second.mod, o.second.crc }; // already loaded, or not, by now
     int in = 0, out = 0; s_failed.clear(); std::vector<std::string> gone;
-    for (auto &o : s_own) if (!want.count(o.first) && (start || is_dll(o.first))) gone.push_back(o.first); // the rest stays until the next start: scripts may still be using it
+    for (auto &o : s_own) if (!want.count(o.first) && (start || is_dll(o.first) || (s_bridge && live_key(o.first)))) gone.push_back(o.first); // the rest stays until the next start: scripts may still be using it
     for (auto &k : gone) if (take_out(k)) out++; else { s_failed[s_own[k].mod]++; feed("! %s could not be taken out of the game folder", s_own[k].rel.c_str()); }
     for (auto &w : want) {
         auto o = s_own.find(w.first); if (o != s_own.end() && o->second.crc == w.second.f->crc && there(at(o->second.rel))) { o->second.mod = w.second.m->id; continue; }
@@ -292,6 +560,13 @@ static void sync(bool start)
     save_own(); write_xml(on); write_zeta();
     if (start) for (auto &o : s_own) if (!is_dll(o.first)) s_boot[o.first] = { o.second.mod, o.second.crc };
     auto g = std::make_shared<GameDir>(); g->failed = s_failed; for (auto &w : want) g->want[w.first] = w.second.m->id;
+    std::unordered_map<std::string, ModFile> own; std::map<std::string, std::pair<std::string, uint32_t>> files; auto &fixed = s_fixed;
+    for (auto &m : on) if (core(*m)) for (auto &f : m->game) own[gamedir_key(f.rel)] = f;
+    for (auto &w : want) { files[w.first] = { w.second.m->id, w.second.f->crc }; if (!w.first.compare(0, 9, "mod/zeta/") && !own.count(w.first)) { static std::map<uint32_t, bool> known; auto k = known.find(w.second.f->crc); if (k == known.end()) k = known.emplace(w.second.f->crc, zeta_static(*w.second.m, *w.second.f)).first; if (k->second) fixed.insert(w.first); } }
+    write_live(on, own, files, start, *x, *g); if (s_table_asked) g->live_file = s_table;
+    if (s_bridge) for (auto &w : want) { auto b = s_boot.find(w.first); if ((b == s_boot.end() || b->second.second != w.second.f->crc) && live_key(w.first) && !own.count(w.first) && !s_stuck.count(w.first) && !fixed.count(w.first)) g->soon.insert(w.second.m->id); }
+    if (s_bridge) for (auto &b : s_boot) if (!want.count(b.first) && live_key(b.first) && !s_stuck.count(b.first)) g->soon.insert(b.second.first);
+    if (s_bridge && s_asked != s_answered) for (auto &m : on) if (g->through.count(m->id)) { g->restart.insert(m->id); g->soon.insert(m->id); }
     for (auto &w : want) { auto b = s_boot.find(w.first); if (b == s_boot.end() || b->second.second != w.second.f->crc) { g->restart.insert(w.second.m->id); if (b != s_boot.end()) g->restart.insert(b->second.first); } }
     for (auto &b : s_boot) if (!want.count(b.first)) g->restart.insert(b.second.first);
     if (!start) {
@@ -301,7 +576,7 @@ static void sync(bool start)
     }
     std::lock_guard<std::mutex> lk(s_mtx); s_now = g;
 }
-static DWORD WINAPI worker(void *) { for (;;) if (WaitForSingleObject(s_wake, s_zeta ? 400 : INFINITE) == WAIT_OBJECT_0) sync(false); else read_zeta(); }
+static DWORD WINAPI worker(void *) { for (;;) if (WaitForSingleObject(s_wake, s_zeta || s_bridge ? 400 : INFINITE) == WAIT_OBJECT_0) sync(false); else { if (s_zeta) read_zeta(); if (s_bridge) read_live(); } }
 void gamedir_start()
 {
     DeleteFileW((g_home + L"\\zeta.txt").c_str()); for (auto &p : zeta_files()) DeleteFileW(p.c_str()); empty_old(); load_own(); sync(true); s_wake = CreateEventW(0, FALSE, TRUE, 0); HANDLE t = CreateThread(0, 0, worker, 0, 0, 0); if (t) CloseHandle(t);

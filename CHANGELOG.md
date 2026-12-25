@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.9.15
+
+Most changes no longer need a restart, and there is a new Tweaks tab.
+
+**While you play**
+
+- **Your character's model** changes when you turn a mod for the outfit you wear on or off.
+- **Scripts change without a restart** when Infinite Heaven is on: its add-ons, Zeta mods, camera mods and staff mods such as S++ Soldiers.
+- Camera mods and others that replace the same files as Infinite Heaven now work together with it.
+- Mods say what they are waiting for: `(applying...)`, `(next area)` or `(restart to apply)`.
+
+**Looks (Tweaks tab)**
+
+- Wear one outfit and show another, with the camo of your choice. The one you selected keeps its stats.
+- The hospital patient, Ocelot and Quiet can be picked too.
+- If a look doesn't load, Cipher goes back to your outfit by itself.
+
+**Mod list**
+
+- **Always win** lets a mod win every conflict, wherever it is in the list.
+- Select several mods with Ctrl or Shift and move them together.
+- Moving a separator moves the mods under it, and separators no longer end up inside each other.
+- Mods can be deleted from the list, after a question.
+
+**Controller**
+
+- L1 and R1 change tabs. Left and right move between the list and the details, and only A opens or closes a section.
+
+**Other**
+
+- When the game crashes, the log says where.
+
 ## 0.7.4
 
 The first public release of Cipher, a runtime mod loader for METAL GEAR SOLID V: THE PHANTOM PAIN. Your `.mgsv` mods stay as they are, and the game gets their files while it runs, with no unpacking or repacking.

@@ -7,7 +7,9 @@
 #include <functional>
 #include <commdlg.h>
 std::mutex g_mods_mtx; std::vector<ModP> g_mods; volatile bool g_scanning; volatile LONG g_index_gen;
-static uint64_t (*s_hash)(const char *); static uint64_t X_FPK, X_FPKD;
+static uint64_t (*s_hash)(const char *); uint64_t g_pack_type[2];
+#define X_FPK g_pack_type[0]
+#define X_FPKD g_pack_type[1]
 static std::mutex s_idx_mtx; static std::shared_ptr<const Index> s_idx = std::make_shared<Index>();
 static std::mutex s_load_mtx; static std::unordered_map<uint64_t, std::string> s_loaded;
 #define NOT_ASSETS (1ull << 50) // set by the game on paths outside /Assets/
@@ -20,6 +22,7 @@ static bool is_tex(uint64_t h) { for (uint64_t x : g_tex_type) if (h >> 51 == x)
 #define BASE ((1ull << 50) - 1) // the path without its type: all parts of a texture share it
 void loaded_set(uint64_t h, const std::string &src) { if (is_tex(h)) live_saw(h & BASE); std::lock_guard<std::mutex> lk(s_load_mtx); s_loaded[h] = src; }
 bool loaded_get(uint64_t h, std::string &src) { std::lock_guard<std::mutex> lk(s_load_mtx); auto i = s_loaded.find(h); if (i == s_loaded.end()) return false; src = i->second; return true; }
+void loaded_forget_pack(uint64_t h) { std::lock_guard<std::mutex> lk(s_load_mtx); s_loaded.erase(h); }
 std::vector<uint64_t> loaded_stale()
 {
     auto x = mods_index(); std::vector<uint64_t> r; std::lock_guard<std::mutex> lk(s_load_mtx);
@@ -172,6 +175,7 @@ static void save_list() // g_mods_mtx held
         if (!m->folder.empty()) fprintf(f, "\t@%s", m->folder.c_str());
         if (!m->alias.empty()) fprintf(f, "\t=%s", m->alias.c_str());
         if (m->page) fprintf(f, "\t#%d", m->page);
+        if (m->wins) fputs("\t^1", f);
         if (m->sep_center || m->sep_bold || m->sep_closed) fprintf(f, "\t!%s%s%s", m->sep_center ? "c" : "", m->sep_bold ? "b" : "", m->sep_closed ? "x" : "");
         fputs("\n", f);
     }
@@ -189,7 +193,7 @@ static std::vector<ModP> read_list()
         while (t != std::string::npos) {
             size_t e = s.find('\t', t + 1); std::string v = s.substr(t + 1, e == std::string::npos ? e : e - t - 1); t = e;
             if (v.size() < 2) continue;
-            if (v[0] == '@') m->folder = v.substr(1); else if (v[0] == '=') m->alias = v.substr(1); else if (v[0] == '#') m->page = std::max(0, atoi(v.c_str() + 1));
+            if (v[0] == '@') m->folder = v.substr(1); else if (v[0] == '=') m->alias = v.substr(1); else if (v[0] == '#') m->page = std::max(0, atoi(v.c_str() + 1)); else if (v[0] == '^') m->wins = true;
             else if (v[0] == '!') { m->sep_center = v.find('c') != v.npos; m->sep_bold = v.find('b') != v.npos; m->sep_closed = v.find('x') != v.npos; }
         }
         r.push_back(m);
@@ -223,13 +227,16 @@ void mods_enable(Mod &m, bool on)
     m.enabled = on; m.fresh = false; if (!on || m.folder.empty() || !g_exclusive.count(m.folder)) return;
     for (auto &o : g_mods) if (o.get() != &m && o->folder == m.folder) o->enabled = false;
 }
+static const char TPP[] = "Assets/tpp/script/lib/Tpp.lua", TPPMAIN[] = "Assets/tpp/script/lib/TppMain.lua";
+std::vector<ModP> mods_order() { auto l = g_mods; std::stable_partition(l.begin(), l.end(), [](const ModP &m) { return m->wins; }); return l; }
 static void build_index() // g_mods_mtx held
 {
-    auto x = std::make_shared<Index>();
-    for (size_t i = g_mods.size(); i--;) { // from the bottom up, so the top one comes first
-        ModP &m = g_mods[i]; if (!m->enabled || m->broken) continue;
+    auto x = std::make_shared<Index>(); auto l = mods_order(); bool ih = false; for (auto &m : l) ih |= m->is_ih && m->enabled && !m->broken;
+    for (size_t i = l.size(); i--;) { // from the bottom up, so the top one comes first
+        ModP &m = l[i]; if (!m->enabled || m->broken) continue;
         x->keep.push_back(m);
         for (int k = 0; k < (int)m->files.size(); k++) {
+            if (ih && !m->extras.empty() && (m->files[k].rel == TPP || m->files[k].rel == TPPMAIN)) continue; // Infinite Heaven runs what this mod adds
             auto r = x->first.emplace(m->files[k].hash, -1); x->refs.push_back({ m.get(), k, r.first->second }); r.first->second = (int)x->refs.size() - 1;
         }
     }
@@ -248,6 +255,27 @@ static bool lately(const std::wstring &path) // written, or put where it is, in 
     HANDLE h = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0); if (h == INVALID_HANDLE_VALUE) return false;
     FILE_BASIC_INFO b = {}; bool ok = GetFileInformationByHandleEx(h, FileBasicInfo, &b, sizeof b); CloseHandle(h); FILETIME t; GetSystemTimeAsFileTime(&t); int64_t now = (int64_t)stamp_of(t, 0);
     return ok && now - std::max(b.LastWriteTime.QuadPart, b.ChangeTime.QuadPart) < 2 * 864000000000ll;
+}
+static std::wstring real_path(const std::wstring &p) // where it really is, "" if that can't be found out
+{
+    HANDLE h = CreateFileW(p.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0); if (h == INVALID_HANDLE_VALUE) return L"";
+    std::vector<wchar_t> b(4096); DWORD n = GetFinalPathNameByHandleW(h, b.data(), (DWORD)b.size(), 0); CloseHandle(h); return n && n < b.size() ? std::wstring(b.data(), n) : L"";
+}
+// A .mgsv goes to cipher\old, which is emptied at the next start, because the game may be reading from it
+// right now. A folder goes to cipher\deleted and stays there: it can hold someone's own work, so Cipher
+// never deletes what is in it. Links are left alone, because moving one under Wine moves what it points to.
+bool mods_delete(const ModP &p)
+{
+    static int n; auto i = std::find(g_mods.begin(), g_mods.end(), p); if (i == g_mods.end() || p->sep || g_scanning) return false;
+    if (GetFileAttributesW(p->path.c_str()) != INVALID_FILE_ATTRIBUTES) {
+        std::wstring dir = real_path(mods_dir()), it = real_path(p->path), want = dir + L"\\" + p->path.substr(p->path.find_last_of(L'\\') + 1);
+        if (dir.empty() || it.empty() || _wcsicmp(it.c_str(), want.c_str())) { feed("! %s was not deleted: it is a link to another place. Remove the link from cipher\\mods yourself, then press Rescan.", p->shown().c_str()); return false; }
+    }
+    std::wstring dir = g_home + (p->is_folder ? L"\\deleted" : L"\\old"), to; CreateDirectoryW(dir.c_str(), 0);
+    if (p->is_folder) { to = dir + L"\\" + wide(p->id); for (int k = 2; GetFileAttributesW(to.c_str()) != INVALID_FILE_ATTRIBUTES; k++) to = dir + L"\\" + wide(p->id) + L" (" + std::to_wstring(k) + L")"; }
+    else to = dir + L"\\" + std::to_wstring(GetTickCount()) + L"_d" + std::to_wstring(n++) + L".mgsv";
+    if (!MoveFileExW(p->path.c_str(), to.c_str(), 0)) { DWORD e = GetLastError(); if (e != ERROR_FILE_NOT_FOUND) { feed("! %s could not be deleted (error %lu)", p->shown().c_str(), e); return false; } }
+    g_mods.erase(i); page_version_set(p->id, ""); feed("Deleted %s", p->shown().c_str()); mods_changed(); return true;
 }
 static bool was_new(const std::wstring &name) { std::lock_guard<std::mutex> lk(s_new_mtx); return s_new.erase(name) > 0; }
 struct Hint { int page = 0; bool off = false, recent = false; }; // what a .zip says about a mod from it
@@ -306,11 +334,29 @@ static bool same_file(const std::wstring &a, const std::wstring &b)
     if (y != INVALID_HANDLE_VALUE) CloseHandle(y);
     return same;
 }
+// Many mods add a script of their own, list it in the game's Tpp.lua, and have it called from TppMain.lua.
+// Infinite Heaven has its own versions of those two, so either the mod or Infinite Heaven would stop
+// working. The added script is all that matters, and Infinite Heaven can run it (see gamedir.cpp).
+static void find_extras(Mod &m)
+{
+    static const char *const GAME[] = { "Tpp","TppAnimal","TppAnimalBlock","TppCassette","TppCheckPoint","TppClock","TppDbgStr32","TppDebug","TppDefine","TppDemo","TppDemoBlock","TppDevelopFile","TppEmblem","TppEneFova","TppEnemy","TppException","TppFreeHeliRadio","TppGVars","TppGeneInter","TppGimmick","TppHelicopter","TppHero","TppInterrogation","TppLandingZone","TppLocation","TppMain","TppMarker","TppMath","TppMbFreeDemo","TppMission","TppMovie","TppPackList","TppPaz","TppPlayer","TppQuest","TppRadio","TppRanking","TppRatBird","TppReinforceBlock","TppResult","TppRevenge","TppReward","TppSave","TppScriptBlock","TppSequence","TppSound","TppStory","TppTelop","TppTerminal","TppTrap","TppTrophy","TppTutorial","TppUI","TppVarInit","TppWeather" };
+    int tpp = -1, main = -1; for (size_t i = 0; i < m.files.size(); i++) { if (m.files[i].rel == TPP) tpp = (int)i; if (m.files[i].rel == TPPMAIN) main = (int)i; }
+    if (tpp < 0 || main < 0 || m.is_ih) return;
+    auto text = [&](int i) { size_t n = 0; uint8_t *b = mods_read(m, m.files[i], &n); std::string s(b ? (char *)b : "", b ? n : 0); free(b); return s; };
+    std::string list = text(tpp), calls = text(main);
+    for (size_t i = 0; i < m.files.size(); i++) {
+        const std::string &r = m.files[i].rel; static const std::string DIR = "Assets/tpp/script/lib/"; if (r.compare(0, DIR.size(), DIR) || r.size() < DIR.size() + 5 || r.compare(r.size() - 4, 4, ".lua")) continue;
+        std::string n = r.substr(DIR.size(), r.size() - DIR.size() - 4); bool plain = !n.empty() && n.size() < 60 && !isdigit((unsigned char)n[0]); for (char c : n) plain &= isalnum((unsigned char)c) || c == '_';
+        for (auto g : GAME) plain &= n != g;
+        if (plain && list.find("/" + r) != std::string::npos) m.extras.push_back({ n, (int)i, calls.find(n + ".Update") != std::string::npos });
+    }
+}
 static ModP load_mod(const std::string &id, const std::wstring &path, uint64_t stamp, bool folder)
 {
     auto m = std::make_shared<Mod>(); m->id = m->name = id; m->stamp = stamp; m->is_folder = folder; m->path = path;
     if (folder) walk(*m, path, ""); else m->broken = !load_zip(*m);
     if (m->is_ih || m->is_ihhook) m->needs_ih = false;
+    if (!m->broken) find_extras(*m);
     return m;
 }
 static void take_in(std::vector<ModP> &found)
@@ -362,7 +408,7 @@ static void scan()
     for (auto &m : found) if (std::find(old.begin(), old.end(), m) == old.end()) put("  %s (%s): %d file(s), %d of them packs, %d for the game folder%s%s", m->name.c_str(), m->id.c_str(), (int)m->files.size(), m->packs, (int)m->game.size(), m->is_ih ? ", this is Infinite Heaven" : m->is_ihhook ? ", this is IHHook" : "", m->broken ? ", NOT READABLE" : "");
     // the saved order, then new mods on top (of those, the last by name goes highest)
     std::lock_guard<std::mutex> lk(g_mods_mtx); std::vector<ModP> saved = g_mods.empty() ? read_list() : g_mods, list; int fresh = 0;
-    for (auto &m : saved) { auto n = m->sep ? s_renamed.end() : s_renamed.find(m->id); if (n == s_renamed.end()) continue; auto c = std::make_shared<Mod>(); c->id = n->second; c->enabled = m->enabled; c->folder = m->folder; c->alias = m->alias; c->page = m->page; m = c; } // an update with another file name keeps its place
+    for (auto &m : saved) { auto n = m->sep ? s_renamed.end() : s_renamed.find(m->id); if (n == s_renamed.end()) continue; auto c = std::make_shared<Mod>(); c->id = n->second; c->enabled = m->enabled; c->folder = m->folder; c->alias = m->alias; c->page = m->page; c->wins = m->wins; m = c; } // an update with another file name keeps its place
     s_renamed.clear(); std::sort(found.begin(), found.end(), [](const ModP &a, const ModP &b) { return _stricmp(a->id.c_str(), b->id.c_str()) > 0; });
     for (auto &m : found) {
         bool known = false; for (auto &s : saved) if (!s->sep && s->id == m->id) known = true;
@@ -370,7 +416,7 @@ static void scan()
     }
     for (auto &s : saved) {
         if (s->sep) { list.push_back(s); continue; }
-        for (auto &m : found) if (m->id == s->id) { if (m != s) { m->enabled = s->enabled; m->folder = s->folder; m->alias = s->alias; m->page = s->page; } m->fresh = false; if (std::find(list.begin(), list.end(), m) == list.end()) list.push_back(m); }
+        for (auto &m : found) if (m->id == s->id) { if (m != s) { m->enabled = s->enabled; m->folder = s->folder; m->alias = s->alias; m->page = s->page; m->wins = s->wins; } m->fresh = false; if (std::find(list.begin(), list.end(), m) == list.end()) list.push_back(m); }
     }
     for (auto &m : list) { auto t = s_hints.find(m->id); if (m->sep || t == s_hints.end() || !t->second.page || m->page || t->second.page == nexus_page(m->website)) continue; m->page = t->second.page; put("  %s: page %d on Nexus Mods, from the name of its .zip", m->name.c_str(), m->page); }
     bool recent = false; for (auto &h : s_hints) if (h.second.recent) { recent = true; page_version_set(h.first, "?" + std::to_string((long long)time(nullptr))); }

@@ -66,7 +66,7 @@ static void publish() // s_shown_mtx held
 }
 static void let_go(IUnknown *u) { if (u) s_old.push_back({ GetTickCount(), u }); }
 static bool peek(const void *p, void *to, size_t n) { if (IsBadReadPtr(p, n)) return false; memcpy(to, p, n); return true; } // quicker than readable
-static const char *const GONE = "not in memory", *const LATER = "still loading";
+static const char *const GONE = "not in memory", *const LATER = "still loading", *const NOFILE = "no file for it any more";
 static const char *game_view(uint64_t base, int i, uint64_t *path, ID3D11ShaderResourceView **v) // the one the game uses now. Not held. null when found
 {
     uint8_t *m = *s_manager, *list = nullptr, *res = nullptr, *view = nullptr; uint32_t id = 0; void *type = nullptr;
@@ -99,7 +99,8 @@ static ID3D11ShaderResourceView *make_view(uint64_t name, DXGI_FORMAT like, std:
 {
     static const DXGI_FORMAT F[6][2] = { { DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB }, { DXGI_FORMAT_A8_UNORM, DXGI_FORMAT_A8_UNORM }, { DXGI_FORMAT_BC1_UNORM, DXGI_FORMAT_BC1_UNORM_SRGB }, { DXGI_FORMAT_BC2_UNORM, DXGI_FORMAT_BC2_UNORM_SRGB }, { DXGI_FORMAT_BC3_UNORM, DXGI_FORMAT_BC3_UNORM_SRGB }, { DXGI_FORMAT_BC5_UNORM, DXGI_FORMAT_BC5_UNORM } };
     size_t n[8] = {}; uint8_t *file[8] = {}; FtexInfo t; char b[200]; D3D11_SUBRESOURCE_DATA px[15] = {}; int mips = 0; ID3D11Texture2D *tex = nullptr; ID3D11ShaderResourceView *v = nullptr;
-    if (!(file[0] = game_read(name | g_tex_type[0] << 51, &n[0])) || !ftex_info(file[0], n[0], &t)) *why = "its .ftex is not readable";
+    if (!(file[0] = game_read(name | g_tex_type[0] << 51, &n[0]))) *why = NOFILE;
+    else if (!ftex_info(file[0], n[0], &t)) *why = "its .ftex is not readable";
     else if (t.format > 5 || t.cube || t.depth > 1) { snprintf(b, sizeof b, "type %d, depth %d, cube %d", t.format, t.depth, t.cube); *why = b; }
     else {
         const uint32_t block = t.format < 2 ? 1 : 4, bytes = t.format == 0 ? 4 : t.format == 1 ? 1 : t.format == 2 ? 8 : 16; DXGI_FORMAT f = F[t.format][like == DXGI_FORMAT_BC1_UNORM_SRGB || like == DXGI_FORMAT_BC2_UNORM_SRGB || like == DXGI_FORMAT_BC3_UNORM_SRGB || like == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB || like == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB];
@@ -133,6 +134,7 @@ static const char *instant(uint64_t base) // null when it worked, otherwise the 
         tex_swapped(base, false); loaded_set(name | g_tex_type[0] << 51, mods_index()->source(name | g_tex_type[0] << 51)); put("live: texture %013llx: back to the one the game loaded", base); return nullptr;
     }
     v->AddRef(); lk.unlock(); std::string what, why; D3D11_SHADER_RESOURCE_VIEW_DESC d; v->GetDesc(&d); mine = make_view(name, d.Format, &what, &why); // game_read notes where the files come from
+    if (why == NOFILE) { v->Release(); return NOFILE; } // a mod that is off now brought it. Whatever still shows it goes away with that mod
     if (!why.empty()) put("! live: texture %013llx: %s", base, why.c_str());
     if (!mine) { v->Release(); s_why = why; return s_why.c_str(); }
     lk.lock(); it = std::find_if(s_shown.begin(), s_shown.end(), [&](const Shown &s) { return s.base == base; });
@@ -150,7 +152,7 @@ static void tick()
     for (int k = 0; k < 2; k++) { // a couple at a time, so many of them don't freeze the game
         uint64_t b; { std::lock_guard<std::mutex> lk(s_mtx); if (s_queue.empty()) break; b = *s_queue.begin(); }
         tried.insert(b); const char *why = instant(b); if (why == LATER) { std::lock_guard<std::mutex> lk(s_mtx); s_queue.erase(b); tried.erase(b); continue; } // again in a second
-        if (why == GONE) { loaded_forget(b); std::lock_guard<std::mutex> lk(s_mtx); s_queue.erase(b); continue; } // the next load gets the new one
+        if (why == GONE || why == NOFILE) { loaded_forget(b); std::lock_guard<std::mutex> lk(s_mtx); s_queue.erase(b); continue; } // the next load gets the new one
         if (why) put("live: texture %013llx can't be swapped at once: %s", b, why);
         std::lock_guard<std::mutex> lk(s_mtx); s_queue.erase(b); if (why) s_slow.insert(b); else s_done++;
     }
@@ -162,6 +164,7 @@ static void tick()
         more = !s_queue.empty(); queued = !s_slow.empty(); active = !s_active.empty(); s_any = queued || active;
     }
     if (!queued && !active) { g_hold = HOLD_NO; if (s_done && !more) { feed("%d texture(s) swapped", s_done); s_done = 0; } return; }
+    if (queued && !active && !player_queue().empty()) return; // the character is being loaded again: one thing at a time
     if (queued && g_hold == HOLD_NO && !active && g_ui_open && g_set.hide_swaps) { asked = now; g_hold = HOLD_ASKED; } // overlay.cpp keeps the picture first
     if (g_hold == HOLD_ASKED) { if (now - asked < 300) return; g_hold = HOLD_NO; }
     for (int n = 0; n < 2; n++) {

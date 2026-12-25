@@ -3,6 +3,8 @@
 // shared with the game's own swap chain, so no code is patched, and the game's check of the
 // graphics device finds nothing changed.
 #include "common.h"
+#include "list.h"
+#include "scan.h"
 #include <math.h>
 #include <float.h>
 #include <algorithm>
@@ -14,6 +16,7 @@
 #include <d3d11.h>
 #include <d3dcompiler.h>
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
 #include "font_roboto.h"
@@ -46,6 +49,34 @@ static void toggle() { s_visible = !s_visible; if (s_visible) input_ui_opened();
 // The triggers are analog: counted as buttons (bits XInput leaves unused) when pressed past half.
 #define PAD_LT 0x0400
 #define PAD_RT 0x0800
+// ImGui opens and closes headers and folders with left and right on the controller. That gets in the way of moving
+// between the list and the details, so while one of these exists only the button does it.
+struct Steady {
+    ImGuiDir dir = ImGui::GetCurrentContext()->NavMoveDir;
+    Steady(const char *id) { ImGuiContext &g = *ImGui::GetCurrentContext(); if (g.NavId && g.NavId == ImGui::GetID(id) && (dir == ImGuiDir_Left || dir == ImGuiDir_Right)) g.NavMoveDir = ImGuiDir_None; }
+    ~Steady() { ImGui::GetCurrentContext()->NavMoveDir = dir; }
+};
+// On the controller: right goes from the list to the details, left goes back to the selected mod. By itself ImGui only
+// moves to something at the same height, and between these two there often is nothing.
+enum { GO_NOWHERE, GO_DETAILS, GO_LIST }; static int s_go;
+static void go_details() { if (s_go == GO_DETAILS) { s_go = GO_NOWHERE; ImGui::SetKeyboardFocusHere(); ImGui::SetNavCursorVisible(true); } } // before the first item there
+static void go_row() // after the row. Set directly, as the details come later in the frame and would keep a request for themselves
+{
+    if (s_go != GO_LIST) return;
+    ImGuiContext &g = *ImGui::GetCurrentContext(); ImGuiWindow *w = g.CurrentWindow; s_go = GO_NOWHERE; if (!g.LastItemData.ID) return;
+    ImGui::SetNavWindow(w); ImGui::SetNavID(g.LastItemData.ID, w->DC.NavLayerCurrent, g.CurrentFocusScopeId, ImGui::WindowRectAbsToRel(w, g.LastItemData.NavRect)); g.NavIdIsAlive = true; ImGui::SetNavCursorVisible(true); ImGui::ScrollToItem(ImGuiScrollFlags_KeepVisibleEdgeY);
+}
+static bool within(ImGuiWindow *w, ImGuiWindow *in) { for (; w; w = w->ParentWindow) if (w == in) return true; return false; }
+static void sideways(ImGuiWindow *list, ImGuiWindow *details, bool any) // after both. any: is a mod selected?
+{
+    ImGuiContext &g = *ImGui::GetCurrentContext(); s_go = GO_NOWHERE; if (!g.NavMoveScoringItems || (g.NavMoveFlags & ImGuiNavMoveFlags_IsTabbing) || !g.NavId || !any) return;
+    ImGuiWindow *from = g.NavMoveDir == ImGuiDir_Right ? list : g.NavMoveDir == ImGuiDir_Left ? details : nullptr; if (!from || !within(g.NavWindow, from)) return;
+    if (g.NavMoveResultLocal.ID || (g.NavMoveResultOther.ID && within(g.NavMoveResultOther.Window, from))) return; // there is something in the same half
+    ImGui::NavMoveRequestCancel(); s_go = from == list ? GO_DETAILS : GO_LIST;
+}
+static bool header(const char *name, ImGuiTreeNodeFlags flags = 0) { Steady s(name); return ImGui::CollapsingHeader(name, flags); }
+template <class... A> static bool node(const char *id, ImGuiTreeNodeFlags flags, const char *fmt, A... a) { Steady s(id); return ImGui::TreeNodeEx(id, flags, fmt, a...); }
+
 static int s_pad_capture;  // setting the shortcut: 0 off, 3 waiting for all buttons to be let go (the press on Change), 1 waiting for buttons, 2 holding
 static WORD s_pad_held; static std::string s_pad_msg; // the buttons held so far, and what setting it said last
 static std::string pad_combo_name(int c)
@@ -205,26 +236,36 @@ static int new_mods(const UpdateState &u, const std::map<std::string, std::strin
 static std::map<std::string, std::string> versions() { std::map<std::string, std::string> v; std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &m : g_mods) if (!m->sep) v[m->id] = ver_key(m->version, mod_page(*m)); return v; }
 
 // ---- mods tab ----
-struct Count { int loaded = 0, waiting = 0, lost = 0, failed = 0, applying = 0; bool dll_bad = false; std::string dll; };
+struct Count { int loaded = 0, waiting = 0, later = 0, soon = 0, lost = 0, failed = 0, applying = 0; bool dll_bad = false; std::string dll; };
 static std::map<const Mod *, Count> s_counts;
+static bool read_once(const std::string &rel) // does the game read this only when it starts? Packs of places, missions and characters are read again with the next area
+{
+    if (rel.compare(0, 16, "Assets/tpp/pack/")) return true;
+    for (auto p : { "Assets/tpp/pack/ui/", "Assets/tpp/pack/mbdvc/", "Assets/tpp/pack/mission2/init/", "Assets/tpp/pack/fova/" }) if (!rel.compare(0, strlen(p), p)) return true;
+    return false;
+}
 static void count_files(const Index &x) // g_mods_mtx held. Counted about once a second, or after a change
 {
     static DWORD at; static LONG gen = -1; DWORD now = GetTickCount(); if (gen == g_index_gen && now - at < 150) return;
     at = now; gen = g_index_gen; s_counts.clear();
     std::set<uint64_t> live; if (g_live_ok && g_set.live_textures) live = live_queue();
+    std::set<uint64_t> packs; if (g_player_ok && g_set.live_models) packs = player_queue();
+    auto gl = gamedir_get(); const uint64_t again = gl ? gl->live_file : 0;
     for (auto &m : g_mods) {
         Count c;
         for (auto &f : m->files) {
             std::string was, is; bool pack = mods_is_pack(f.hash) != 0;
             if (!live.empty() && live.count(f.hash & ((1ull << 50) - 1))) { c.applying++; continue; }
+            if (pack && packs.count(f.hash)) { c.applying++; continue; }
             if (!loaded_get(f.hash, was)) continue;
             is = x.source(f.hash); if (was == is) { if (m->enabled && (pack || is == m->id)) c.loaded++; continue; }
-            if (was[0] == '!') { if (m->enabled && was == "!" + is) c.failed++; else if (m->enabled) c.waiting++; continue; }
-            if (("|" + was + "|" + is + "|").find("|" + m->id + "|") != std::string::npos) c.waiting++;
+            if (again && f.hash == again) { if (is == m->id || was == m->id) c.soon++; continue; }
+            if (was[0] == '!') { if (m->enabled && was == "!" + is) c.failed++; else if (m->enabled) (read_once(f.rel) ? c.waiting : c.later)++; continue; }
+            if (("|" + was + "|" + is + "|").find("|" + m->id + "|") != std::string::npos) (read_once(f.rel) ? c.waiting : c.later)++;
         }
         if (auto g = gamedir_get()) {
             if (m->enabled) for (auto &l : g->clash) c.lost += l.lose == m->id;
-            if (g->restart.count(m->id)) c.waiting++;
+            if (g->restart.count(m->id)) (g->soon.count(m->id) ? c.soon : c.waiting)++;
             auto f = g->failed.find(m->id); if (f != g->failed.end()) c.failed += f->second;
         }
         c.dll = gamedir_dll_note(*m, &c.dll_bad); s_counts[m.get()] = c;
@@ -234,11 +275,9 @@ static void count_files(const Index &x) // g_mods_mtx held. Counted about once a
 typedef std::vector<std::function<void()>> Later; // changes to the list, made after it is drawn
 static char s_name_buf[200];
 static std::vector<std::string> split_folder(const std::string &f) { std::vector<std::string> r; for (size_t p = 0; p < f.size();) { size_t q = std::min(f.find('/', p), f.size()); if (q > p) r.push_back(f.substr(p, q - p)); p = q + 1; } return r; }
-static bool in_folder(const std::string &f, const std::string &P) { return P.empty() || f == P || (f.size() > P.size() && !f.compare(0, P.size(), P) && f[P.size()] == '/'); } // f is P or below it
 static std::string parent_of(const std::string &f) { size_t s = f.rfind('/'); return s == std::string::npos ? "" : f.substr(0, s); }
 static std::string trim(std::string t) { for (char &c : t) if (c == '\t') c = ' '; while (!t.empty() && t[0] == ' ') t.erase(0, 1); while (!t.empty() && t.back() == ' ') t.pop_back(); return t; }
 static std::string clean_folder(std::string f) { for (auto &c : f) if (c == '\\') c = '/'; std::string r; for (auto &x : split_folder(f)) { std::string t = trim(x); if (!t.empty()) r += (r.empty() ? "" : "/") + t; } return r; }
-static bool placeholder(const Mod &m) { return m.sep && m.name.empty(); } // a separator without a title keeps an empty folder in the list, and is never drawn
 static ModP new_sep(const std::string &title, const std::string &folder) { auto p = std::make_shared<Mod>(); p->sep = true; p->enabled = false; p->name = title; p->folder = folder; return p; }
 static void rename_folder(const std::string &from, const std::string &to)
 {
@@ -249,14 +288,41 @@ static void rename_folder(const std::string &from, const std::string &to)
 }
 static void move_item(ModP m, ModP next_to, bool below, const std::string &folder) // next_to: null for the end of the list
 {
+    if (m->sep && index_of(g_mods, m) >= 0) { move_section(g_mods, m, next_to, below, folder); return; } // with everything under it
     g_mods.erase(std::remove(g_mods.begin(), g_mods.end(), m), g_mods.end()); m->folder = folder;
     auto at = std::find(g_mods.begin(), g_mods.end(), next_to); if (at != g_mods.end() && below) ++at;
     g_mods.insert(at, m);
 }
+struct RowY { float x0, x1, top, bottom; }; static std::map<const Mod *, RowY> s_row, s_row_new; static std::map<std::string, RowY> s_folder_row, s_folder_row_new; // where each row was drawn the last time, and this time
+static std::set<std::string> s_picked; static std::string s_pick_from; static std::vector<std::string> s_rows, s_rows_new; // mods selected together (ids), where a Shift selection starts, and the mods that are shown
+static void pick(const std::string &id)
+{
+    ImGuiIO &io = ImGui::GetIO(); auto a = std::find(s_rows.begin(), s_rows.end(), s_pick_from), b = std::find(s_rows.begin(), s_rows.end(), id);
+    if (io.KeyShift && a != s_rows.end() && b != s_rows.end()) { if (!io.KeyCtrl) s_picked.clear(); if (b < a) std::swap(a, b); s_picked.insert(a, b + 1); s_sel = id; return; }
+    s_pick_from = id;
+    if (io.KeyCtrl) { if (!s_picked.erase(id)) { s_picked.insert(id); s_sel = id; } else if (s_sel == id) s_sel = s_picked.empty() ? "" : *s_picked.begin(); return; }
+    s_picked = { id }; s_sel = id;
+}
+static ModList held_mods(const ModP &m) // what is moved when this one is dragged: all the selected ones, if it is one of them
+{
+    if (!s_picked.count(m->id)) return { m };
+    ModList r; for (auto &o : g_mods) if (!o->sep && s_picked.count(o->id)) r.push_back(o); return r;
+}
+static bool last_row(int from, int to, const std::string &folder, RowY *r) // the lowest one drawn of g_mods[from..to)
+{
+    bool any = false; auto take = [&](const RowY &y) { if (!any || y.bottom > r->bottom) *r = y; any = true; };
+    for (int i = from; i < to; i++) {
+        auto m = s_row.find(g_mods[i].get()); if (m != s_row.end()) take(m->second);
+        for (std::string f = g_mods[i]->folder; f != folder && !f.empty(); f = parent_of(f)) { auto y = s_folder_row.find(f); if (y != s_folder_row.end()) take(y->second); }
+    }
+    return any;
+}
 static void drag_source(int i)
 {
     if (!ImGui::BeginDragDropSource()) return;
-    const Mod &m = *g_mods[i]; ImGui::SetDragDropPayload("ITEM", &i, sizeof i); ImGui::TextUnformatted(m.sep ? ("--  " + m.name + "  --").c_str() : m.shown().c_str()); ImGui::EndDragDropSource();
+    const Mod &m = *g_mods[i]; ImGui::SetDragDropPayload("ITEM", &i, sizeof i); if (m.sep) ImGui::Text("--  %s  --", m.name.c_str());
+    else { ModList all = held_mods(g_mods[i]); if (all.size() > 1) ImGui::TextDisabled("%d mods", (int)all.size()); int n = 0; for (auto &o : all) { if (n++ == 8 && all.size() > 9) { ImGui::TextDisabled("and %d more", (int)all.size() - 8); break; } ImGui::TextUnformatted(o->shown().c_str()); } }
+    ImGui::EndDragDropSource();
 }
 // On a row, a mod lands above or below it. On a folder it goes inside, first. On the bar under the list
 // (at and first both -1) it leaves its folder. A folder always goes into `folder`.
@@ -264,10 +330,25 @@ static void drop_target(int at, const std::string &folder, Later &later, int fir
 {
     if (!ImGui::BeginDragDropTarget()) return;
     ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax(); bool below = at >= 0 && ImGui::GetMousePos().y > (a.y + b.y) * .5f;
+    const ImGuiPayload *held = ImGui::GetDragDropPayload(); // a separator goes before or after other sections, never into one
+    if (held && held->IsDataType("ITEM")) {
+        int src = *(const int *)held->Data; ModP m = src >= 0 && src < (int)g_mods.size() ? g_mods[src] : nullptr;
+        if (m && m->sep) {
+            if ((at >= 0 && in_section(g_mods, m, g_mods[at])) || (at < 0 && folder_in_section(g_mods, m, folder))) { ImGui::EndDragDropTarget(); return; }
+            if (const ImGuiPayload *p = ImGui::AcceptDragDropPayload("ITEM", ImGuiDragDropFlags_AcceptBeforeDelivery | (at >= 0 ? ImGuiDragDropFlags_AcceptNoDrawDefaultRect : 0))) {
+                if (at >= 0) {
+                    int to = section_spot(g_mods, at, below, folder); RowY r; float y = a.y; if (to != at) { int s = at; while (s > 0 && !is_title(*g_mods[s], folder) && in_folder(g_mods[s - 1]->folder, folder)) s--; y = last_row(s, to, folder, &r) ? r.bottom : b.y; }
+                    ImGui::GetWindowDrawList()->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), ImGui::GetColorU32(ImGuiCol_DragDropTarget), 2.5f * s_scale);
+                }
+                if (p->IsDelivery()) { ModP n = at >= 0 ? g_mods[at] : nullptr; later.push_back([m, n, below, folder]() { move_item(m, n, below, folder); }); }
+            }
+            ImGui::EndDragDropTarget(); return;
+        }
+    }
     if (const ImGuiPayload *p = ImGui::AcceptDragDropPayload("ITEM", at >= 0 ? ImGuiDragDropFlags_AcceptBeforeDelivery | ImGuiDragDropFlags_AcceptNoDrawDefaultRect : 0)) {
         if (at >= 0) { float y = below ? b.y : a.y; ImGui::GetWindowDrawList()->AddLine(ImVec2(a.x, y), ImVec2(b.x, y), ImGui::GetColorU32(ImGuiCol_DragDropTarget), 2.5f * s_scale); }
         int src = *(const int *)p->Data, to = at >= 0 ? at : first;
-        if (p->IsDelivery() && src >= 0 && src < (int)g_mods.size()) { ModP m = g_mods[src], n = to >= 0 ? g_mods[to] : nullptr; if (m == n) later.push_back([m, folder]() { m->folder = folder; }); else later.push_back([m, n, below, folder]() { move_item(m, n, below, folder); }); }
+        if (p->IsDelivery() && src >= 0 && src < (int)g_mods.size()) { ModP m = g_mods[src], n = to >= 0 ? g_mods[to] : nullptr; ModList all = held_mods(m); later.push_back([all, n, below, folder]() { move_mods(g_mods, all, n, below, folder); }); }
     }
     if (const ImGuiPayload *p = ImGui::AcceptDragDropPayload("FOLDER")) {
         std::string src = (const char *)p->Data, leaf = src.substr(src.rfind('/') + 1);
@@ -281,6 +362,7 @@ static bool name_field(const char *id, float w, const std::string *start) // tru
     ImGui::SetNextItemWidth(w * s_scale); if (!ImGui::InputText(id, s_name_buf, sizeof s_name_buf, ImGuiInputTextFlags_EnterReturnsTrue)) return false;
     ImGui::CloseCurrentPopup(); return true;
 }
+static ModP s_delete; // asked for in the menu below, see delete_question
 static void item_menu(int i, Later &later)
 {
     if (!ImGui::BeginPopupContextItem("ctx")) return;
@@ -289,19 +371,21 @@ static void item_menu(int i, Later &later)
     if (!m.alias.empty()) { if (ImGui::MenuItem("Reset name")) later.push_back([p]() { p->alias.clear(); }); ImGui::TextDisabled("Its own name: %s", m.name.c_str()); }
     ImGui::Separator();
     if (m.sep) { if (ImGui::MenuItem("Centered", 0, m.sep_center)) later.push_back([p]() { p->sep_center = !p->sep_center; }); if (ImGui::MenuItem("Bold", 0, m.sep_bold)) later.push_back([p]() { p->sep_bold = !p->sep_bold; }); ImGui::Separator(); }
-    int up = -1, down = -1; for (int k = 0; k < (int)g_mods.size(); k++) if (g_mods[k]->folder == m.folder && !placeholder(*g_mods[k])) { if (k < i) up = k; else if (k > i && down < 0) down = k; }
+    int up = -1, down = -1; for (int k = 0; k < (int)g_mods.size(); k++) if (g_mods[k]->folder == m.folder && !placeholder(*g_mods[k]) && (!m.sep || g_mods[k]->sep)) { if (k < i) up = k; else if (k > i && down < 0) down = k; }
     if (ImGui::MenuItem("Move up", 0, false, up >= 0)) { ModP n = g_mods[up]; later.push_back([p, n]() { move_item(p, n, false, p->folder); }); }
     if (ImGui::MenuItem("Move down", 0, false, down >= 0)) { ModP n = g_mods[down]; later.push_back([p, n]() { move_item(p, n, true, p->folder); }); }
+    if (!m.sep) { if (ImGui::MenuItem("Always win", 0, m.wins)) later.push_back([p]() { p->wins = !p->wins; feed(p->wins ? "%s now always wins" : "%s goes by its place in the list again", p->shown().c_str()); }); tip("When other mods change the same files, this one is used,\nwherever it is in the list."); }
     if (ImGui::BeginMenu("Move to folder")) {
         std::set<std::string> all; for (auto &o : g_mods) for (std::string f = o->folder; !f.empty(); f = parent_of(f)) all.insert(f);
-        if (ImGui::MenuItem("(top level)", 0, m.folder.empty())) later.push_back([p]() { p->folder.clear(); });
-        for (auto &f : all) if (ImGui::MenuItem(f.c_str(), 0, m.folder == f)) later.push_back([p, f]() { p->folder = f; });
+        if (ImGui::MenuItem("(top level)", 0, m.folder.empty())) later.push_back([p]() { if (p->sep) move_item(p, nullptr, true, ""); else p->folder.clear(); });
+        for (auto &f : all) if (ImGui::MenuItem(f.c_str(), 0, m.folder == f, !m.sep || !folder_in_section(g_mods, p, f))) later.push_back([p, f]() { if (p->folder == f) return; if (p->sep) move_item(p, nullptr, true, f); else p->folder = f; });
         ImGui::Separator(); ImGui::TextDisabled("New folder (use / for subfolders):"); static char nf[200]; ImGui::SetNextItemWidth(240 * s_scale);
-        if (ImGui::InputText("##newf", nf, sizeof nf, ImGuiInputTextFlags_EnterReturnsTrue)) { std::string f = clean_folder(nf); nf[0] = 0; if (!f.empty()) later.push_back([p, f]() { p->folder = f; }); ImGui::CloseCurrentPopup(); }
+        if (ImGui::InputText("##newf", nf, sizeof nf, ImGuiInputTextFlags_EnterReturnsTrue)) { std::string f = clean_folder(nf); nf[0] = 0; if (!f.empty()) later.push_back([p, f]() { if (p->sep) move_item(p, nullptr, true, f); else p->folder = f; }); ImGui::CloseCurrentPopup(); }
         ImGui::EndMenu();
     }
     if (ImGui::MenuItem("Add separator above")) later.push_back([p]() { move_item(new_sep("Separator", ""), p, false, p->folder); });
-    if (ImGui::MenuItem("Add separator below")) later.push_back([p]() { move_item(new_sep("Separator", ""), p, true, p->folder); });
+    if (ImGui::MenuItem("Add separator below")) later.push_back([p]() { ModP n = new_sep("Separator", p->folder); if (!p->sep) { move_item(n, p, true, p->folder); return; } int i = index_of(g_mods, p); if (i >= 0) g_mods.insert(g_mods.begin() + section_end(g_mods, i, p->folder), n); });
+    if (!m.sep) { ImGui::Separator(); if (ImGui::MenuItem("Delete mod...", 0, false, !g_scanning)) s_delete = p; }
     if (m.sep && ImGui::MenuItem("Delete separator")) later.push_back([p]() { g_mods.erase(std::remove(g_mods.begin(), g_mods.end(), p), g_mods.end()); });
     ImGui::EndPopup();
 }
@@ -310,9 +394,10 @@ static bool folder_row(const std::string &path, const std::string &leaf, int fir
     int on = 0; for (auto &m : g_mods) on += !m->sep && m->enabled && in_folder(m->folder, path);
     bool only_one = g_exclusive.count(path) != 0; ImGui::TableNextRow(); ImGui::TableNextColumn();
     std::string key = "folder:" + path; auto it = g_set.open.find(key); bool was = it == g_set.open.end() || it->second; // remembered; new folders start open
-    ImGui::SetNextItemOpen(was, ImGuiCond_Once); bool open = ImGui::TreeNodeEx(("f:" + path).c_str(), ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_AllowOverlap | ImGuiTreeNodeFlags_FramePadding, "%s", leaf.c_str());
+    ImGui::SetNextItemOpen(was, ImGuiCond_Once); bool open = node(("f:" + path).c_str(), ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_AllowOverlap | ImGuiTreeNodeFlags_FramePadding, "%s", leaf.c_str());
     if (open != was) { g_set.open[key] = open; settings_save(); }
     if (ImGui::BeginDragDropSource()) { ImGui::SetDragDropPayload("FOLDER", path.c_str(), path.size() + 1); ImGui::Text("%s/", leaf.c_str()); ImGui::EndDragDropSource(); }
+    { ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax(); s_folder_row_new[path] = { a.x, b.x, a.y, b.y }; }
     drop_target(-1, path, later, first); ImGui::PushID(("m:" + path).c_str());
     if (ImGui::BeginPopupContextItem("ctx")) {
         ImGui::TextDisabled("Rename or move (use / for subfolders):"); if (name_field("##fname", 260, &path)) { std::string to = clean_folder(s_name_buf); if (!to.empty() && !in_folder(to, path)) later.push_back([path, to]() { rename_folder(path, to); }); }
@@ -361,16 +446,20 @@ static void draw_list()
             for (size_t d = same; d < parts.size(); d++) { std::string full; for (size_t k = 0; k <= d; k++) full += (k ? "/" : "") + parts[k]; bool o = visible() && !hiding && folder_row(full, parts[d], i, later, changed); path.push_back(parts[d]); open.push_back(o); }
             if (!visible() || hiding || placeholder(m)) continue;
             ImGui::PushID(i); ImGui::TableNextRow(); ImGui::TableNextColumn();
-            if (m.sep) { sep_row(m, save); drag_source(i); drop_target(i, m.folder, later); item_menu(i, later); if (m.sep_closed) { hiding = true; hide_in = m.folder; } ImGui::TableNextColumn(); ImGui::PopID(); continue; }
+            if (m.sep) { sep_row(m, save); { ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax(); s_row_new[&m] = { a.x, b.x, a.y, b.y }; } drag_source(i); drop_target(i, m.folder, later); item_menu(i, later); if (m.sep_closed) { hiding = true; hide_in = m.folder; } ImGui::TableNextColumn(); ImGui::PopID(); continue; }
             const Count &c = s_counts[&m];
             struct Tag { ImVec4 col; std::string text, why; };  std::vector<Tag> tags; char b[80]; auto tag = [&](const ImVec4 &col, const char *t, const char *why) { tags.push_back({ col, t, why }); };
             if (m.broken) tag(C_BAD, "(not readable)", "This file is damaged, or not a .mgsv mod.");
             if (m.fresh) tag(C_OK, "(new)", "Found since the last time.");
             auto nw = newer.find(m.id); if (nw != newer.end()) tag(C_OK, "(update)", ("Nexus Mods has version " + nw->second->next + ", this one is " + m.version + ".\nSettings, Updates has a button for its page.").c_str());
+            if (m.wins) tag(C_OK, "(always wins)", "This mod is used when others change the same files,\nwherever it is in the list. Right-click it to change this.");
             if (m.enabled && c.loaded) { snprintf(b, sizeof b, "(%d loaded)", c.loaded); tag(C_INFO, b, "Files of this mod the game has opened so far.\nIt opens the others when it needs them."); }
-            if (c.lost) { snprintf(b, sizeof b, "(%d overridden)", c.lost); tag(C_WARN, b, "A mod higher in the list changes these files too, and wins.\nSelect this mod to see which ones."); }
-            if (c.applying) tag(C_INFO, "(applying...)", "These textures are being swapped right now.");
-            if (c.waiting) { tag(C_WARN, "(restart to apply)", "The game still has the previous version of some of these files.\nThey change the next time it loads them, for example in another area.\nRestart the game to be sure."); }
+            if (c.lost) { snprintf(b, sizeof b, "(%d overridden)", c.lost); tag(C_WARN, b, "Another mod changes these files too, and wins.\nSelect this mod to see which ones."); }
+            if (c.applying) tag(C_INFO, "(applying...)", "These files are being swapped right now. If it takes long,\ngo back to the game: it may be waiting for you to leave a menu.");
+            if (gd->through.count(m.id)) tag(C_OK, "(through Infinite Heaven)", "This mod and Infinite Heaven both replace the game's Tpp.lua and TppMain.lua.\nInfinite Heaven keeps its own, and runs the script that this mod adds.");
+            if (c.soon) tag(C_INFO, "(applying...)", "Infinite Heaven takes this over within a few seconds, without a restart.\nAt the title screen or while loading, it waits until you are playing.");
+            if (c.waiting) tag(C_WARN, "(restart to apply)", "The game reads some of these files only when it starts, so it still\nhas the previous version of them.");
+            else if (c.later) tag(C_INFO, "(next area)", "These files change the next time the game loads them: when you go\nto another area or back to the ACC. No restart needed.");
             if (c.dll_bad) tag(C_BAD, "(not running)", c.dll.c_str());
             if (m.enabled && m.needs_ih && !ih) tag(C_WARN, "(needs Infinite Heaven)", "This mod is an add-on for Infinite Heaven, which is not in the list or turned off.");
             if (m.enabled && gd->breaks_ih.count(m.id)) tag(C_BAD, "(breaks Infinite Heaven)", "This mod replaces some of Infinite Heaven's scripts, which may stop it from working.\nMove Infinite Heaven above it, or turn one of them off.");
@@ -383,7 +472,10 @@ static void draw_list()
             bool on = m.enabled && !m.broken; if (ImGui::Checkbox("##on", &on)) { mods_enable(m, on); changed = true; }
             if (m.broken) ImGui::EndDisabled();
             ImGui::SameLine(); ImGui::AlignTextToFramePadding();
-            if (ImGui::Selectable((name + "##" + m.id).c_str(), s_sel == m.id, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0, row))) s_sel = m.id;
+            if (ImGui::Selectable((name + "##" + m.id).c_str(), s_sel == m.id || (s_picked.size() > 1 && s_picked.count(m.id)), ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0, row))) pick(m.id);
+            if (s_sel == m.id) go_row();
+            s_rows_new.push_back(m.id);
+            { ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax(); s_row_new[&m] = { a.x, b.x, a.y, b.y }; }
             drag_source(i); drop_target(i, m.folder, later); ImVec2 at = ImGui::GetItemRectMin(); item_menu(i, later);
             if (two) ImGui::SetCursorScreenPos(ImVec2(x0, at.y + ImGui::GetFrameHeight()));
             for (size_t k = 0; k < tags.size(); k++) { if (k || !two) ImGui::SameLine(); ImGui::TextColored(tags[k].col, "%s", tags[k].text.c_str()); tip(tags[k].why.c_str()); }
@@ -396,7 +488,7 @@ static void draw_list()
     const ImGuiPayload *dp = ImGui::GetDragDropPayload();
     if (dp && (dp->IsDataType("ITEM") || dp->IsDataType("FOLDER"))) { ImGui::Button("Drop here to move to the top level", ImVec2(-1, 0)); drop_target(-1, "", later); }
     else {
-        help_circle("Drag a mod onto another row to move it. A line shows where it will go.\nDrop it on a folder to put it inside, or on this bar to take it out.\nMods higher in the list win when two of them change the same file.\nPacks changed by several mods are merged.\n\nClick a separator to hide or show what is under it.\nRight-click a mod, folder or separator for more options.\n\nYou can also drop .mgsv or .zip files, or mod folders, onto the game window.\nA newer version of a mod takes the old one's place.");
+        help_circle("Drag a mod onto another row to move it. A line shows where it will go.\nHold Ctrl or Shift and click to select several, then drag one to move them all.\nDrop it on a folder to put it inside, or on this bar to take it out.\nMods higher in the list win when two of them change the same file.\nRight-click one and choose Always win to put it before all others.\nPacks changed by several mods are merged.\n\nClick a separator to hide or show what is under it.\nDrag it to move it with everything under it.\nRight-click a mod, folder or separator for more options.\n\nYou can also drop .mgsv or .zip files, or mod folders, onto the game window.\nA newer version of a mod takes the old one's place.");
         ImGui::SameLine(); if (ImGui::Button("Add mods")) mods_add_dialog();
         ImGui::SameLine(); if (ImGui::Button("New folder")) { s_name_buf[0] = 0; ImGui::OpenPopup("newfolder"); }
         ImGui::SameLine(); if (ImGui::Button("New separator")) { s_name_buf[0] = 0; ImGui::OpenPopup("newsep"); }
@@ -405,6 +497,7 @@ static void draw_list()
         if (ImGui::BeginPopup("newfolder")) { ImGui::TextDisabled("Folder name (use / for subfolders), Enter to create:"); if (name_field("##nf", 280, nullptr)) { std::string f = clean_folder(s_name_buf); if (!f.empty()) later.push_back([f]() { g_mods.insert(g_mods.begin(), new_sep("", f)); }); } ImGui::TextDisabled("Then drag mods onto it."); ImGui::EndPopup(); }
         if (ImGui::BeginPopup("newsep")) { ImGui::TextDisabled("Separator title, Enter to create:"); if (name_field("##ns", 280, nullptr)) { std::string t = trim(s_name_buf); if (!t.empty()) later.push_back([t]() { g_mods.insert(g_mods.begin(), new_sep(t, "")); }); } ImGui::EndPopup(); }
     }
+    s_row.swap(s_row_new); s_row_new.clear(); s_folder_row.swap(s_folder_row_new); s_folder_row_new.clear(); s_rows.swap(s_rows_new); s_rows_new.clear();
     for (auto &f : later) f();
     if (!later.empty()) { mods_normalize(g_mods); changed = true; }
     if (changed || save) mods_changed();
@@ -413,11 +506,11 @@ static void draw_clashes(const Mod &m, const GameDir &g) // g_mods_mtx held
 {
     std::map<std::string, std::vector<const Clash *>> win, lose; if (!m.enabled) return;
     for (auto &c : g.clash) { if (c.win == m.id) win[c.lose].push_back(&c); if (c.lose == m.id) lose[c.win].push_back(&c); }
-    if ((win.empty() && lose.empty()) || !ImGui::CollapsingHeader("Conflicts", ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if ((win.empty() && lose.empty()) || !header("Conflicts", ImGuiTreeNodeFlags_DefaultOpen)) return;
     auto show = [&](std::map<std::string, std::vector<const Clash *>> &l, bool won) {
         for (auto &o : l) {
             std::string nm = o.first; for (auto &k : g_mods) if (k->id == o.first) nm = k->shown();
-            ImGui::PushStyleColor(ImGuiCol_Text, won ? C_OK : C_WARN); bool open = ImGui::TreeNode((o.first + (won ? "w" : "l")).c_str(), "%s %s (%d file%s)", won ? "Wins over" : "Loses to", nm.c_str(), (int)o.second.size(), o.second.size() == 1 ? "" : "s"); ImGui::PopStyleColor(); if (!open) continue;
+            ImGui::PushStyleColor(ImGuiCol_Text, won ? C_OK : C_WARN); bool open = node((o.first + (won ? "w" : "l")).c_str(), 0, "%s %s (%d file%s)", won ? "Wins over" : "Loses to", nm.c_str(), (int)o.second.size(), o.second.size() == 1 ? "" : "s"); ImGui::PopStyleColor(); if (!open) continue;
             int n = 0; for (auto c : o.second) {
                 if (n++ == 100) { ImGui::TextDisabled("and %d more", (int)o.second.size() - 100); break; }
                 const std::string &p = c->inner.empty() ? c->path : c->inner; size_t cut = p.find_last_of("/\\"); ImGui::TextUnformatted(p.c_str() + (cut == std::string::npos ? 0 : cut + 1)); tip(c->inner.empty() ? c->path.c_str() : (c->inner + "\nin " + c->path).c_str());
@@ -425,7 +518,7 @@ static void draw_clashes(const Mod &m, const GameDir &g) // g_mods_mtx held
             ImGui::TreePop();
         }
     };
-    show(lose, false); show(win, true); note("Move a mod up in the list to let it win."); ImGui::Spacing();
+    show(lose, false); show(win, true); note("To let a mod win, move it up in the list, or right-click it and choose Always win."); ImGui::Spacing();
 }
 static void draw_details()
 {
@@ -444,9 +537,9 @@ static void draw_details()
     if (int pg = mod_page(m)) { if (ImGui::Button("Nexus Mods page")) open_page(pg); tip(nexus_url(pg).c_str()); ImGui::SameLine(); }
     int np; if (page_button(mod_page(m) ? "Change" : "Set Nexus Mods page", m, &np)) page_set(m, np);
     ImGui::Spacing();
-    if (!m.about.empty() && ImGui::CollapsingHeader("Description", ImGuiTreeNodeFlags_DefaultOpen)) { ImGui::Spacing(); text_links(m.about); if (!m.website.empty() && !nexus_page(m.website)) { ImGui::Spacing(); text_links(m.website); } ImGui::Spacing(); }
+    if (!m.about.empty() && header("Description", ImGuiTreeNodeFlags_DefaultOpen)) { ImGui::Spacing(); text_links(m.about); if (!m.website.empty() && !nexus_page(m.website)) { ImGui::Spacing(); text_links(m.website); } ImGui::Spacing(); }
     int nf = (int)m.files.size(), all = nf + (int)m.game.size();
-    if (!all || !ImGui::CollapsingHeader(("Files (" + std::to_string(all) + ")###files").c_str(), ImGuiTreeNodeFlags_DefaultOpen)) return;
+    if (!all || !header(("Files (" + std::to_string(all) + ")###files").c_str(), ImGuiTreeNodeFlags_DefaultOpen)) return;
     ImGui::BeginChild("files", ImVec2(0, std::max(120 * s_scale, ImGui::GetContentRegionAvail().y)), 0, ImGuiWindowFlags_HorizontalScrollbar);
     ImGuiListClipper clip; clip.Begin(all);
     while (clip.Step()) for (int i = clip.DisplayStart; i < clip.DisplayEnd; i++) {
@@ -464,10 +557,42 @@ static void draw_details()
         else if (!seen) { ImGui::TextDisabled("[not needed yet]"); tip("The game has not asked for this file so far. It gets the mod's one when it does,\nfor example when you reach the place where it is used."); }
         else if (was == x->source(f.hash)) ImGui::TextColored(C_OK, "[loaded]");
         else if (was == "!" + x->source(f.hash)) ImGui::TextColored(C_BAD, "[failed]");
+        else if (f.hash == gd->live_file) { ImGui::TextColored(C_INFO, "[applying...]"); tip("Infinite Heaven takes this over within a few seconds, without a restart.\nAt the title screen or while loading, it waits until you are playing."); }
+        else if (!read_once(f.rel)) { ImGui::TextColored(C_INFO, "[next area]"); tip("The game reads this again when you go to another area or back to the ACC."); }
         else ImGui::TextColored(C_WARN, "[restart to apply]");
         ImGui::SameLine(); size_t cut = f.rel.rfind('/'); ImGui::TextUnformatted(f.rel.c_str() + (cut == std::string::npos ? 0 : cut + 1)); tip(f.rel.c_str());
     }
     ImGui::EndChild();
+}
+static ImVec2 s_win_pos, s_win_size; static bool s_reset_size;
+// A question in the middle of Cipher's window, which gets darker behind it. True when the answer is yes.
+static bool confirm(const char *title, const std::string &text, const std::string &more, const char *yes)
+{
+    ImGui::SetNextWindowPos(ImVec2(s_win_pos.x + s_win_size.x * .5f, s_win_pos.y + s_win_size.y * .5f), ImGuiCond_Always, ImVec2(.5f, .5f)); ImGui::SetNextWindowBgAlpha(0);
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) return false;
+    ImDrawList *dl = ImGui::GetWindowDrawList(); ImGuiStyle &st = ImGui::GetStyle(); ImVec2 b(s_win_pos.x + s_win_size.x, s_win_pos.y + s_win_size.y), p = ImGui::GetWindowPos(), z = ImGui::GetWindowSize(), q(p.x + z.x, p.y + z.y); // dims Cipher's window, not the game
+    dl->PushClipRect(s_win_pos, b, false); dl->AddRectFilled(s_win_pos, b, ImGui::GetColorU32(ImVec4(0, 0, 0, .45f)), st.WindowRounding); dl->PopClipRect();
+    dl->PushClipRect(p, q, false); dl->AddRectFilled(ImVec2(p.x, p.y + ImGui::GetFrameHeight()), q, ImGui::GetColorU32(ImGuiCol_PopupBg), st.PopupRounding, ImDrawFlags_RoundCornersBottom); dl->PopClipRect();
+    ImGui::PushTextWrapPos(420 * s_scale); ImGui::TextUnformatted(text.c_str()); ImGui::PushStyleColor(ImGuiCol_Text, st.Colors[ImGuiCol_TextDisabled]); ImGui::TextUnformatted(more.c_str()); ImGui::PopStyleColor(); ImGui::PopTextWrapPos(); ImGui::Spacing();
+    float w = ImGui::CalcTextSize(yes).x + ImGui::CalcTextSize("Cancel").x + st.FramePadding.x * 4 + st.ItemSpacing.x; ImGui::SetCursorPosX((z.x - w) * .5f);
+    bool r = ImGui::Button(yes); if (r) ImGui::CloseCurrentPopup();
+    ImGui::SameLine(); if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    ImGui::EndPopup(); return r;
+}
+static void restart_button()
+{
+    if (ImGui::Button("Restart game")) ImGui::OpenPopup("Restart the game?###restart");
+    tip("Closes the game and starts it again, with Cipher.\nProgress since your last save is lost.");
+    if (confirm("Restart the game?###restart", "The game closes and starts again.", "Progress since your last save is lost.", "Restart")) { settings_save(); game_restart(); }
+}
+static void delete_question()
+{
+    const char *T = "Delete this mod?###delete"; if (!s_delete) return;
+    if (!ImGui::IsPopupOpen(T)) ImGui::OpenPopup(T);
+    std::string name; bool folder = s_delete->is_folder; { std::lock_guard<std::mutex> lk(g_mods_mtx); name = s_delete->shown(); }
+    bool yes = confirm(T, name, folder ? "It leaves the list, and its folder is moved to cipher\\deleted." : "Its file is deleted from cipher\\mods. This can't be undone.", "Delete");
+    if (yes) { std::lock_guard<std::mutex> lk(g_mods_mtx); if (mods_delete(s_delete)) { s_picked.erase(s_delete->id); if (s_sel == s_delete->id) s_sel.clear(); } }
+    if (yes || !ImGui::IsPopupOpen(T)) s_delete.reset();
 }
 static bool split(const char *id, bool vertical, float *v, float lo, float hi) // a line that can be dragged; *v is the size of what comes after it
 {
@@ -482,9 +607,10 @@ static void draw_mods()
 {
     ImVec2 av = ImGui::GetContentRegionAvail(); float sp = ImGui::GetStyle().ItemSpacing.x, line = ImGui::GetTextLineHeightWithSpacing();
     float fh = std::min(g_set.feed_height * s_scale, av.y * .5f), dw = std::min(g_set.detail_width * s_scale, av.x * .6f), h = g_set.show_activity ? av.y - fh - line - sp * 2 - ImGui::GetStyle().ItemSpacing.y * 2 : 0;
-    ImGui::BeginChild("list", ImVec2(av.x - dw - sp, h), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened); draw_list(); ImGui::EndChild();
+    ImGui::BeginChild("list", ImVec2(av.x - dw - sp, h), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened); draw_list(); ImGuiWindow *left = ImGui::GetCurrentWindow(); ImGui::EndChild();
     ImGui::SameLine(0, 0); bool save = split("##v", true, &g_set.detail_width, 200, av.x / s_scale * .6f); ImGui::SameLine(0, 0);
-    ImGui::BeginChild("details", ImVec2(0, h), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened); draw_details(); ImGui::EndChild();
+    ImGui::BeginChild("details", ImVec2(0, h), ImGuiChildFlags_Borders | ImGuiChildFlags_NavFlattened); go_details(); draw_details(); ImGuiWindow *right = ImGui::GetCurrentWindow(); ImGui::EndChild(); sideways(left, right, !s_sel.empty());
+    delete_question();
     if (g_set.show_activity) {
         save |= split("##h", false, &g_set.feed_height, 60, av.y / s_scale * .5f); ImGui::TextDisabled("Recent activity");
         ImGui::BeginChild("feed", ImVec2(0, 0), ImGuiChildFlags_Borders, ImGuiWindowFlags_HorizontalScrollbar); auto l = feed_lines(); ImGuiListClipper c; c.Begin((int)l.size());
@@ -494,26 +620,10 @@ static void draw_mods()
     }
     if (save) settings_save();
 }
-static ImVec2 s_win_pos, s_win_size; static bool s_reset_size;
-static void restart_button()
-{
-    if (ImGui::Button("Restart game")) ImGui::OpenPopup("Restart the game?###restart");
-    tip("Closes the game and starts it again, with Cipher.\nProgress since your last save is lost.");
-    ImGui::SetNextWindowPos(ImVec2(s_win_pos.x + s_win_size.x * .5f, s_win_pos.y + s_win_size.y * .5f), ImGuiCond_Always, ImVec2(.5f, .5f)); ImGui::SetNextWindowBgAlpha(0);
-    if (!ImGui::BeginPopupModal("Restart the game?###restart", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) return;
-    ImDrawList *dl = ImGui::GetWindowDrawList(); ImGuiStyle &st = ImGui::GetStyle(); ImVec2 b(s_win_pos.x + s_win_size.x, s_win_pos.y + s_win_size.y), p = ImGui::GetWindowPos(), z = ImGui::GetWindowSize(), q(p.x + z.x, p.y + z.y); // dims Cipher's window, not the game
-    dl->PushClipRect(s_win_pos, b, false); dl->AddRectFilled(s_win_pos, b, ImGui::GetColorU32(ImVec4(0, 0, 0, .45f)), st.WindowRounding); dl->PopClipRect();
-    dl->PushClipRect(p, q, false); dl->AddRectFilled(ImVec2(p.x, p.y + ImGui::GetFrameHeight()), q, ImGui::GetColorU32(ImGuiCol_PopupBg), st.PopupRounding, ImDrawFlags_RoundCornersBottom); dl->PopClipRect();
-    ImGui::TextUnformatted("The game closes and starts again."); ImGui::TextDisabled("Progress since your last save is lost."); ImGui::Spacing();
-    float w = ImGui::CalcTextSize("Restart").x + ImGui::CalcTextSize("Cancel").x + st.FramePadding.x * 4 + st.ItemSpacing.x; ImGui::SetCursorPosX((z.x - w) * .5f);
-    if (ImGui::Button("Restart")) { settings_save(); game_restart(); ImGui::CloseCurrentPopup(); }
-    ImGui::SameLine(); if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
-}
 static bool section(const char *name) // collapsible, open by default, remembered
 {
     std::string k = std::string("set:") + name; auto it = g_set.open.find(k); bool was = it == g_set.open.end() || it->second;
-    ImGui::Spacing(); ImGui::SetNextItemOpen(was, ImGuiCond_Always); bool open = ImGui::CollapsingHeader(name);
+    ImGui::Spacing(); ImGui::SetNextItemOpen(was, ImGuiCond_Always); bool open = header(name);
     if (open != was) { g_set.open[k] = open; settings_save(); }
     if (open) ImGui::Spacing();
     return open;
@@ -555,11 +665,51 @@ static bool draw_updates()
     auto count = [](const std::string &s) { return s.empty() ? 0 : 1 + (int)std::count(s.begin(), s.end(), '\n'); };
     line(same, "up to date", nullptr); line(down, "not checked", nullptr); line(count(gone), "no longer available there", &gone); line(count(unknown), "without a version number to compare", &unknown); line(hid, "ignored", nullptr);
     if (hid) { ImGui::SameLine(0, gap); if (ImGui::SmallButton("Show")) { for (auto &it : u.mods) if (ignored(it)) g_set.ignored.erase(it.id); save = true; } }
-    if (int n = count(none)) if (ImGui::TreeNodeEx("none", 0, "%d that don't say where they come from", n)) {
+    if (int n = count(none)) if (node("none", 0, "%d that don't say where they come from", n)) {
         for (auto &it : u.mods) { auto h = have.find(it.id); if (it.st != IT_NOSOURCE || h == have.end() || h->second != ver_key(it.now, 0)) continue; ImGui::PushID(it.id.c_str()); change("Set page", it.id); ImGui::SameLine(0, gap); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(it.what.c_str()); ImGui::PopID(); }
         ImGui::TreePop();
     }
     return save;
+}
+// ---- tweaks tab ----
+static void draw_tweaks()
+{
+    bool save = false; ImGui::BeginChild("tweaks", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
+    if (section("Look")) {
+        note("Shows another outfit on your character. The one you selected in the game stays selected, with its stats. Mods for the outfit you pick here show up too."); ImGui::Spacing(); ImGui::Spacing();
+        static const char *const WHO[] = { "Snake", "Male soldiers", "Female soldiers" }; int me = look_who();
+        ImGui::BeginDisabled(!g_look_ok);
+        if (ImGui::BeginTable("look", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX, ImVec2(0, 0))) {
+            ImGui::TableSetupColumn("w"); ImGui::TableSetupColumn("o", 0, 290 * s_scale); ImGui::TableSetupColumn("c", 0, 250 * s_scale);
+            for (int i = 0; i < 3; i++) {
+                int &o = g_set.look[i], &c = g_set.look_camo[i]; auto all = look_outfits(i); const char *now = "Same as selected"; for (auto &a : all) if (a.id == o) now = a.name;
+                ImGui::PushID(i); ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); if (i == me) ImGui::TextColored(C_OK, "%s", WHO[i]); else ImGui::TextUnformatted(WHO[i]);
+                tip(i == me ? "You are playing as this one now." : "Used when you play as this one."); ImGui::SameLine(0, 14 * s_scale); ImGui::Dummy(ImVec2(0, 0));
+                ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1);
+                if (ImGui::BeginCombo("##outfit", now, ImGuiComboFlags_HeightLarge)) {
+                    if (ImGui::Selectable("Same as selected", o < 0)) { o = c = -1; save = true; g_look_note = nullptr; }
+                    for (auto &a : all) if ((a.id == 3 ? (ImGui::Spacing(), ImGui::SeparatorText("Experimental")) : (void)0), ImGui::Selectable(a.name, a.id == o)) { o = a.id; look_check(i, &o, &c); save = true; g_look_note = nullptr; }
+                    ImGui::EndCombo();
+                }
+                ImGui::TableNextColumn(); auto camos = look_camos(o); if (!camos.empty()) {
+                    const char *cn = "Camo: automatic"; for (auto &k : camos) if (k.first == c) cn = k.second;
+                    ImGui::SetNextItemWidth(-1); bool open = ImGui::BeginCombo("##camo", cn, ImGuiComboFlags_HeightLarge); if (!open) tip("Only for show: hiding still goes by the camo you selected in the game.\nAutomatic: the one you wear if this outfit comes in it, otherwise Olive Drab.");
+                    if (open) { if (ImGui::Selectable("Automatic", c < 0)) { c = -1; save = true; } for (auto &k : camos) if (ImGui::Selectable(k.second, k.first == c)) { c = k.first; save = true; } ImGui::EndCombo(); }
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::EndDisabled(); ImGui::Spacing();
+        if (!g_look_ok) note("Not available with this version of the game.");
+        else if (const char *why = g_look_note) ImGui::TextColored(C_WARN, "%s", why);
+        else if (g_look_arm) ImGui::TextColored(C_WARN, "Put the bionic arm away in the game, then the look changes.");
+        else if (me >= 0 && look_paused(me)) { ImGui::PushTextWrapPos(0); ImGui::TextColored(C_INFO, "This look comes back in the next mission. In the Aerial Command Center you see your selected outfit, because your avatar borrows its body."); ImGui::PopTextWrapPos(); }
+        else if (look_waiting() && me >= 0) ImGui::TextColored(C_INFO, "Changing... go back to the game if it takes long");
+        else if (me >= 0 && look_armless(g_set.look[me])) note("This look has its own left arm, so the bionic arm's gadgets are off while you wear it.");
+        else note("With your own avatar, a look that has its own head can take a moment longer after loading: the game prepares your face first.");
+    }
+    ImGui::EndChild(); if (save) settings_save();
 }
 static void draw_settings()
 {
@@ -585,7 +735,7 @@ static void draw_settings()
     if (section("Controls")) {
         ImGui::AlignTextToFramePadding(); ImGui::Text("Open/close key"); ImGui::SameLine();
         if (ImGui::Button(s_capture_key ? "Press a key... (Esc cancels)###key" : (key_name(g_set.toggle_key) + "###key").c_str())) s_capture_key = true;
-        save |= ImGui::Checkbox("Controller shortcut", &g_set.pad_toggle); tip("Press these controller buttons together to open or close Cipher.\nWhile it's open: D-pad or left stick to move, A to press, B to go back."); ImGui::SameLine(0, gap);
+        save |= ImGui::Checkbox("Controller shortcut", &g_set.pad_toggle); tip("Press these controller buttons together to open or close Cipher.\nWhile it's open: D-pad or left stick to move, A to press, B to go back,\nL1 and R1 to change tabs."); ImGui::SameLine(0, gap);
         if (s_pad_capture) {
             if (s_pad_capture == 2) ImGui::TextColored(C_INFO, "%s (let go to save)", pad_combo_name(s_pad_held).c_str()); else ImGui::TextColored(C_INFO, "Hold the buttons you want, then let go");
             ImGui::SameLine(0, gap); if (ImGui::Button("Cancel")) { s_pad_capture = 0; s_pad_held = 0; }
@@ -607,13 +757,15 @@ static void draw_settings()
         save |= ImGui::Checkbox("Detailed file logging (for troubleshooting)", &g_set.trace_log); tip("Writes every file the game asks for to cipher.log. Makes the log much bigger.");
     }
     if (section("Advanced")) {
+        save |= ImGui::Checkbox("Change your character's model right away (experimental)", &g_set.live_models); tip("Turning a mod for your outfit on or off loads your character again, as changing clothes does.\nIt disappears for a moment meanwhile. Off: it changes the next time you change outfit.");
+        if (!g_player_ok) note("Not available with this version of the game.");
         save |= ImGui::Checkbox("Swap loaded textures right away (experimental)", &g_set.live_textures); tip("Off: textures change the next time the game loads them.\nTurn this off if the game crashes when you change mods.");
         if (g_set.live_textures) { ImGui::Indent(); save |= ImGui::Checkbox("Hold the picture still while they load", &g_set.hide_swaps); tip("Most textures are swapped at once. Some have to be loaded again by the game, which takes\nabout half a second, and it would show boxes meanwhile. The game itself keeps running."); ImGui::Unindent(); }
         if (!g_live_ok) note("Not available with this version of the game, or another mod got there first.");
     }
     ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
     if (ImGui::Button("Open Cipher folder")) ShellExecuteW(NULL, L"open", g_home.c_str(), NULL, NULL, SW_SHOWNORMAL);
-    ImGui::SameLine(); if (ImGui::Button("Reset to defaults")) { Settings d; d.toggle_key = g_set.toggle_key; d.open = g_set.open; d.ignored = g_set.ignored; g_set = d; s_pad_msg.clear(); look = save = true; }
+    ImGui::SameLine(); if (ImGui::Button("Reset to defaults")) { Settings d; d.toggle_key = g_set.toggle_key; d.open = g_set.open; d.ignored = g_set.ignored; memcpy(d.look, g_set.look, sizeof d.look); memcpy(d.look_camo, g_set.look_camo, sizeof d.look_camo); g_set = d; s_pad_msg.clear(); look = save = true; }
     tip("All settings on this tab. The open/close key stays as it is, and so do your mods.");
     ImGui::SameLine(); restart_button(); ImGui::SameLine(); if (ImGui::Button("Reset window size")) s_reset_size = true;
     ImGui::EndChild(); if (look) s_restyle = true;
@@ -627,7 +779,7 @@ static void draw_ui()
         ImGui::Begin("##toast", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings);
         int on = 0; { std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &m : g_mods) on += m->enabled && !m->broken; }
         ImGui::Text("Cipher " CIPHER_VERSION ": %d mod%s active. %s to open.", on, on == 1 ? "" : "s", key_name(g_set.toggle_key).c_str());
-        auto g = gamedir_get(); std::string again; { std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &m : g_mods) if (g->restart.count(m->id)) again += (again.empty() ? "" : ", ") + m->shown(); }
+        auto g = gamedir_get(); std::string again; { std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &m : g_mods) if (g->restart.count(m->id) && !g->soon.count(m->id)) again += (again.empty() ? "" : ", ") + m->shown(); }
         UpdateState up = updates_state(); if (up.checked) { int n = new_mods(up, versions(), nullptr); std::string t = up.cipher.st == IT_NEWER ? "Cipher " + up.cipher.next : ""; if (n) t += (t.empty() ? "" : " and ") + std::to_string(n) + (n == 1 ? " mod" : " mods"); if (!t.empty()) ImGui::TextColored(C_OK, "Update available: %s", t.c_str()); }
         if (!again.empty()) ImGui::TextColored(C_WARN, "Restart the game to finish setting up %s.", again.c_str());
         ImGui::End(); return;
@@ -637,8 +789,15 @@ static void draw_ui()
     ImGui::SetNextWindowSizeConstraints(ImVec2(520 * s_scale, 380 * s_scale), ImVec2(FLT_MAX, FLT_MAX));
     if (ImGui::Begin("Cipher " CIPHER_VERSION "###cipher", &s_visible, ImGuiWindowFlags_NoCollapse)) { s_win_pos = ImGui::GetWindowPos(); s_win_size = ImGui::GetWindowSize(); }
     if (ImGui::BeginTabBar("tabs")) {
-        if (ImGui::BeginTabItem("Mods")) { ImGui::Spacing(); draw_mods(); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem("Settings")) { ImGui::Spacing(); draw_settings(); ImGui::EndTabItem(); }
+        static const struct { const char *name; void (*draw)(); } TABS[] = { { "Mods", draw_mods }, { "Tweaks", draw_tweaks }, { "Settings", draw_settings } };
+        static int at, go = -1; ImGuiContext &g = *ImGui::GetCurrentContext(); const int n = IM_ARRAYSIZE(TABS); // L1 and R1 on the controller go to the next one
+        if ((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) && !g.NavWindowingTarget && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !g.ActiveId) {
+            int d = ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) - ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false); if (d) go = (at + d + n) % n;
+        }
+        for (int i = 0; i < n; i++) if (ImGui::BeginTabItem(TABS[i].name, nullptr, i == go ? ImGuiTabItemFlags_SetSelected : 0)) {
+            if (i == go) { go = -1; if (at != i) { ImGuiTabBar *b = ImGui::GetCurrentTabBar(); ImGuiTabItem *t = ImGui::TabBarGetCurrentTab(b); ImGui::FocusWindow(g.CurrentWindow); ImGui::SetNavID(t->ID, ImGuiNavLayer_Main, g.CurrentFocusScopeId, ImGui::WindowRectAbsToRel(g.CurrentWindow, ImRect(b->BarRect.Min.x + t->Offset, b->BarRect.Min.y, b->BarRect.Min.x + t->Offset + t->Width, b->BarRect.Max.y))); ImGui::SetNavCursorVisible(true); } }
+            at = i; ImGui::Spacing(); TABS[i].draw(); ImGui::EndTabItem();
+        }
         ImGui::EndTabBar();
     }
     ImGui::End();
@@ -712,8 +871,41 @@ static void render(IDXGISwapChain *sc)
     }
     inside = false;
 }
-static HRESULT STDMETHODCALLTYPE h_Present(IDXGISwapChain *sc, UINT sync, UINT flags) { if (!(flags & DXGI_PRESENT_TEST)) render(sc); return o_Present(sc, sync, flags); }
+static HRESULT STDMETHODCALLTYPE h_Present(IDXGISwapChain *sc, UINT sync, UINT flags) { g_shown = true; if (!(flags & DXGI_PRESENT_TEST)) { player_pulse(); render(sc); } return o_Present(sc, sync, flags); }
 
+static bool hook_table(IDXGISwapChain *sc)
+{
+    void **vt = *(void ***)sc; DWORD old; if (vt[8] == (void *)h_Present) return true;
+    o_Present = (Present_t)vt[8]; // stored first: the game may call the hook the moment it is in place
+    if (!VirtualProtect(&vt[8], sizeof(void *), PAGE_READWRITE, &old)) return false;
+    vt[8] = (void *)h_Present; VirtualProtect(&vt[8], sizeof(void *), old, &old); return true;
+}
+static DWORD WINAPI input_thread(void *) { input_install(); return 0; }
+// The game shows each frame with a command object, whose function is in a table. That entry goes through
+// here, so the game's own swap chain is there to be used on the first frame. Nothing runs before that:
+// while the game starts, other mods are busy with Direct3D too.
+typedef uint64_t (*ShowFn)(uint8_t *); static ShowFn o_show;
+static uint64_t h_show(uint8_t *cmd)
+{
+    static bool done; if (!done) {
+        uint8_t *a = *(uint8_t **)(cmd + 8), *b = a ? *(uint8_t **)a : nullptr, *c = b ? *(uint8_t **)(b + 0x20) : nullptr; IDXGISwapChain *sc = c ? *(IDXGISwapChain **)(c + 0x18) : nullptr;
+        if (sc) { done = true; put(hook_table(sc) ? "overlay: Present hooked, on the game's first frame" : "! overlay: could not hook Present, no window"); if (HANDLE t = CreateThread(NULL, 0, input_thread, NULL, 0, NULL)) CloseHandle(t); }
+    }
+    return o_show(cmd);
+}
+static const uint8_t SIG_SHOW[] = { 0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0x41,0x10,0x8b,0x10,0x48,0x8b,0x41,0x08,0x48,0x8b,0x18,0x48,0x8b,0x4b,0x20,0x48,0x85,0xc9,0x74,0x1b,0xe8 };
+static bool hook_show(uint8_t *base)
+{
+    uint8_t *f = nullptr; if (scan_one(base, SIG_SHOW, sizeof SIG_SHOW, &f) != 1) return false;
+    void **at = nullptr; int n = 0; IMAGE_NT_HEADERS64 *nt = (IMAGE_NT_HEADERS64 *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew); IMAGE_SECTION_HEADER *s = IMAGE_FIRST_SECTION(nt);
+    for (int i = 0; i < nt->FileHeader.NumberOfSections; i++, s++) if (!(s->Characteristics & (IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_MEM_WRITE | IMAGE_SCN_MEM_DISCARDABLE)) && s->Characteristics & IMAGE_SCN_MEM_READ)
+        for (void **p = (void **)(base + s->VirtualAddress), **e = p + s->Misc.VirtualSize / 8; p < e; p++) if (*p == f) { at = p; n++; }
+    DWORD old; if (n != 1) return false;
+    o_show = (ShowFn)f; if (!VirtualProtect(at, 8, PAGE_READWRITE, &old)) return false;
+    InterlockedExchangePointer(at, (void *)h_show); VirtualProtect(at, 8, old, &old); return true;
+}
+
+// Only if the above is not found: a throwaway swap chain shows where the functions are.
 static DWORD WINAPI start_thread(void *)
 {
     HMODULE m = LoadLibraryW(L"d3d11.dll"); auto create = m ? (PFN_D3D11_CREATE_DEVICE_AND_SWAP_CHAIN)(void *)GetProcAddress(m, "D3D11CreateDeviceAndSwapChain") : nullptr;
@@ -722,11 +914,9 @@ static DWORD WINAPI start_thread(void *)
     DXGI_SWAP_CHAIN_DESC d = {}; d.BufferCount = 1; d.BufferDesc.Width = d.BufferDesc.Height = 64; d.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT; d.OutputWindow = w; d.SampleDesc.Count = 1; d.Windowed = TRUE;
     IDXGISwapChain *sc = nullptr; ID3D11Device *dev = nullptr; HRESULT r = create ? create(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &d, &sc, &dev, NULL, NULL) : E_FAIL;
     if (SUCCEEDED(r) && sc) {
-        void **vt = *(void ***)sc; DWORD old; o_Present = (Present_t)vt[8]; // stored first: the game may call the hook the moment it is in place
-        if (VirtualProtect(&vt[8], sizeof(void *), PAGE_READWRITE, &old)) { vt[8] = (void *)h_Present; VirtualProtect(&vt[8], sizeof(void *), old, &old); put("overlay: Present hooked"); }
-        else put("! overlay: could not hook Present, no window");
+        put(hook_table(sc) ? "overlay: Present hooked" : "! overlay: could not hook Present, no window");
         sc->Release(); dev->Release();
     } else put("! overlay: test swap chain failed (%08lx), no window", (unsigned long)r);
     DestroyWindow(w); UnregisterClassW(wc.lpszClassName, wc.hInstance); input_install(); return 0;
 }
-void overlay_start() { HANDLE t = CreateThread(NULL, 0, start_thread, NULL, 0, NULL); if (t) CloseHandle(t); }
+void overlay_start(uint8_t *base) { if (hook_show(base)) { put("overlay: waiting for the first frame"); return; } HANDLE t = CreateThread(NULL, 0, start_thread, NULL, 0, NULL); if (t) CloseHandle(t); }

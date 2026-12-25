@@ -3,6 +3,7 @@
 #include "common.h"
 #include "scan.h"
 #include "fpk.h"
+#include "points.h"
 static HMODULE g_self;
 
 // ---- the game's own functions and types ----
@@ -60,7 +61,7 @@ static Stream *new_stream(uint8_t *data, uint64_t size) {
 
 // ---- answering the game ----
 typedef uint8_t (*FindFn)(uint64_t, void *, uint64_t *, uint64_t *, void *, void **, uint32_t);
-static FindFn s_find; static volatile DWORD s_reading; // the thread that is in game_read
+static FindFn s_find; static __thread DWORD s_reading; // this thread, while it is in game_read
 static INIT_ONCE s_once = INIT_ONCE_STATIC_INIT;
 static BOOL CALLBACK setup(PINIT_ONCE, void *, void **) { mods_start(s_game_hash); return TRUE; } // at the first file request, when the game's functions can be used
 static uint8_t h_first(uint64_t h, void *name, uint64_t *off, uint64_t *size, void *mount, void **st)
@@ -96,6 +97,7 @@ uint8_t *game_read(uint64_t h, size_t *size)
     s_reading = 0; if (ok) { b = read_original(st, size); s_release(st); }
     return b;
 }
+static void put_name(void *, const char *name, const uint8_t *, uint32_t size) { put("      %s (%u bytes)", name, size); }
 static bool merge(Request *q, int32_t *res, uint64_t h, const Index &x, int first)
 {
     const std::string &rel = x.file(first).rel; LARGE_INTEGER t0, t1, fr; QueryPerformanceCounter(&t0); QueryPerformanceFrequency(&fr);
@@ -107,7 +109,7 @@ static bool merge(Request *q, int32_t *res, uint64_t h, const Index &x, int firs
     for (size_t i = ids.size(); i--;) { // lowest priority first
         const Mod &m = *x.refs[ids[i]].mod; size_t s = 0; uint8_t *d = mods_read(m, x.file(ids[i]), &s);
         if (!d || !fpk_check(d, s)) { feed("! %s in %s is damaged, skipped", rel.c_str(), m.name.c_str()); free(d); continue; }
-        mod.push_back({ d, s }); names = m.name + (names.empty() ? "" : ", " + names);
+        mod.push_back({ d, s }); if (rel.find("/pack/player/parts/") != std::string::npos) { put("    in %s:", m.name.c_str()); fpk_list({ d, s }, put_name, nullptr); } names = m.name + (names.empty() ? "" : ", " + names);
     }
     if (!mod.empty() && (b = fpk_merge(base, mod.data(), (int)mod.size(), mods_is_pack(h) == 2, &size, &rep, &add))) {
         if (Stream *s = new_stream(b, size)) {
@@ -119,11 +121,21 @@ static bool merge(Request *q, int32_t *res, uint64_t h, const Index &x, int firs
     for (auto &m : mod) free((void *)m.data);
     free(orig); return done;
 }
+static void add_points(Request *q, uint64_t h) // see points.cpp
+{
+    static std::mutex mtx; static std::vector<uint8_t> *fatigues; std::lock_guard<std::mutex> lk(mtx);
+    if (!fatigues) { size_t n = 0; uint8_t *d = game_read(PACK_FATIGUES, &n); fatigues = new std::vector<uint8_t>(d ? d : (uint8_t *)"", d ? d + n : (uint8_t *)""); free(d); if (fatigues->empty()) put("! look: the fatigues could not be read"); }
+    size_t n = 0, size = 0; int rep = 0, add = 0; uint8_t *orig = read_original(q->stream, &n), *b = nullptr; std::string what; if (!orig) return;
+    auto extra = points_fix({ orig, n }, { fatigues->data(), fatigues->size() }, &what); put("look: attachment points of %016llx: %s", h, what.empty() ? "nothing missing" : what.c_str());
+    if (!extra.empty()) { Blob e = { extra.data(), extra.size() }; if ((b = fpk_merge({ orig, n }, &e, 1, 0, &size, &rep, &add)) && rep == 1 && !add) if (Stream *s = new_stream(b, size)) { s_release(q->stream); q->stream = s; b = nullptr; } }
+    free(b); free(orig);
+}
 static int32_t *h_open(Request *q, int32_t *res, void *path, void *params, uint32_t flags)
 {
-    uint64_t h = 0; void *old = TlsGetValue(s_tls);
+    InterlockedIncrement(&g_opens); uint64_t h = 0; void *old = TlsGetValue(s_tls);
     TlsSetValue(s_tls, &h); int32_t *r = o_open(q, res, path, params, flags); TlsSetValue(s_tls, old);
     if (h && mods_is_pack(h)) { auto x = mods_index(); int f = x->find(h); bool ok = f >= 0 && merge(q, r, h, *x, f); loaded_set(h, f < 0 ? "" : ok ? x->source(h) : "!" + x->source(h)); }
+    if (h && *r >= 0 && q->type == 2 && look_uses(h)) add_points(q, h);
     return r;
 }
 
@@ -158,7 +170,7 @@ static void start()
     s_find = (FindFn)fd.find; s_game_hash = (HashFn)fd.hash; s_release = (ReleaseFn)fd.release;
     o_first = (FirstFn)copy_start(fd.first, 14); o_open = (OpenFn)copy_start(fd.open, 18);
     int a = hook(fd.first, (void *)h_first), b = a && hook(fd.open, (void *)h_open); put(a && b ? "# ready" : "# FAILED: could not hook (%d %d)", a, b);
-    live_start(base); overlay_start();
+    crash_start(base); live_start(base); player_start(base); overlay_start(base);
 }
 
 // ---- passing the real msacm32 functions through ----

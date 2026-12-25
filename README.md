@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/banner.png" alt="Cipher, runtime mod loader for METAL GEAR SOLID V" width="100%"></p>
+
 # Cipher
 
 Cipher is a runtime mod loader for METAL GEAR SOLID V: THE PHANTOM PAIN. It reads `.mgsv` mods straight from a folder and gives their files to the game while it runs. Nothing has to be unpacked or repacked, the game's archives are never written to, and SnakeBite isn't needed.
@@ -21,10 +23,12 @@ The name was picked on purpose, too. Besides the obvious nod to the game, [a cip
 ## Features
 
 - **No installing:** `.mgsv` files are read in place. Adding or removing a mod is copying or deleting one file.
-- **In-game window** (F9, or Back + Start on a controller): turn mods on and off, order them, rename them, and group them in folders and separators.
-- **Live textures:** textures the game has already loaded change right away, without a restart or a loading screen.
+- **In-game window** (F9, or Back + Start on a controller): turn mods on and off, order them, rename them, delete them, and group them in folders and separators. Several can be selected and moved at once.
+- **Changes apply while you play:** textures change on the spot, and your character's model is loaded again when a mod for it changes. Most other files change when you go to another area.
+- **Scripts without a restart:** with Infinite Heaven installed, its add-ons, Zeta mods, camera mods and staff mods can be turned on and off while you play. See [Scripts through Infinite Heaven](docs/cipher.md#scripts-through-infinite-heaven).
+- **Looks:** wear one outfit and show another. The one you selected keeps its stats. Ocelot, Quiet and the hospital patient are in there too.
 - **Packs are merged:** when several mods change different files in the same `.fpk` or `.fpkd`, all of them work together.
-- **Conflicts:** see which mods change the same file and which one wins. Move a mod up to let it win.
+- **Conflicts:** see which mods change the same file and which one wins. Move a mod up to let it win, or set it to **Always win**.
 - **IHHook, Infinite Heaven and Zeta support:** files they need in the game folder are put there and taken out again for you, and your changed settings are kept.
 - **Zeta's menu:** the mods in Cipher show up in it, where they can be turned on and off and moved.
 - **Updates:** Cipher can update itself, and tells you when a mod has a new version on Nexus Mods. Both only when you ask for it.
@@ -62,7 +66,8 @@ Turn every mod off, start the game once so Cipher takes out what it had put in t
 
 ## Good to know
 
-- Only textures change live. Models, scripts and everything else change the next time the game loads them, for example in another area or after a restart.
+- A few things still need a restart: DLLs such as IHHook, Infinite Heaven add-ons with their own menu, the parts of Zeta mods that Zeta only reads at the start, and scripts when Infinite Heaven isn't on. Cipher marks those mods **(restart to apply)**.
+- Before removing a mod that adds side ops, read [this](docs/cipher.md#troubleshooting): Infinite Heaven can keep offering them, and the game then hangs on the way to the Aerial Command Center.
 - Cipher is made for playing offline. Turn your mods off before FOB missions. It doesn't run in METAL GEAR ONLINE.
 - If something goes wrong, `cipher/cipher.log` says what happened.
 
@@ -91,6 +96,7 @@ Cipher's code is its own. These people's work is credited because Cipher works t
 - **Morbidslinky:** More Animals and the Megalodon Swimsuit Revamp textures, used for testing.
 - **Holdfing:** DualShock4 NATIVE button icons, used to build and test live textures.
 - **ChoomRaider:** FoxPhysics, used for testing.
+- **Omnibus-Type:** Saira and Saira Stencil One, the fonts in the banner (SIL Open Font License).
 
 Included third-party code, under its own licence:
 

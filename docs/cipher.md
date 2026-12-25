@@ -1,13 +1,15 @@
 # Cipher documentation
 
-This document covers Cipher 0.7.4.
+This document covers Cipher 0.9.15.
 
 - [Overview](#overview)
 - [Folders and files](#folders-and-files)
 - [The window](#the-window)
 - [Kinds of mods](#kinds-of-mods)
 - [Conflicts and merging](#conflicts-and-merging)
-- [Live textures](#live-textures)
+- [What changes while you play](#what-changes-while-you-play)
+- [Scripts through Infinite Heaven](#scripts-through-infinite-heaven)
+- [Looks](#looks)
 - [Files in the game folder](#files-in-the-game-folder)
 - [Infinite Heaven, IHHook and Zeta](#infinite-heaven-ihhook-and-zeta)
 - [Coming from SnakeBite](#coming-from-snakebite)
@@ -23,7 +25,7 @@ This document covers Cipher 0.7.4.
 
 - **The game's archives are never written to.** Turning every mod off gives the original game back.
 - **Mods stay as they are.** A `.mgsv` file is read where it is and never extracted into the archives.
-- **Changes apply live where the game allows it.** Textures change right away. Everything else changes the next time the game loads the file.
+- **Changes apply live where the game allows it.** See [What changes while you play](#what-changes-while-you-play).
 - **If Cipher doesn't recognise the game, it does nothing.** The functions it needs are found by their bytes, not by fixed addresses. If one is missing, the log says so and the game runs unmodded.
 
 ## Folders and files
@@ -39,22 +41,28 @@ Everything is in a `cipher` folder next to `mgsvtpp.exe`:
 | `gamefiles.cfg` | What Cipher has put in the game folder |
 | `backup/` | Files that were in the game folder before a mod replaced them |
 | `kept/` | Files from a mod that you or the game changed, such as settings |
-| `old/` | Replaced files, emptied when the game starts |
+| `old/` | Replaced files and deleted `.mgsv` mods, emptied when the game starts |
+| `deleted/` | Mod folders you deleted in the window. Cipher never empties it |
+| `live/`, `live.txt`, `live_ok.txt`, `live_busy.txt` | Scripts being handed to Infinite Heaven, see [Scripts through Infinite Heaven](#scripts-through-infinite-heaven) |
+| `look.tmp` | Only there while a look is loading, see [Looks](#looks) |
 | `incoming/` | Mods being added. Usually not there |
 | `imgui.ini` | Size and position of the window |
 
 ## The window
 
-Open it with **F9**, or **Back + Start** on a controller. Both can be changed in Settings. With a controller, use the D-pad or left stick to move, A to press and B to go back.
+Open it with **F9**, or **Back + Start** on a controller. Both can be changed in Settings. With a controller, use the D-pad or left stick to move, **A** to press and **B** to go back (Cross and Circle on a PlayStation controller). **L1** and **R1** change tabs. In the Mods tab, **right** goes from the list to the details of the selected mod and **left** goes back.
 
 ### Mods tab
 
 The top of the list has the highest priority. New mods are added at the top.
 
 - **Move a mod** by dragging it onto another row. A line shows where it will go. Drop it on a folder to put it inside, or on the bar under the list to take it out.
+- **Select several** by holding Ctrl or Shift while clicking, then drag one of them to move them all.
 - **Right-click** a mod, folder or separator for more: rename, move, add separators, and so on. A given name is only used in the list, the file keeps its own.
 - **Folders** can hold other folders. With **Only one mod at a time**, turning on a mod in the folder turns the others in it off. This is good for different versions of the same thing.
-- **Separators** are titles between mods. Click one to hide or show what is under it.
+- **Separators** are titles between mods. Click one to hide or show what is under it. Moving a separator moves the mods under it too.
+- **Always win** (right-click) puts a mod before all others when they change the same files, wherever it is in the list.
+- **Delete mod...** (right-click) asks first. A `.mgsv` file is removed for good at the next start of the game. A folder goes to `cipher/deleted` instead, as it may hold your own work. Folders that are links to another place are not deleted.
 
 Select a mod to see its version, author, description, conflicts and files, and to open its Nexus Mods page. Links in the description can be clicked. **Recent activity** at the bottom shows what Cipher just did.
 
@@ -64,8 +72,11 @@ Select a mod to see its version, author, description, conflicts and files, and t
 | (update) | Nexus Mods has a newer version, see [Updates](#updates) |
 | (N loaded) | Files of this mod the game has opened so far |
 | (N overridden) | A mod higher in the list changes these files too, and wins |
-| (applying...) | Textures are being swapped right now |
-| (restart to apply) | The game still has the previous version of some files |
+| (always wins) | Set to win every conflict, wherever it is in the list |
+| (applying...) | Files are being swapped right now, or Infinite Heaven is about to take a script over |
+| (next area) | Changes when you go to another area or back to the Aerial Command Center (ACC) |
+| (restart to apply) | The game reads some of these files only when it starts, and still has the previous version |
+| (through Infinite Heaven) | Infinite Heaven runs this mod's script, see [below](#scripts-through-infinite-heaven) |
 | (not running) | The game didn't load this mod's DLL. Hover over it to see why |
 | (needs Infinite Heaven) | An add-on for Infinite Heaven, which is missing or off |
 | (breaks Infinite Heaven) | Replaces some of Infinite Heaven's scripts |
@@ -90,17 +101,68 @@ The old file goes to `cipher/old` until the next start.
 
 ## Conflicts and merging
 
-When two mods change the same file, the one higher in the list wins.
+When two mods change the same file, the one higher in the list wins. A mod set to **Always win** goes before all others.
 
 Many of the game's files are inside packs (`.fpk` and `.fpkd`). There, Cipher looks at each file in the pack: it takes the game's own pack and puts in the files from every mod that changes it. Two mods only conflict when they change the same file inside it. The result is made in memory when the game opens the pack, usually within a few milliseconds.
 
-Select a mod and look under **Conflicts** to see what it wins or loses, and against which mod. Cipher doesn't combine two versions of the same file, such as two edits of one script. One of them has to win.
+Select a mod and look under **Conflicts** to see what it wins or loses, and against which mod. Cipher doesn't combine two versions of the same file, such as two edits of one script. One of them has to win. The exception is mods that replace the same start-up scripts as Infinite Heaven, see [Scripts through Infinite Heaven](#scripts-through-infinite-heaven).
 
-## Live textures
+## What changes while you play
+
+| What | When it changes |
+| --- | --- |
+| Textures | Right away |
+| Your character's model | Right away: the character is loaded again, as when changing clothes |
+| Infinite Heaven add-ons, Zeta mods, camera and staff mods | Within a few seconds, with Infinite Heaven on |
+| Other models, sounds, missions and so on | The next time the game loads them, usually in another area |
+| DLLs, and scripts the game only reads at the start | After a restart |
+
+At the title screen, while loading and in some menus, changes wait until you are playing.
+
+### Textures
 
 Turning a texture mod on or off changes textures the game has already loaded, usually within a moment and without anything else on the screen changing. Cipher makes the new texture itself and has it shown wherever the game shows the old one, so it can also have another size.
 
 A few textures can't be swapped this way. The game then loads them again, which takes about half a second. The picture is held still meanwhile, because it would show boxes. That can be turned off in Settings, Advanced.
+
+### Your character's model
+
+When a mod for the outfit you wear is turned on or off, Cipher asks the game to load your character again. It disappears for a moment and comes back with the change. This only happens when the change touches what you are wearing. It can be turned off in Settings, Advanced, and the model then changes the next time you change outfit.
+
+## Scripts through Infinite Heaven
+
+The game reads most scripts once, when it starts. Infinite Heaven can load its own while the game runs, so when it is on, Cipher uses it to pass on what you change. These mods need no restart:
+
+- **Infinite Heaven add-ons** (modules in `mod/modules`). Turning one off also stops it. An add-on that has its own menu still needs a restart, because Infinite Heaven builds its menus at the start.
+- **Zeta mods.** Cipher asks Zeta to read its mods again. What Zeta only reads at the start still needs a restart.
+- **Mods that replace `Tpp.lua` or `TppMain.lua` to add a script of their own**, such as camera mods. Infinite Heaven replaces the same two files, so with SnakeBite you had to choose. Cipher keeps Infinite Heaven's files, finds the script the mod adds, and has Infinite Heaven run it. The mod is marked **(through Infinite Heaven)**.
+- **Mods that change `MbmCommonSetting.lua`**, the tables for Mother Base staff, such as S++ Soldiers. Turning it on enters the mod's tables, turning it off enters the game's own again. Only soldiers that appear afterwards are affected, not those already on the map or on your staff.
+
+### How it is done
+
+Cipher adds a small add-on of its own, `mod/modules/CipherLive.lua`, and takes it out again when Infinite Heaven is off.
+
+1. When you change something, Cipher writes the scripts to `cipher/live/` and the list of what should be on to `cipher/live.txt`.
+2. The add-on looks at that list once a second. Once the game is done loading, it loads what is new and drops what is gone.
+3. It answers in `cipher/live_ok.txt`, and the mod's tag goes away.
+
+Staff tables are tried out first, without reaching the game. If the script has an error, or does anything besides filling in those tables, it isn't used live and the mod asks for a restart.
+
+**If the game closes while a script is being loaded,** `live_busy.txt` is left behind. Cipher then doesn't change scripts live until the start after that, so a broken script can't stop the game from starting again and again.
+
+## Looks
+
+The **Tweaks** tab shows another outfit on your character while the one you selected in the game stays selected. Stats, camouflage index and everything else go by the selected one, only what you see is different. Mods for the outfit you pick show up too.
+
+- There is one look for Snake, one for male soldiers and one for female soldiers.
+- If the outfit comes in several camos, you can choose which one to show. **Automatic** takes the camo you wear if the outfit has it, otherwise Olive Drab.
+- Outfits the game doesn't let you wear are there as well: the hospital patient, Ocelot and Quiet. Where a model lacks the points that weapons and gear hang from, Cipher adds them from an outfit that has them.
+
+**Good to know**
+
+- Some looks have their own left arm. The bionic arm's gadgets are off while you wear one. If the bionic arm is out when you pick it, put it away first.
+- Looks with their own head go back to your selected outfit in the Aerial Command Center (ACC), and return in the next mission. Your avatar is there with you and borrows its body from the same files.
+- If a look doesn't load, Cipher goes back to the selected outfit by itself. If the game closes while a look is loading, that look is off at the next start.
 
 ## Files in the game folder
 
@@ -118,6 +180,8 @@ Some mods need real files in the game folder: IHHook is a DLL, and Infinite Heav
 2. Restart the game.
 
 Infinite Heaven looks in `snakebite.xml` to find out what is installed. Cipher writes that file for it.
+
+With Infinite Heaven on, many script mods can be changed while you play, see [Scripts through Infinite Heaven](#scripts-through-infinite-heaven).
 
 In Zeta, open **Zeta Menu, Mod Management, Cipher**. Each mod has:
 
@@ -170,8 +234,9 @@ A mod that doesn't say where it comes from can't be checked until you set its pa
 | Behaviour | Show startup popup | The message when the game starts, and for how long |
 | Behaviour | Show recent activity | The panel at the bottom of the Mods tab |
 | Behaviour | Detailed file logging | Writes every file the game asks for to the log, which gets much bigger |
-| Advanced | Swap loaded textures right away | Live textures. Turn it off if the game crashes when you change mods |
-| Advanced | Hold the picture still while they load | See [Live textures](#live-textures) |
+| Advanced | Change your character's model right away | See [Your character's model](#your-characters-model) |
+| Advanced | Swap loaded textures right away | See [Textures](#textures). Turn it off if the game crashes when you change mods |
+| Advanced | Hold the picture still while they load | See [Textures](#textures) |
 
 **Restart game** closes the game and starts it again. Progress since your last save is lost. **Reset to defaults** keeps your mods and the open/close key.
 
@@ -185,7 +250,15 @@ A mod that doesn't say where it comes from can't be checked until you set its pa
 
 **A mod is on, but nothing changed.** Look at its files: **[loaded]** means the game has them. If it says **(restart to apply)**, restart the game.
 
-**The game crashes when changing mods.** Turn off **Swap loaded textures right away** in Settings, Advanced.
+**The game crashes when changing mods.** In Settings, Advanced, turn off **Swap loaded textures right away** and **Change your character's model right away**. The log says where the game crashed.
+
+**Script mods ask for a restart although Infinite Heaven is on.** The game closed while a script was being loaded, so changing them live is off until the next start. If it happens again with the same mod, leave that one off.
+
+**A look is gone after starting the game.** The game closed while it was loading, so it was turned off. You can pick it again.
+
+**The game hangs on the way to the Aerial Command Center (ACC).** This can come from side ops of a mod you no longer have. Infinite Heaven keeps its own list of them in `mod/quests`, and offers them even if the files they need are gone. Delete the leftover files of that mod there, or add the mod again. With Infinite Heaven, its **Start offline** setting has also caused this.
+
+**The weapon on the back is invisible.** Check the mods that change the camera or the view. FoxGlass, for example, has **Hide slung primary weapon**, which is on by default.
 
 **Reporting a problem.** Include `cipher/cipher.log`. With Infinite Heaven, also `mod/ih_log.txt` and `ihhook_log.txt`. The logs start over each time the game starts, so copy them before starting it again.
 
@@ -204,6 +277,10 @@ flowchart TD
 
 The game looks files up by a 64-bit hash of their path. Cipher works out the same hashes for the files in your mods and answers those requests from memory. The game never knows the difference.
 
+Scripts are the exception: the game reads most of them once. Those go [through Infinite Heaven](#scripts-through-infinite-heaven), which can load scripts later.
+
+A look works in a similar way. The game turns the number of your outfit into file names in a few places. Cipher exchanges the number there and nowhere else, so the rest of the game still sees the outfit you selected.
+
 The window is drawn with Dear ImGui on the game's Direct3D 11. No code of the graphics library is changed, only entries in its function tables, as the game checks for that.
 
 IHHook changes some of the same functions. The two are made to work side by side, whichever comes first.
@@ -216,11 +293,16 @@ IHHook changes some of the same functions. The two are made to work side by side
 | `scan.h` | Finding the game's functions by their bytes |
 | `mods.cpp` | The mod list, reading `.mgsv` files, the index of what mods change |
 | `fpk.c` | Reading and merging packs |
-| `gamedir.cpp` | Files in the game folder, `snakebite.xml`, conflicts, Zeta's menu |
+| `list.h` | The order of the list, with its folders and separators |
+| `gamedir.cpp` | Files in the game folder, `snakebite.xml`, conflicts, Zeta's menu, scripts through Infinite Heaven |
 | `updates.cpp` | Looking for new versions of Cipher and the mods |
 | `live.cpp` | Swapping textures the game has loaded |
+| `player.cpp` | Loading the player's character again when its files change |
+| `look.cpp` | Looks |
+| `points.cpp` | Adding the points that weapons and gear hang from to models without them |
 | `ftex.c` | Reading the game's textures |
 | `overlay.cpp` | The window |
 | `input.cpp` | Keeping input from the game while the window is open |
+| `crash.cpp` | Writing to the log where the game crashed |
 | `settings.cpp`, `log.cpp` | `settings.ini`, the log and the activity list |
 | `forward.c`, `msacm32.def` | Passing audio calls on to the real DLL |

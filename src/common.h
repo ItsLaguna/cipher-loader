@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.7.4"
+#define CIPHER_VERSION "0.9.15"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -36,6 +36,8 @@ struct Settings {
     float accent[4] = { 0.26f, 0.59f, 0.98f, 1.0f };
     int toggle_key = VK_F9;
     bool pad_game = false;         // the controller keeps working in the game while the window is open
+    bool live_models = true;       // load the character again when its packs change
+    int look[3] = { -1, -1, -1 }, look_camo[3] = { -1, -1, -1 }; // the outfit to show on Snake, male and female soldiers. -1: the selected one
     bool live_textures = true;     // swap textures the game has already loaded
     bool hide_swaps = true;        // hold the picture still while textures swap
     bool pad_toggle = true;        // a controller shortcut opens and closes the window
@@ -61,6 +63,7 @@ void page_version_set(const std::string &mod, const std::string &version); // ""
 
 // ---- mods.cpp: the mods in cipher\mods ----
 struct ModFile { uint64_t hash; bool zip; uint32_t crc, csize, size; uint64_t at; std::string rel; std::wstring path; };
+struct Extra { std::string name; int file; bool update; }; // a script of its own that a mod adds to the game's, see find_extras
 struct Mod {
     std::string id, name, version, author, website, about; // id: its file or folder name
     std::wstring path; uint64_t stamp = 0; HANDLE h = INVALID_HANDLE_VALUE;
@@ -69,6 +72,8 @@ struct Mod {
     bool sep = false, sep_center = false, sep_bold = false, sep_closed = false; // a separator line in the list: name is its title, and it is never enabled
     std::string folder, alias;                       // folder in the list ("A/B"), and a name given in the list
     int page = 0;                                    // its page on Nexus Mods, when set by hand
+    std::vector<Extra> extras;                       // with these, Infinite Heaven's Tpp.lua and TppMain.lua can stay
+    bool wins = false;                               // set by hand: comes before every mod that isn't, wherever it is in the list
     const std::string &shown() const { return alias.empty() ? name : alias; }
     bool is_ih = false, is_ihhook = false, is_zeta = false, needs_ih = false; // Infinite Heaven, IHHook, and add-ons for the first
     ~Mod() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
@@ -83,6 +88,7 @@ struct Index { // what the enabled mods change. Never changes once made, a new o
 };
 extern std::mutex g_mods_mtx;      // guards g_mods and each mod's enabled/fresh
 extern std::vector<ModP> g_mods;   // top = highest priority
+std::vector<ModP> mods_order();    // g_mods_mtx held: g_mods, with the ones that always win first
 extern std::set<std::string> g_exclusive; // folders where only one mod can be on
 extern volatile bool g_scanning;
 extern volatile LONG g_index_gen;
@@ -91,6 +97,7 @@ void mods_rescan();                                  // on a thread of its own
 void mods_changed();                                 // after an edit in the window: saves and applies it. g_mods_mtx held
 void mods_move(const Mod &m, bool up);               // past the next one in the same folder. g_mods_mtx held
 void mods_enable(Mod &m, bool on);                   // also turns the others off in an only-one-at-a-time folder. g_mods_mtx held
+bool mods_delete(const ModP &m);                      // takes it out of the list and the mods folder. g_mods_mtx held
 void mods_normalize(std::vector<ModP> &mods);        // keeps the mods of a folder together
 int page_in_name(const std::string &zip);            // the Nexus Mods page in the name of a downloaded .zip, or 0
 void mods_add(std::vector<std::wstring> paths);      // copies files into the mods folder, on a thread
@@ -107,6 +114,8 @@ void tex_swapped(uint64_t base, bool on); // Cipher shows another texture in its
 bool tex_is_swapped(uint64_t base);     // false once the game has loaded it again by itself
 bool tex_original(uint64_t base);      // is what the game loaded what it would get now?
 void loaded_forget(uint64_t hash);     // the game no longer has this texture
+extern uint64_t g_pack_type[2];       // hashes of .fpk and .fpkd
+void loaded_forget_pack(uint64_t hash);
 extern uint64_t g_tex_type[7];        // hashes of .ftex and .1.ftexs to .6.ftexs
 std::wstring mods_dir();
 
@@ -115,6 +124,9 @@ struct Clash { std::string win, lose, path, inner; };  // win, lose: mod ids. in
 struct GameDir { // Never changes once made, a new one replaces it
     std::unordered_map<std::string, std::string> want; // file -> the mod it comes from
     std::set<std::string> restart;                     // mods whose files only count from the next start
+    std::set<std::string> soon;                        // of those, the ones Infinite Heaven takes over by itself
+    uint64_t live_file = 0;                            // a file of the game that Infinite Heaven is about to use again
+    std::set<std::string> through;                     // mods whose scripts run through Infinite Heaven
     std::map<std::string, int> failed;                 // mod -> files that could not be put in place
     std::vector<Clash> clash;
     std::set<std::string> breaks_ih;                   // mods that replace Infinite Heaven's scripts
@@ -151,8 +163,40 @@ extern volatile LONG g_hold;
 void live_frame(struct ID3D11Device *dev, struct ID3D11DeviceContext *ctx); // between two frames
 uint8_t *game_read(uint64_t hash, size_t *size); // cipher.cpp: a whole file as the game would get it now, malloc'd
 
+// ---- player.cpp: the model of the character ----
+void player_start(uint8_t *base);
+extern volatile bool g_player_ok;
+std::set<uint64_t> player_queue(); // packs of the character that are being loaded again
+
+extern volatile bool g_shown; // has there been a first frame?
+void crash_start(uint8_t *base); // crash.cpp: writes where a crash was to the log
+
+// ---- look.cpp: another outfit's model on the character ----
+struct LookOutfit { int id, who; const char *name; };
+extern volatile bool g_look_ok;
+void look_start(uint8_t *anchor, uint8_t **wrap);
+int look_slot(uint32_t i);
+std::vector<LookOutfit> look_outfits(int who);                  // who: 0 Snake, 1 male soldiers, 2 female soldiers
+std::vector<std::pair<int, const char *>> look_camos(int outfit); // empty if it has just one
+void look_check(int who, int *outfit, int *camo);
+bool look_paused(int who);                                      // its look waits while the avatar is around, in the Aerial Command Center
+int look_who();                                                 // who is played now, or -1
+bool look_differs(uint32_t i, const uint8_t *info), look_waiting(); extern volatile bool g_look_waiting;
+bool look_uses(uint64_t pack);                                  // is this the pack of a look that can lack attachment points?
+#define PACK_FATIGUES 0x5229fe7cc36ee2b2ull                      // the pack of an outfit that has them all
+void look_me(uint8_t *me);
+bool look_shown(uint32_t i);                                    // was this character loaded as something else than the selected outfit?
+bool look_give_up(uint32_t i);                                  // its look did not load: back to the selected outfit. False if it had none
+bool look_loaded(uint32_t i);                                   // are all of its packs in?
+void look_mark(bool on);                                        // a look is being loaded. If the game never gets past it, the next start does without
+bool look_arm_held(const uint8_t *vars, uint32_t i);              // is this character using the bionic arm right now?
+bool look_armless(int outfit);                                   // a look with its own left arm, so without the bionic one
+void player_pulse(); extern volatile LONG g_opens;
+extern volatile bool g_look_arm;                                 // a new look waits until the bionic arm is put away
+extern const char *volatile g_look_note;                        // what went wrong, for the window
+
 // ---- overlay.cpp and input.cpp ----
-void overlay_start();
+void overlay_start(uint8_t *base);
 extern HWND g_game_hwnd;
 extern volatile bool g_ui_open, g_pad_hold;
 void input_install();
