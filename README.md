@@ -18,7 +18,7 @@ Cipher skips that step completely. Your mods stay as they are, and the game gets
 
 I've also tried to keep it as compatible as possible with what already existed, so that important pieces such as Infinite Heaven and Zeta keep working without issues.
 
-The name was picked on purpose, too. Besides the obvious nod to the game, [a cipher](https://dictionary.cambridge.org/dictionary/english/cipher) can also be somebody with no real power or importance, who others use for their own ends. That's what this loader is: it does nothing by itself, it's only there to serve your mods.
+Why name it "Cipher"? Besides the obvious nod to the game, [a cipher](https://dictionary.cambridge.org/dictionary/english/cipher) can also be somebody with no real power or importance, who others use for their own ends. That's what this loader is: it does nothing by itself, it's only there to serve your mods.
 
 ## Features
 
