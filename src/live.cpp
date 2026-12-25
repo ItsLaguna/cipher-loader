@@ -180,7 +180,7 @@ static int h_pcall(void *L, int a, int b, int c)
         for (auto &t : seen) { if (!t.id) InterlockedCompareExchange((volatile LONG *)&t.id, me, 0); if (t.id == me) { InterlockedIncrement(&t.n); break; } }
         if (!since) since = now;
         if (now - since > 10000 && !InterlockedExchange(&counting, 1)) { int k = 0; for (int i = 0; i < 16 && seen[i].id; i++) { put("live: thread %lu ran %ld scripts", seen[i].id, seen[i].n); if (seen[i].n > seen[k].n) k = i; } last = now; s_thread = seen[k].id; }
-    } else if (me == s_thread) { last = now; if (!s_busy) { s_busy = 1; tick(); s_busy = 0; } }
+    } else if (me == s_thread) { last = now; if (!s_busy) { s_busy = 1; tick(); world_script(L, o_pcall); s_busy = 0; } }
     else if (now - last > 10000 && InterlockedExchange(&counting, 0)) { memset((void *)seen, 0, sizeof seen); since = now; s_thread = 0; } // it has gone quiet: look again
     return o_pcall(L, a, b, c);
 }

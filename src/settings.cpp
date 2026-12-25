@@ -26,6 +26,7 @@ void settings_load()
         else if (s == "tick_colour" || s == "slider_colour" || s == "background_colour" || s == "field_colour") { float *p = g_set.part[s[0] == 't' ? 0 : s[0] == 's' ? 1 : s[0] == 'b' ? 2 : 3]; sscanf(v, "%f %f %f", &p[0], &p[1], &p[2]); }
         else if (s == "accent") sscanf(v, "%f %f %f %f", &g_set.accent[0], &g_set.accent[1], &g_set.accent[2], &g_set.accent[3]);
         else if (s == "toggle_key") g_set.toggle_key = iv; else if (s == "look") sscanf(v, "%d %d %d", &g_set.look[0], &g_set.look[1], &g_set.look[2]); else if (s == "look_camo") sscanf(v, "%d %d %d", &g_set.look_camo[0], &g_set.look_camo[1], &g_set.look_camo[2]); else if (s == "live_models") g_set.live_models = iv != 0; else if (s == "live_textures") g_set.live_textures = iv != 0; else if (s == "hide_swaps") g_set.hide_swaps = iv != 0; else if (s == "pad_toggle") g_set.pad_toggle = iv != 0;
+        else if (s == "fov") sscanf(v, "%f %f", &g_set.fov[0], &g_set.fov[1]); else if (s == "camera_distance") sscanf(v, "%f %f", &g_set.cam_far[0], &g_set.cam_far[1]); else if (s == "hide_weapons") { int a = 0, b = 0, c = 1; sscanf(v, "%d %d %d", &a, &b, &c); g_set.hide_back = a != 0; g_set.hide_hip = b != 0; g_set.hide_quick = c != 0; }
         else if (s == "toast") g_set.toast = iv != 0; else if (s == "new_mods_enabled") g_set.new_mods_enabled = iv != 0;
         else if (s == "show_activity") g_set.show_activity = iv != 0;
         else if (s == "feed_height") g_set.feed_height = fv; else if (s == "detail_width") g_set.detail_width = fv;
@@ -36,6 +37,8 @@ void settings_load()
     if (!(g_set.ui_scale >= 0.5f && g_set.ui_scale <= 3)) g_set.ui_scale = 1;
     if (!(g_set.opacity >= 0.2f && g_set.opacity <= 1)) g_set.opacity = 0.94f;
     if (!(g_set.rounding >= 0 && g_set.rounding <= 12)) g_set.rounding = 6;
+    for (float &d : g_set.fov) if (!(d >= 50 && d <= 120)) d = 0;
+    for (float &d : g_set.cam_far) if (!(d >= .5f && d <= 3)) d = 1;
     if (g_set.font < 0 || g_set.font > 2) g_set.font = 0;
     if (g_set.theme < 0 || g_set.theme > 2) g_set.theme = 0;
     if (!(g_set.toast_seconds >= 2 && g_set.toast_seconds <= 20)) g_set.toast_seconds = 8;
@@ -58,6 +61,8 @@ void settings_save()
     fprintf(f, "update_check = %d\nlive_models = %d\n", g_set.update_check, g_set.live_models);
     fprintf(f, "own_colours = %d %d %d %d\n", g_set.custom_part[0], g_set.custom_part[1], g_set.custom_part[2], g_set.custom_part[3]);
     static const char *const part[4] = { "tick", "slider", "background", "field" }; for (int i = 0; i < 4; i++) fprintf(f, "%s_colour = %g %g %g\n", part[i], g_set.part[i][0], g_set.part[i][1], g_set.part[i][2]);
+    fprintf(f, "camera_distance = %g %g\n", g_set.cam_far[0], g_set.cam_far[1]);
+    fprintf(f, "fov = %g %g\nhide_weapons = %d %d %d\n", g_set.fov[0], g_set.fov[1], g_set.hide_back, g_set.hide_hip, g_set.hide_quick);
     fprintf(f, "look = %d %d %d\nlook_camo = %d %d %d\n", g_set.look[0], g_set.look[1], g_set.look[2], g_set.look_camo[0], g_set.look_camo[1], g_set.look_camo[2]);
     for (auto &o : g_set.ignored) fprintf(f, "ignore:%s = %s\n", o.first.c_str(), o.second.c_str());
     { std::lock_guard<std::mutex> lk(s_mtx); for (auto &o : s_pages) fprintf(f, "page:%s = %s\n", o.first.c_str(), o.second.c_str()); }

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.12.6
+
+- **New** in the Tweaks tab, and none of it needs Infinite Heaven:
+  - **Camera:** field of view and distance, each with one slider for walking around and one for aiming.
+  - **Time and weather:** set the time of day, make it go by faster, slower or not at all, and pick the weather, with the density and type of fog.
+  - **Weapons:** hide the weapon on your back, the one on your hip, or both. They show while you aim, shoot or reload with them, and disappear again as soon as you stop, or once they are put away.
+
 ## 0.11.1
 
 - **New:** an **Infinite Heaven** tab with all of its options, in Cipher's own window. Tick boxes, sliders and lists instead of one line at a time, with a search, help on every option, and a button that puts it back to its default.

@@ -927,6 +927,70 @@ static void draw_ih()
         if (!ImGui::IsPopupOpen(T)) s_ih_reset.clear(); }
     ImGui::EndChild(); ih_look(s_ih_open);
 }
+static bool tweak_row(const char *name, const char *why) // a line of the table below: the name, then what changes it
+{
+    ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(name); if (why) tip(why); ImGui::SameLine(0, 14 * s_scale); ImGui::Dummy(ImVec2(0, 0)); ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1); return true;
+}
+static bool tweak_reset(bool changed, const char *label) { ImGui::TableNextColumn(); ImGui::BeginDisabled(!changed); bool r = ImGui::Button(label); ImGui::EndDisabled(); return r; }
+static bool tweak_table(const char *id)
+{
+    if (!ImGui::BeginTable(id, 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) return false;
+    float w = 0; for (auto s : { "Distance, walking around" }) w = std::max(w, ImGui::CalcTextSize(s).x); // the tables line up
+    ImGui::TableSetupColumn("n", 0, w + 20 * s_scale); ImGui::TableSetupColumn("v", 0, std::min(330 * s_scale, std::max(120 * s_scale, ImGui::GetContentRegionAvail().x - w - 110 * s_scale))); ImGui::TableSetupColumn("r"); return true;
+}
+static void draw_world(bool &save) // the parts of the Tweaks tab that world.cpp does
+{
+    if (section("Camera")) {
+        if (tweak_table("cam")) {
+            static const char *const N[] = { "FOV, walking around", "FOV, aiming", "Distance, walking around", "Distance, aiming" }, *const WHY[] = { "How much the camera sees: higher shows more around you.\nAlso behind cover and in close combat.", "The same, over the shoulder. Scopes keep their own zoom.",
+                "How far the camera is from you. The field of view stays the same.\nAlso behind cover and in close combat.", "The same, over the shoulder." };
+            for (int i = 0; i < 4; i++) {
+                ImGui::PushID(i); tweak_row(N[i], WHY[i]); ImGui::BeginDisabled(i < 2 ? !g_fov_ok : !g_far_ok); bool changed;
+                if (i < 2) { float own = roundf(fov_default(i)), v = g_set.fov[i] > 0 ? g_set.fov[i] : own; if (slider("##v", &v, 50, 120, "%.0f\xc2\xb0")) { v = roundf(v); g_set.fov[i] = v == own ? 0 : v; } changed = g_set.fov[i] > 0; }
+                else { float v = g_set.cam_far[i - 2] * 100; if (slider("##v", &v, 50, 300, "%.0f%%")) g_set.cam_far[i - 2] = roundf(v) / 100; changed = g_set.cam_far[i - 2] != 1; }
+                save |= ImGui::IsItemDeactivatedAfterEdit(); if (tweak_reset(changed, "Default")) { if (i < 2) g_set.fov[i] = 0; else g_set.cam_far[i - 2] = 1; save = true; }
+                ImGui::EndDisabled(); ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Spacing(); note(g_fov_ok && g_far_ok ? "A higher FOV makes you look smaller. Lower the distance to make up for it, or raise it to move the camera away." : g_fov_ok ? "The distance can't be changed with this version of the game." : "Not available with this version of the game.");
+    }
+    WorldState w = world_state(); const bool in = w.how == WORLD_OK, any = in || w.how == WORLD_ACC; static const char *const SKY[] = { "Sunny", "Cloudy", "Rainy", "Sandstorm", "Foggy" };
+    auto why = [&](bool acc_too) { ImGui::Spacing(); if (!g_world_ok) note("Not available with this version of the game."); else if (w.how == WORLD_ONLINE) note("Not in online missions."); else if (w.how == WORLD_WAIT) note("Not while the game is loading or in a cutscene."); else if (w.how == WORLD_ACC && !acc_too) note("Only in missions, not in the Aerial Command Center."); else return false; return true; };
+    if (section("Time and weather")) {
+        if (tweak_table("world")) {
+            tweak_row("Time", "The time of day. Guards change shifts and the light changes with it."); ImGui::BeginDisabled(!any); static float at = -1; float h = at >= 0 ? at : std::max(0, w.clock) / 60.f; char t[16]; snprintf(t, sizeof t, "%02d:%02d", (int)h / 60 % 24, (int)h % 60);
+            if (slider("##time", &h, 0, 1439, t)) { at = h; world_time((int)h * 60); }
+            if (!ImGui::IsItemActive()) at = -1;
+            ImGui::EndDisabled(); ImGui::TableNextColumn();
+            tweak_row("Speed of time", "How fast the day goes by. Nothing else gets faster or slower."); ImGui::BeginDisabled(!in); float s = w.speed < 0 ? 1 : w.speed; char f[16]; snprintf(f, sizeof f, s <= 0 ? "Stopped" : s == 1 ? "Normal" : "%%.%dfx", s < 10 ? 1 : 0);
+            if (slider("##speed", &s, 0, 20, f)) { s = roundf(s * 10) / 10; world_speed(s == 1 ? -1 : s); }
+            if (tweak_reset(w.speed >= 0, "Default##s")) world_speed(-1);
+            ImGui::EndDisabled();
+            tweak_row("Weather", "Automatic leaves it to the game."); ImGui::BeginDisabled(!any); char now[48]; if (w.weather >= 0 && w.weather < 5) snprintf(now, sizeof now, "Automatic (now: %s)", SKY[w.weather]); else snprintf(now, sizeof now, "Automatic");
+            if (begin_combo("##weather", w.want_weather < 0 ? now : SKY[w.want_weather])) {
+                if (ImGui::Selectable("Automatic", w.want_weather < 0)) world_weather(-2, w.fog, w.fog_kind);
+                for (int i = 0; i < 5; i++) if (ImGui::Selectable(SKY[i], w.want_weather == i)) world_weather(i, w.fog, w.fog_kind);
+                ImGui::EndCombo();
+            }
+            if (tweak_reset(w.want_weather >= 0, "Default##w")) world_weather(-2, w.fog, w.fog_kind);
+            if (w.want_weather == 4) {
+                static const char *const KIND[] = { "Normal", "Skulls", "Eerie" };
+                tweak_row("Fog density", nullptr); float d = w.fog * 100; if (slider("##fog", &d, 0, 100, "%.0f%%")) world_weather(4, d / 100, w.fog_kind);
+                if (tweak_reset(w.fog != .1f, "Default##f")) world_weather(4, .1f, w.fog_kind);
+                tweak_row("Fog type", nullptr); int k = w.fog_kind; if (combo("##kind", &k, KIND, 3)) world_weather(4, w.fog, k);
+                ImGui::TableNextColumn();
+            }
+            ImGui::EndDisabled(); ImGui::EndTable();
+        }
+        if (!why(true)) note("These last until you close the game.");
+    }
+    if (section("Weapons")) {
+        ImGui::BeginDisabled(!g_world_ok || !g_hide_ok); save |= check("Hide the weapon on your back", &g_set.hide_back); save |= check("Hide the weapon on your hip", &g_set.hide_hip);
+        ImGui::BeginDisabled(!g_set.hide_back && !g_set.hide_hip); save |= check("Hide them the moment you stop aiming", &g_set.hide_quick); tip("On: they disappear out of your hands as soon as you let go.\nOff: they stay until they are put away."); ImGui::EndDisabled(); ImGui::EndDisabled();
+        ImGui::Spacing(); if (!g_world_ok || !g_hide_ok) note("Not available with this version of the game."); else note("You still carry it, and it shows while you aim, shoot or reload with it.");
+    }
+}
 static void draw_tweaks()
 {
     bool save = false; ImGui::BeginChild("tweaks", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
@@ -964,7 +1028,7 @@ static void draw_tweaks()
         else if (me >= 0 && look_armless(g_set.look[me])) note("This look has its own left arm, so the bionic arm's gadgets are off while you wear it.");
         else note("With your own avatar, a look that has its own head can take a moment longer after loading: the game prepares your face first.");
     }
-    ImGui::EndChild(); if (save) settings_save();
+    draw_world(save); ImGui::EndChild(); if (save) settings_save();
 }
 static void draw_settings()
 {

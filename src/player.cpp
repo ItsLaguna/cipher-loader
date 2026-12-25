@@ -120,6 +120,7 @@ static void status(uint8_t *me)
     if (get(me + 0x90, &ids) && get(ids + self * 2, &id) && get(me + 0x98, &who) && get(who + self, &slot) && slot != 0xff && get(me + 0x398, &all) && get(all + slot * 0x6a8 + 0x78, &body) && get(body + 8, &first) && get(body + 0x2d8, &mv) && get(mv + (id - first), &m)) { snprintf(t, sizeof t, ", move %x", m); s += t; }
     static int lines; bool same; { std::lock_guard<std::mutex> lk(s_say); same = s == s_state; s_state = s; } if (!same && lines < 1500) { lines++; put("status: %s", s.c_str()); }
 }
+bool player_updated() { return !g_player_ok || (s_beat && GetTickCount() - s_beat < 500); } // is there a character that the game works on?
 void player_pulse() // on the thread that draws: says so when the game stops updating the player, and that it goes on again
 {
     static DWORD said; static bool gone; static LONG opens; DWORD now = GetTickCount(), b = s_beat; if (!b) return;

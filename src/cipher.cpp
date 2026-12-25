@@ -170,7 +170,7 @@ static void start()
     s_find = (FindFn)fd.find; s_game_hash = (HashFn)fd.hash; s_release = (ReleaseFn)fd.release;
     o_first = (FirstFn)copy_start(fd.first, 14); o_open = (OpenFn)copy_start(fd.open, 18);
     int a = hook(fd.first, (void *)h_first), b = a && hook(fd.open, (void *)h_open); put(a && b ? "# ready" : "# FAILED: could not hook (%d %d)", a, b);
-    crash_start(base); live_start(base); player_start(base); overlay_start(base);
+    crash_start(base); live_start(base); player_start(base); world_start(base); overlay_start(base);
 }
 
 // ---- passing the real msacm32 functions through ----

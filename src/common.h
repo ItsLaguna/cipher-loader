@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.11.1"
+#define CIPHER_VERSION "0.12.6"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -38,6 +38,9 @@ struct Settings {
     float part[4][3] = { { 0.26f, 0.59f, 0.98f }, { 0.26f, 0.59f, 0.98f }, { 0.06f, 0.06f, 0.06f }, { 0.26f, 0.59f, 0.98f } };
     int toggle_key = VK_F9;
     bool live_models = true;       // load the character again when its packs change
+    float fov[2] = { 0, 0 }; // degrees, walking around and aiming. 0: the game's own
+    float cam_far[2] = { 1, 1 }; // the camera's distance, times this. The same two
+    bool hide_back = false, hide_hip = false, hide_quick = true; // the weapon there, while it isn't in use. hide_quick: without waiting until it is put away
     int look[3] = { -1, -1, -1 }, look_camo[3] = { -1, -1, -1 }; // the outfit to show on Snake, male and female soldiers. -1: the selected one
     bool live_textures = true;     // swap textures the game has already loaded
     bool hide_swaps = true;        // hold the picture still while textures swap
@@ -180,6 +183,18 @@ extern volatile LONG g_hold;
 void live_frame(struct ID3D11Device *dev, struct ID3D11DeviceContext *ctx); // between two frames
 uint8_t *game_read(uint64_t hash, size_t *size); // cipher.cpp: a whole file as the game would get it now, malloc'd
 
+// ---- world.cpp: camera, time, weather and weapons ----
+enum { WORLD_WAIT, WORLD_OK, WORLD_ACC, WORLD_ONLINE }; // WAIT: loading, a cutscene, or not started yet
+struct WorldState { int how = WORLD_WAIT, clock = -1, weather = -1, slot = -1, mission = 0, use = 0, want_weather = -2, fog_kind = 0; float fog = .1f, speed = -1; DWORD at = 0; }; // want_weather: -2 left to the game. speed: below 0 the game's own
+void world_start(uint8_t *base);
+extern volatile bool g_fov_ok, g_world_ok, g_hide_ok, g_far_ok;
+void world_script(void *L, int (*call)(void *, int, int, int));
+WorldState world_state();
+void world_time(int seconds);
+void world_speed(float times);
+void world_weather(int which, float fog, int kind);
+float fov_default(int which); // in degrees
+
 // ---- player.cpp: the model of the character ----
 void player_start(uint8_t *base);
 extern volatile bool g_player_ok;
@@ -208,7 +223,7 @@ bool look_loaded(uint32_t i);                                   // are all of it
 void look_mark(bool on);                                        // a look is being loaded. If the game never gets past it, the next start does without
 bool look_arm_held(const uint8_t *vars, uint32_t i);              // is this character using the bionic arm right now?
 bool look_armless(int outfit);                                   // a look with its own left arm, so without the bionic one
-void player_pulse(); extern volatile LONG g_opens;
+bool player_updated(); void player_pulse(); extern volatile LONG g_opens;
 extern volatile bool g_look_arm;                                 // a new look waits until the bionic arm is put away
 extern const char *volatile g_look_note;                        // what went wrong, for the window
 

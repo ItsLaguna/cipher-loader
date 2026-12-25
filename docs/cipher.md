@@ -10,7 +10,7 @@ This document covers Cipher 0.11.0.
 - [What changes while you play](#what-changes-while-you-play)
 - [Scripts through Infinite Heaven](#scripts-through-infinite-heaven)
 - [Infinite Heaven's options](#infinite-heavens-options)
-- [Looks](#looks)
+- [Looks](#tweaks)
 - [Files in the game folder](#files-in-the-game-folder)
 - [Infinite Heaven, IHHook and Zeta](#infinite-heaven-ihhook-and-zeta)
 - [Coming from SnakeBite](#coming-from-snakebite)
@@ -46,7 +46,7 @@ Everything is in a `cipher` folder next to `mgsvtpp.exe`:
 | `deleted/` | Mod folders you deleted in the window. Cipher never empties it |
 | `live/`, `live.txt`, `live_ok.txt`, `live_busy.txt` | Scripts being handed to Infinite Heaven, see [Scripts through Infinite Heaven](#scripts-through-infinite-heaven) |
 | `ih_ask.txt`, `ih_say.txt` | Cipher and Infinite Heaven talking about its options, see [Infinite Heaven's options](#infinite-heavens-options) |
-| `look.tmp` | Only there while a look is loading, see [Looks](#looks) |
+| `look.tmp` | Only there while a look is loading, see [Looks](#tweaks) |
 | `incoming/` | Mods being added. Usually not there |
 | `imgui.ini` | Size and position of the window |
 
@@ -172,9 +172,13 @@ While the game loads there is nothing to show, and it isn't available online.
 
 How it works: Infinite Heaven's scripts run inside the game, so Cipher asks the add-on it puts in (see [How it is done](#how-it-is-done)) through `cipher/ih_ask.txt`, and it answers in `cipher/ih_say.txt`. This only happens while the tab is shown.
 
-## Looks
+## Tweaks
 
-The **Tweaks** tab shows another outfit on your character while the one you selected in the game stays selected. Stats, camouflage index and everything else go by the selected one, only what you see is different. Mods for the outfit you pick show up too.
+The **Tweaks** tab changes things in the game right away. None of it needs Infinite Heaven.
+
+### Look
+
+Shows another outfit on your character while the one you selected in the game stays selected. Stats, camouflage index and everything else go by the selected one, only what you see is different. Mods for the outfit you pick show up too.
 
 - There is one look for Snake, one for male soldiers and one for female soldiers.
 - If the outfit comes in several camos, you can choose which one to show. **Automatic** takes the camo you wear if the outfit has it, otherwise Olive Drab.
@@ -185,6 +189,27 @@ The **Tweaks** tab shows another outfit on your character while the one you sele
 - Some looks have their own left arm. The bionic arm's gadgets are off while you wear one. If the bionic arm is out when you pick it, put it away first.
 - Looks with their own head go back to your selected outfit in the Aerial Command Center (ACC), and return in the next mission. Your avatar is there with you and borrows its body from the same files.
 - If a look doesn't load, Cipher goes back to the selected outfit by itself. If the game closes while a look is loading, that look is off at the next start.
+
+### Camera
+
+- **FOV** is how much the camera sees. Higher values show more around you, lower ones are closer.
+- **Distance** is how far the camera is from you, compared to what the game uses. 100% is normal. The field of view stays the same, and walls still move the camera closer.
+
+Both have one slider for **walking around**, which also counts behind cover and in close combat, and one for **aiming** over the shoulder. Scopes and cutscenes keep their own. A higher FOV makes your character look smaller, a lower distance makes up for that. If Infinite Heaven's player FOV hook is on too, Cipher's sliders win once you move them.
+
+### Time and weather
+
+- **Time** moves the clock to any time of day. Guards change shifts and the light changes with it.
+- **Speed of time** goes from stopped to 20 times as fast. Only the clock changes, not the game itself.
+- **Weather** keeps the weather you pick. **Automatic** gives it back to the game. With **Foggy** you can also set how dense the fog is, and its type.
+
+These last until you close the game. A mission can still change the weather for something of its own, pick yours again afterwards if you want it back. They wait while the game is loading or in a cutscene, and are off in online missions. The speed of time is only for missions, not the Aerial Command Center.
+
+### Weapons
+
+Hides the weapon on your back, the one on your hip, or both. You still carry them. They show while you aim, shoot or reload with them.
+
+With **Hide them the moment you stop aiming** on, which is the default, they disappear out of your hands as soon as you let go. Turn it off to have them stay until they are put away.
 
 ## Files in the game folder
 
@@ -326,6 +351,7 @@ IHHook changes some of the same functions. The two are made to work side by side
 | `live.cpp` | Swapping textures the game has loaded |
 | `ihmenu.cpp` | Infinite Heaven's options: asking for them and changing them |
 | `player.cpp` | Loading the player's character again when its files change |
+| `world.cpp` | Camera, time, weather and hiding weapons |
 | `look.cpp` | Looks |
 | `points.cpp` | Adding the points that weapons and gear hang from to models without them |
 | `ftex.c` | Reading the game's textures |
