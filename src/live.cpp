@@ -177,6 +177,7 @@ static int h_pcall(void *L, int a, int b, int c)
     // the thread that runs scripts the most is the one to use
     static struct { DWORD id; LONG n; } seen[16]; static volatile DWORD since, last; static volatile LONG counting; DWORD me = GetCurrentThreadId(), now = GetTickCount();
     if (!s_thread) {
+        static __thread bool inside; if (!inside) { inside = true; world_early(L, o_pcall); inside = false; }
         for (auto &t : seen) { if (!t.id) InterlockedCompareExchange((volatile LONG *)&t.id, me, 0); if (t.id == me) { InterlockedIncrement(&t.n); break; } }
         if (!since) since = now;
         if (now - since > 10000 && !InterlockedExchange(&counting, 1)) { int k = 0; for (int i = 0; i < 16 && seen[i].id; i++) { put("live: thread %lu ran %ld scripts", seen[i].id, seen[i].n); if (seen[i].n > seen[k].n) k = i; } last = now; s_thread = seen[k].id; }

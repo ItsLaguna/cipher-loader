@@ -108,6 +108,44 @@ static std::string pad_combo_name(int c)
     return s.empty() ? "(none)" : s;
 }
 static XINPUT_GAMEPAD s_pad; static int s_pads; // all controllers taken together, and how many there are
+// The gesture wheel: hold Y to open it, choose with the right stick, let go to play. The game sees Y being let go
+// when it opens. s_wheel: 0 closed, 1 Y is held, 2 open, 3 closed again but the stick is not back in the middle.
+static int s_wheel, s_wheel_at = -1; static bool s_wheel_hint; static DWORD s_wheel_since;
+static void wheel_poll(WORD all, bool busy)
+{
+    static DWORD played, length; DWORD now = GetTickCount(); const WORD Y = XINPUT_GAMEPAD_Y, B = XINPUT_GAMEPAD_B; const float x = s_pad.sThumbRX / 32767.f, y = s_pad.sThumbRY / 32767.f, far2 = x * x + y * y;
+    if (played && now - played > length) played = 0;
+    if (played && now - played > 700 && s_pad.sThumbLX * (float)s_pad.sThumbLX + s_pad.sThumbLY * (float)s_pad.sThumbLY > 20000.f * 20000) { played = 0; world_gesture_stop(); } // walking away ends it
+    if (!g_set.gestures || busy || (s_visible && !s_away) || !s_pads) { s_wheel = 0; g_pad_wheel = false; return; }
+    if (!s_wheel && all == Y) { s_wheel = 1; s_wheel_since = now; }
+    if (s_wheel == 1) {
+        world_wheel(); if (all != Y || now - s_wheel_since > 1000) { s_wheel = all & Y ? 4 : 0; return; } // 4: too late, or something else was pressed too
+        if (now - s_wheel_since >= 350 && world_state().can) { WorldState w = world_state(); s_wheel = 2; s_wheel_at = -1; s_wheel_hint = !w.gestures; g_pad_wheel = true; }
+    } else if (s_wheel == 2) {
+        world_wheel(); if (far2 > .3f) s_wheel_at = (int)(atan2f(x, y) / 6.2831853f * 8 + 8.5f) % 8; // from the top, clockwise
+        if (all & B) { s_wheel = 3; s_wheel_since = now; }
+        else if (!(all & Y)) {
+            int g = s_wheel_at >= 0 && !s_wheel_hint ? gesture_find(g_set.wheel[s_wheel_at]) : -1; if (gesture_there(g)) { world_gesture(g); played = now; length = 4200; }
+            s_wheel = 3; s_wheel_since = now;
+        }
+    } else if (s_wheel == 3) { if (!(all & (Y | B)) && (far2 < .06f || now - s_wheel_since > 600)) { s_wheel = 0; g_pad_wheel = false; } }
+    else if (s_wheel == 4 && !(all & Y)) s_wheel = 0;
+}
+static void wheel_draw()
+{
+    ImDrawList *d = ImGui::GetForegroundDrawList(); const ImVec2 size = ImGui::GetIO().DisplaySize, c(size.x / 2, size.y / 2); const float R = 215 * s_scale, r = 78 * s_scale, PI = 3.14159265f; const ImGuiStyle &st = ImGui::GetStyle();
+    auto col = [&](int i, float a) { ImVec4 v = st.Colors[i]; v.w = a; return ImGui::ColorConvertFloat4ToU32(v); };
+    for (int i = 0; i < 8; i++) {
+        const float gap = .018f, a = (i - 2.5f) * PI / 4 + gap, b = (i - 1.5f) * PI / 4 - gap, m = (i - 2) * PI / 4; bool on = i == s_wheel_at && !s_wheel_hint; int g = gesture_find(g_set.wheel[i]); bool there = gesture_there(g);
+        d->PathClear(); d->PathArcTo(c, R, a, b, 24); d->PathArcTo(c, r, b, a, 12); d->PathFillConcave(col(on && there ? ImGuiCol_CheckMark : ImGuiCol_WindowBg, on && there ? .92f : .78f));
+        const char *t = there ? gesture_name(g) : "-"; const float wide = 84 * s_scale; ImVec2 n = ImGui::CalcTextSize(t, nullptr, false, wide), at(c.x + cosf(m) * (R + r) * .515f, c.y + sinf(m) * (R + r) * .515f); // lines in the middle of their own part
+        std::vector<std::string> lines; { std::string line; for (const char *p = t; ; p++) { if (!*p || (*p == ' ' && ImGui::CalcTextSize((line + " " + std::string(p + 1, strcspn(p + 1, " "))).c_str()).x > wide)) { lines.push_back(line); line.clear(); if (!*p) break; } else line += *p; } }
+        float ty = at.y - ImGui::GetTextLineHeight() * lines.size() / 2; (void)n;
+        for (auto &l : lines) { ImVec2 s = ImGui::CalcTextSize(l.c_str()); ImVec2 p((float)(int)(at.x - s.x / 2), (float)(int)ty); d->AddText(p, on && there ? IM_COL32_WHITE : col(there ? ImGuiCol_Text : ImGuiCol_TextDisabled, s_wheel_hint ? .45f : 1), l.c_str()); ty += ImGui::GetTextLineHeight(); }
+    }
+    auto middle = [&](const char *a, const char *b) { d->AddCircleFilled(c, r - 7 * s_scale, col(ImGuiCol_WindowBg, .78f), 48); float h = ImGui::GetTextLineHeight(); for (int i = 0; i < 2; i++) { const char *t = i ? b : a; ImVec2 s = ImGui::CalcTextSize(t); d->AddText(ImVec2((float)(int)(c.x - s.x / 2), (float)(int)(c.y - h + i * h)), col(i ? ImGuiCol_TextDisabled : ImGuiCol_Text, 1), t); } };
+    if (s_wheel_hint) middle("Not loaded yet", "next mission"); else middle("Gestures", "B: cancel");
+}
 static void pad_poll() // the controller shortcut opens and closes the window
 {
     static DWORD (WINAPI *get)(DWORD, XINPUT_STATE *); static bool tried, held, held2, release; static DWORD on; static unsigned frame;
@@ -138,6 +176,7 @@ static void pad_poll() // the controller shortcut opens and closes the window
     if (g_set.pad_toggle && combo && !held) { toggle(); release = true; }
     else if (g_set.pad_toggle && combo2 && !held2 && s_visible) { if (s_away) show(true); else leave(); release = true; }
     held = combo; held2 = combo2; if (!all) release = false;
+    wheel_poll(all, release);
     if (release) s_pad = {}; // and do nothing in the window that just opened
     g_pad_hold = release; // the shortcut's own buttons don't reach the game
 }
@@ -991,12 +1030,43 @@ static void draw_world(bool &save) // the parts of the Tweaks tab that world.cpp
         ImGui::Spacing(); if (!g_world_ok || !g_hide_ok) note("Not available with this version of the game."); else note("You still carry it, and it shows while you aim, shoot or reload with it.");
     }
 }
+static void draw_gestures(bool &save)
+{
+    if (!section("Gestures")) return;
+    static const char *const AT[] = { "Up", "Up right", "Right", "Down right", "Down", "Down left", "Left", "Up left" }; int from = gesture_state(); bool ok = g_world_ok && (from == GESTURES_IH || from == GESTURES_MGO);
+    ImGui::BeginDisabled(!ok && !g_set.gestures); save |= check("Gesture wheel", &g_set.gestures); ImGui::EndDisabled(); tip("The gestures of Metal Gear Online, for you.");
+    if (g_set.gestures && ok) {
+        ImGui::Spacing(); const float in = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x; ImGui::Indent(in);
+        if (ImGui::BeginTable("wheel", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) {
+            for (int c = 0; c < 2; c++) { ImGui::TableSetupColumn(c ? "b" : "a"); ImGui::TableSetupColumn(c ? "d" : "c", 0, 200 * s_scale); }
+            for (int k = 0; k < 8; k++) {
+                int i = k / 2 + (k & 1) * 4, g = gesture_find(g_set.wheel[i]); if (!(k & 1)) ImGui::TableNextRow();
+                ImGui::PushID(i); ImGui::TableNextColumn(); if (k & 1) { ImGui::Dummy(ImVec2(8 * s_scale, 0)); ImGui::SameLine(); } ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(AT[i]); ImGui::SameLine(0, 10 * s_scale); ImGui::Dummy(ImVec2(0, 0));
+                ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1);
+                if (begin_combo("##g", g < 0 ? "(empty)" : gesture_name(g), ImGuiComboFlags_HeightLarge)) {
+                    if (ImGui::Selectable("(empty)", g < 0)) { g_set.wheel[i] = "-"; save = true; }
+                    for (int n = 0; n < gesture_count(); n++) if (gesture_there(n) && ImGui::Selectable(gesture_name(n), n == g)) { g_set.wheel[i] = gesture_id(n); save = true; }
+                    ImGui::EndCombo();
+                }
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Unindent(in);
+    }
+    ImGui::Spacing();
+    if (!g_world_ok) note("Not available with this version of the game."); else if (from == GESTURES_READING) note("Reading Metal Gear Online's files..."); else if (from == GESTURES_NO_MGO) note("These come from Metal Gear Online, which isn't installed. Infinite Heaven has them too: with it in your list, even turned off, they work after a restart."); else if (from == GESTURES_UNKNOWN) note("They were not found in your copy of Metal Gear Online. Infinite Heaven has them too: with it in your list, even turned off, they work after a restart.");
+    else if (g_set.gestures) { WorldState w = world_state(); if (!w.gestures && w.how != WORLD_ONLINE) ImGui::TextColored(C_INFO, "Not loaded yet, they come with the next mission or area you go to."); else note("Hold Y (Triangle), choose with the right stick and let go. B (Circle) cancels, and walking away ends a gesture."); }
+}
 static void draw_tweaks()
 {
     bool save = false; ImGui::BeginChild("tweaks", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
     if (section("Look")) {
         note("Shows another outfit on your character. The one you selected in the game stays selected, with its stats. Mods for the outfit you pick here show up too."); ImGui::Spacing(); ImGui::Spacing();
-        static const char *const WHO[] = { "Snake", "Male soldiers", "Female soldiers" }; int me = look_who();
+        static const char *const WHO[] = { "Snake", "Male soldiers", "Female soldiers" }; int me = look_who(); WorldState w = world_state();
+        bool avatar = g_set.avatar > 0; ImGui::BeginDisabled(!g_world_ok || !g_player_ok || (!w.has_avatar && !avatar));
+        if (check("Play as your avatar", &avatar)) { g_set.avatar = avatar ? 1 : -1; save = true; g_look_note = nullptr; }
+        if (!w.has_avatar) tip("You haven't made an avatar yet."); else tip("The face you made at the start of the game, instead of Snake's.\nThe looks below work with it too."); ImGui::EndDisabled(); ImGui::Spacing(); ImGui::Spacing();
         ImGui::BeginDisabled(!g_look_ok);
         if (ImGui::BeginTable("look", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX, ImVec2(0, 0))) {
             ImGui::TableSetupColumn("w"); ImGui::TableSetupColumn("o", 0, 290 * s_scale); ImGui::TableSetupColumn("c", 0, 250 * s_scale);
@@ -1022,13 +1092,15 @@ static void draw_tweaks()
         ImGui::EndDisabled(); ImGui::Spacing();
         if (!g_look_ok) note("Not available with this version of the game.");
         else if (const char *why = g_look_note) ImGui::TextColored(C_WARN, "%s", why);
+        else if (g_set.avatar && w.at && w.type >= 0 && w.type != 0 && w.type != 3) note("Your avatar takes the place of Snake, so not of the soldier you are playing as.");
+        else if (g_set.avatar && w.type == (g_set.avatar > 0 ? 0 : 3)) { if (player_state() == 3) ImGui::TextColored(C_WARN, "Put the bionic arm away in the game, then the character changes."); else ImGui::TextColored(C_INFO, w.how == WORLD_ACC ? "This changes when you start a mission." : w.how == WORLD_ONLINE ? "Not in online missions." : w.how == WORLD_OK ? "Changing... go back to the game if it takes long" : "This changes once you are in a mission."); }
         else if (g_look_arm) ImGui::TextColored(C_WARN, "Put the bionic arm away in the game, then the look changes.");
         else if (me >= 0 && look_paused(me)) { ImGui::PushTextWrapPos(0); ImGui::TextColored(C_INFO, "This look comes back in the next mission. In the Aerial Command Center you see your selected outfit, because your avatar borrows its body."); ImGui::PopTextWrapPos(); }
         else if (look_waiting() && me >= 0) ImGui::TextColored(C_INFO, "Changing... go back to the game if it takes long");
         else if (me >= 0 && look_armless(g_set.look[me])) note("This look has its own left arm, so the bionic arm's gadgets are off while you wear it.");
         else note("With your own avatar, a look that has its own head can take a moment longer after loading: the game prepares your face first.");
     }
-    draw_world(save); ImGui::EndChild(); if (save) settings_save();
+    draw_gestures(save); draw_world(save); ImGui::EndChild(); if (save) settings_save();
 }
 static void draw_settings()
 {
@@ -1109,7 +1181,7 @@ static void draw_settings()
     }
     ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
     if (ImGui::Button("Open Cipher folder")) ShellExecuteW(NULL, L"open", g_home.c_str(), NULL, NULL, SW_SHOWNORMAL);
-    ImGui::SameLine(); if (ImGui::Button("Reset to defaults")) { Settings d; d.toggle_key = g_set.toggle_key; d.open = g_set.open; d.ignored = g_set.ignored; memcpy(d.look, g_set.look, sizeof d.look); memcpy(d.look_camo, g_set.look_camo, sizeof d.look_camo); g_set = d; s_pad_msg.clear(); look = save = true; }
+    ImGui::SameLine(); if (ImGui::Button("Reset to defaults")) { Settings d; d.toggle_key = g_set.toggle_key; d.open = g_set.open; d.ignored = g_set.ignored; d.avatar = g_set.avatar; memcpy(d.look, g_set.look, sizeof d.look); memcpy(d.look_camo, g_set.look_camo, sizeof d.look_camo); g_set = d; s_pad_msg.clear(); look = save = true; }
     tip("All settings on this tab. The open/close key stays as it is, and so do your mods.");
     ImGui::SameLine(); restart_button("settings"); ImGui::SameLine(); if (ImGui::Button("Reset window size")) s_reset_size = true;
     ImGui::EndChild(); if (look) s_restyle = true;
@@ -1119,6 +1191,7 @@ static void draw_ui()
 {
     ImGuiIO &io = ImGui::GetIO(); s_nav_row = {};
     if (!s_visible) {
+        if (GetTickCount() >= s_toast_until) return; // only the gesture wheel is shown
         ImGui::SetNextWindowPos(ImVec2(16 * s_scale, 16 * s_scale)); ImGui::SetNextWindowBgAlpha(.6f);
         ImGui::Begin("##toast", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings);
         int on = 0; { std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &m : g_mods) on += m->enabled && !m->broken; }
@@ -1203,7 +1276,7 @@ static void render(IDXGISwapChain *sc)
     DXGI_SWAP_CHAIN_DESC d; if (FAILED(sc->GetDesc(&d)) || d.OutputWindow != g_game_hwnd) return;
     { static DWORD at, n; DWORD now = GetTickCount(); n++; if (now - at >= 1000) { s_fps = at ? n * 1000 / (now - at) : 0; at = now; n = 0; } }
     inside = true; pad_poll(); pad_hold(); live_frame(s_dev, s_ctx); hold_picture(sc);
-    if (s_visible || GetTickCount() < s_toast_until) {
+    if (s_visible || GetTickCount() < s_toast_until || s_wheel == 2) {
         if (d.BufferDesc.Height && d.BufferDesc.Height != s_bh) { s_bh = d.BufferDesc.Height; s_restyle = true; }
         if (s_restyle) { s_restyle = false; ImGui_ImplDX11_InvalidateDeviceObjects(); apply_look(); }
         { int &f = ImGui::GetIO().ConfigFlags; if (s_pad_capture || s_away) f &= ~ImGuiConfigFlags_NavEnableGamepad; else f |= ImGuiConfigFlags_NavEnableGamepad; if (s_away) f |= ImGuiConfigFlags_NoMouse; else f &= ~ImGuiConfigFlags_NoMouse; }
@@ -1220,7 +1293,7 @@ static void render(IDXGISwapChain *sc)
             io.ConfigInputTrickleEventQueue = !late; ImGui::NewFrame(); if (s_visible && !s_away && (opened || !g.NavWindow)) ImGui::SetNextWindowFocus();
             if (s_leaving) { s_leaving = false; if (s_away) { ImGui::ClosePopupsExceptModals(); ImGui::ClearActiveID(); ImGui::FocusWindow(nullptr); } }
         }
-        draw_ui();
+        draw_ui(); if (s_wheel == 2) wheel_draw();
         if (s_visible && !s_away && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem | ImGuiHoveredFlags_AllowWhenBlockedByPopup)) leave();
         if (!s_visible && g_ui_open) { g_ui_open = s_away = false; ImGui::GetIO().MouseDrawCursor = false; } // closed with X
         ImGui::Render(); ID3D11Texture2D *bb = nullptr; ID3D11RenderTargetView *rt = nullptr;

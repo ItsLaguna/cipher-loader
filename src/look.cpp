@@ -85,6 +85,7 @@ bool look_uses(uint64_t pack)
 }
 volatile bool g_look_waiting, g_look_arm; const char *volatile g_look_note;
 bool look_shown(uint32_t i) { int k = look_slot(i); return k >= 0 && s_dress[k].set && (s_dress[k].as_parts != s_dress[k].parts || s_dress[k].as_type != s_dress[k].type); }
+bool look_is_avatar(uint32_t i) { int k = look_slot(i); return k == 0 && s_dress[k].set && s_dress[k].type == 3; } // only the player's own
 bool look_give_up(uint32_t i)
 {
     int k = look_slot(i), g = k < 0 || !s_dress[k].set ? -1 : group(s_dress[k].type); if (g < 0 || (g_set.look[g] < 0 && !look_shown(i))) return false;
@@ -206,6 +207,7 @@ void look_start(uint8_t *anchor, uint8_t **wrap) // anchor: 0x9cd05f into the ex
     uint8_t *b = anchor - ANCHOR; s_wrap = wrap;
     if (DeleteFileW(mark_file().c_str())) {
         bool any = false; for (int i = 0; i < 3; i++) { any |= g_set.look[i] >= 0; g_set.look[i] = g_set.look_camo[i] = -1; }
+        if (g_set.avatar > 0) { g_set.avatar = -1; any = true; }
         if (any) { settings_save(); g_look_note = "The game closed while it was loading your last look, so Cipher turned it off."; feed("! The game closed while loading your last look, so it is off now"); }
     }
     auto target = [](int f) { return f < NFN ? FNS[f].at : CTX[f - NFN]; };

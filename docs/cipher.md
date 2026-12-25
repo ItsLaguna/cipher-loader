@@ -182,6 +182,7 @@ Shows another outfit on your character while the one you selected in the game st
 
 - There is one look for Snake, one for male soldiers and one for female soldiers.
 - If the outfit comes in several camos, you can choose which one to show. **Automatic** takes the camo you wear if the outfit has it, otherwise Olive Drab.
+- **Play as your avatar** puts the face you made at the start of the game in the place of Snake's. It changes during a mission, or when the next one starts if you turn it on in the Aerial Command Center. Missions where the story decides who you are stay as they are, and so do online missions.
 - Outfits the game doesn't let you wear are there as well: the hospital patient, Ocelot and Quiet. Where a model lacks the points that weapons and gear hang from, Cipher adds them from an outfit that has them.
 
 **Good to know**
@@ -189,6 +190,14 @@ Shows another outfit on your character while the one you selected in the game st
 - Some looks have their own left arm. The bionic arm's gadgets are off while you wear one. If the bionic arm is out when you pick it, put it away first.
 - Looks with their own head go back to your selected outfit in the Aerial Command Center (ACC), and return in the next mission. Your avatar is there with you and borrows its body from the same files.
 - If a look doesn't load, Cipher goes back to the selected outfit by itself. If the game closes while a look is loading, that look is off at the next start.
+
+### Gestures
+
+The gestures of Metal Gear Online, for the character you play as. Turn on **Gesture wheel** and pick the 8 that are on it. Their animations load together with every mission, so the wheel works right away.
+
+- Hold **Y** (Triangle) to open the wheel, choose with the right stick and let go. **B** (Circle) cancels, and walking away ends a gesture.
+- It opens while you stand or crouch, not while you aim, ride, carry someone or do something else, and not in the Aerial Command Center or online missions. It needs a controller.
+- The animations are read from the copy of Metal Gear Online in your game folder (`mgo`). Nothing is copied or written. With Infinite Heaven on, its copy of them is used. That is also where they come from if Metal Gear Online doesn't have them, even with Infinite Heaven turned off.
 
 ### Camera
 
@@ -351,6 +360,7 @@ IHHook changes some of the same functions. The two are made to work side by side
 | `live.cpp` | Swapping textures the game has loaded |
 | `ihmenu.cpp` | Infinite Heaven's options: asking for them and changing them |
 | `player.cpp` | Loading the player's character again when its files change |
+| `gesture.cpp` | Finding the gestures in Metal Gear Online's files |
 | `world.cpp` | Camera, time, weather and hiding weapons |
 | `look.cpp` | Looks |
 | `points.cpp` | Adding the points that weapons and gear hang from to models without them |

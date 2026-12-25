@@ -43,7 +43,7 @@ static void look(uint8_t *me)
     if (memcmp(w, want_was, sizeof w)) { memcpy(want_was, w, sizeof w); picked = now; for (auto &c : s_char) c.tries = 0; } // let the choice settle
     bool waiting = false, held_arm = false, marked = false, loading = false; static DWORD calm; static uint8_t *before;
     if (before != me) { before = me; for (auto &c : s_char) c.st = -1; } // a new player, for example in another mission
-    for (uint32_t i = 0; i < n && i < MAX; i++) { uint8_t st; if (get(state + i, &st)) { loading |= st == 1 || st == LEAVING; marked |= (st == 1 || st == LEAVING) && (look_shown(i) || s_char[i].dress); } }
+    for (uint32_t i = 0; i < n && i < MAX; i++) { uint8_t st; if (get(state + i, &st)) { loading |= st == 1 || st == LEAVING; marked |= (st == 1 || st == LEAVING) && (look_shown(i) || s_char[i].dress || (g_set.avatar > 0 && look_is_avatar(i))); } }
     if (loading || !calm) calm = now;
     if (marked) look_mark(true); else if (now - calm > 2000) look_mark(false);
     for (uint32_t i = 0; i < n && i < MAX; i++) {
@@ -120,6 +120,9 @@ static void status(uint8_t *me)
     if (get(me + 0x90, &ids) && get(ids + self * 2, &id) && get(me + 0x98, &who) && get(who + self, &slot) && slot != 0xff && get(me + 0x398, &all) && get(all + slot * 0x6a8 + 0x78, &body) && get(body + 8, &first) && get(body + 0x2d8, &mv) && get(mv + (id - first), &m)) { snprintf(t, sizeof t, ", move %x", m); s += t; }
     static int lines; bool same; { std::lock_guard<std::mutex> lk(s_say); same = s == s_state; s_state = s; } if (!same && lines < 1500) { lines++; put("status: %s", s.c_str()); }
 }
+static volatile int s_self;
+static void self(uint8_t *me) { uint8_t *vars = nullptr, *state = nullptr, st = 0; uint32_t i = 0; int r = 0; if (get(me + 0x80, &vars) && vars && get(me + 0xb0, &state) && state && get(me + 0x234, &i) && i < 16 && get(state + i, &st)) r = st != READY ? 2 : look_arm_held(vars, i) ? 3 : 1; s_self = r; }
+int player_state() { return !s_beat || GetTickCount() - s_beat > 500 ? 0 : s_self; }
 bool player_updated() { return !g_player_ok || (s_beat && GetTickCount() - s_beat < 500); } // is there a character that the game works on?
 void player_pulse() // on the thread that draws: says so when the game stops updating the player, and that it goes on again
 {
@@ -132,7 +135,7 @@ void player_pulse() // on the thread that draws: says so when the game stops upd
     if (gone && o != opens) put("status: %ld files opened meanwhile", (long)(o - opens)); 
     opens = o; was = s;
 }
-static void h_frame(uint8_t *me) { look_me(me); look(me); status(me); o_frame(me); }
+static void h_frame(uint8_t *me) { look_me(me); look(me); self(me); status(me); o_frame(me); }
 void player_start(uint8_t *base)
 {
     uint8_t *m = nullptr, *f = nullptr, *info = nullptr, *t; int32_t d; DWORD old, tmp; int a = scan_one(base, SIG_FRAME, sizeof SIG_FRAME, &m), b = scan_one(base, SIG_INFO, sizeof SIG_INFO, &info), ok = 0;

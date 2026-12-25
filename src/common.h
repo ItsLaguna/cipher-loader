@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.12.6"
+#define CIPHER_VERSION "0.14.3"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -42,6 +42,8 @@ struct Settings {
     float cam_far[2] = { 1, 1 }; // the camera's distance, times this. The same two
     bool hide_back = false, hide_hip = false, hide_quick = true; // the weapon there, while it isn't in use. hide_quick: without waiting until it is put away
     int look[3] = { -1, -1, -1 }, look_camo[3] = { -1, -1, -1 }; // the outfit to show on Snake, male and female soldiers. -1: the selected one
+    int avatar = 0;                // 1: play as the avatar instead of Snake. -1: off, but the game still has to be told
+    bool gestures = false; std::string wheel[8] = { "Salute", "VenomSnake", "QuietThumbsUpGood", "Pointing", "Disappointed", "StandAttention", "GutsPose", "Ocelot" }; // from the top, clockwise
     bool live_textures = true;     // swap textures the game has already loaded
     bool hide_swaps = true;        // hold the picture still while textures swap
     bool pad_toggle = true;        // a controller shortcut opens and closes the window
@@ -185,11 +187,12 @@ uint8_t *game_read(uint64_t hash, size_t *size); // cipher.cpp: a whole file as 
 
 // ---- world.cpp: camera, time, weather and weapons ----
 enum { WORLD_WAIT, WORLD_OK, WORLD_ACC, WORLD_ONLINE }; // WAIT: loading, a cutscene, or not started yet
-struct WorldState { int how = WORLD_WAIT, clock = -1, weather = -1, slot = -1, mission = 0, use = 0, want_weather = -2, fog_kind = 0; float fog = .1f, speed = -1; DWORD at = 0; }; // want_weather: -2 left to the game. speed: below 0 the game's own
+struct WorldState { int how = WORLD_WAIT, clock = -1, weather = -1, slot = -1, mission = 0, use = 0, type = -1, has_avatar = 1, can = 0, gestures = 0, want_weather = -2, fog_kind = 0; float fog = .1f, speed = -1; DWORD at = 0; }; // want_weather: -2 left to the game. speed: below 0 the game's own
 void world_start(uint8_t *base);
 extern volatile bool g_fov_ok, g_world_ok, g_hide_ok, g_far_ok;
-void world_script(void *L, int (*call)(void *, int, int, int));
+void world_script(void *L, int (*call)(void *, int, int, int)), world_early(void *L, int (*call)(void *, int, int, int));
 WorldState world_state();
+void world_gesture(int i), world_gesture_stop(), world_wheel(); // i: see gesture.cpp
 void world_time(int seconds);
 void world_speed(float times);
 void world_weather(int which, float fog, int kind);
@@ -221,15 +224,24 @@ bool look_shown(uint32_t i);                                    // was this char
 bool look_give_up(uint32_t i);                                  // its look did not load: back to the selected outfit. False if it had none
 bool look_loaded(uint32_t i);                                   // are all of its packs in?
 void look_mark(bool on);                                        // a look is being loaded. If the game never gets past it, the next start does without
+bool look_is_avatar(uint32_t i);                                 // is it being loaded as the avatar?
 bool look_arm_held(const uint8_t *vars, uint32_t i);              // is this character using the bionic arm right now?
 bool look_armless(int outfit);                                   // a look with its own left arm, so without the bionic one
-bool player_updated(); void player_pulse(); extern volatile LONG g_opens;
+bool player_updated(); int player_state(); // 0 there is none, 1 it is there, 2 it is being loaded, 3 its bionic arm is in use
+void player_pulse(); extern volatile LONG g_opens;
 extern volatile bool g_look_arm;                                 // a new look waits until the bionic arm is put away
 extern const char *volatile g_look_note;                        // what went wrong, for the window
+
+// ---- gesture.cpp: the gestures of Metal Gear Online ----
+enum { GESTURES_READING, GESTURES_MGO, GESTURES_IH, GESTURES_NO_MGO, GESTURES_UNKNOWN }; // where they come from, or why there are none
+void gesture_start(uint64_t (*hash)(const char *)); int gesture_state();
+bool gesture_there(int i); int gesture_count(), gesture_find(const std::string &id); const char *gesture_name(int i), *gesture_id(int i), *gesture_pack_path();
+std::string gesture_clip(int i, int part);                       // part: 0 its start, 1 the pose, 2 its end
+const uint8_t *gesture_pack(uint64_t hash, size_t *size);        // null if this is not the pack they are in
 
 // ---- overlay.cpp and input.cpp ----
 void overlay_start(uint8_t *base);
 extern HWND g_game_hwnd;
-extern volatile bool g_ui_open, g_pad_hold;
+extern volatile bool g_ui_open, g_pad_hold, g_pad_wheel; // g_pad_wheel: the gesture wheel is open, so its buttons are not for the game
 void input_install();
 void input_ui_opened();

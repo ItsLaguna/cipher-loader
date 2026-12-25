@@ -9,7 +9,7 @@
 #include <xinput.h>
 #define DIRECTINPUT_VERSION 0x0800
 #include <dinput.h>
-volatile bool g_ui_open, g_pad_hold;
+volatile bool g_ui_open, g_pad_hold, g_pad_wheel;
 static bool keys_off() { return g_ui_open && g_set.block_input; }
 static bool pad_off() { return keys_off() || g_pad_hold; }
 static BOOL (WINAPI *o_SetCursorPos)(int, int);
@@ -45,6 +45,7 @@ static DWORD WINAPI h_XInputGetState(DWORD i, XINPUT_STATE *s)
 {
     DWORD r = o_XInputGetState(i, s);
     if (pad_off() && !r && s) s->Gamepad = {};
+    else if (g_pad_wheel && !r && s) { s->Gamepad.wButtons &= ~(XINPUT_GAMEPAD_Y | XINPUT_GAMEPAD_B); s->Gamepad.sThumbRX = s->Gamepad.sThumbRY = 0; }
     return r;
 }
 void input_ui_opened() { if (o_GetCursorPos) o_GetCursorPos(&s_cur); }
@@ -119,7 +120,7 @@ static void neutral_joy(void *self, DWORD cb, void *data)
 static HRESULT gds(GetDeviceState_t o, void *self, DWORD cb, void *data)
 {
     HRESULT hr = o(self, cb, data);
-    if (SUCCEEDED(hr) && data) { if (is_joy(cb) && pad_off()) neutral_joy(self, cb, data); else if (kbd_or_mouse(cb) && keys_off()) memset(data, 0, cb); }
+    if (SUCCEEDED(hr) && data) { if (is_joy(cb) && (pad_off() || g_pad_wheel)) neutral_joy(self, cb, data); else if (kbd_or_mouse(cb) && keys_off()) memset(data, 0, cb); }
     return hr;
 }
 static HRESULT WINAPI h_GDS_A(void *s, DWORD cb, void *d) { return gds(o_GDS_A, s, cb, d); }

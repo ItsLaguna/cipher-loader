@@ -63,7 +63,7 @@ static Stream *new_stream(uint8_t *data, uint64_t size) {
 typedef uint8_t (*FindFn)(uint64_t, void *, uint64_t *, uint64_t *, void *, void **, uint32_t);
 static FindFn s_find; static __thread DWORD s_reading; // this thread, while it is in game_read
 static INIT_ONCE s_once = INIT_ONCE_STATIC_INIT;
-static BOOL CALLBACK setup(PINIT_ONCE, void *, void **) { mods_start(s_game_hash); return TRUE; } // at the first file request, when the game's functions can be used
+static BOOL CALLBACK setup(PINIT_ONCE, void *, void **) { mods_start(s_game_hash); gesture_start(s_game_hash); return TRUE; } // at the first file request, when the game's functions can be used
 static uint8_t h_first(uint64_t h, void *name, uint64_t *off, uint64_t *size, void *mount, void **st)
 {
     InitOnceExecuteOnce(&s_once, setup, 0, 0);
@@ -73,6 +73,7 @@ static uint8_t h_first(uint64_t h, void *name, uint64_t *off, uint64_t *size, vo
     const bool old = x != now; // a part of a texture that Cipher replaced: it has to fit what the game read first, and nobody sees it
     int r = x->find(h);
     if (r >= 0 && !st) { if (off) *off = 0; if (size) *size = x->file(r).size; return 1; } // only asked if it exists
+    if (size_t n = 0; r < 0 && !st && gesture_pack(h, &n)) { if (off) *off = 0; if (size) *size = n; return 1; }
     if (mods_is_pack(h)) return o_first(h, name, off, size, mount, st); // packs are merged in h_open, once the original is open
     if (r >= 0) {
         const Mod &m = *x->refs[r].mod; const ModFile &f = x->file(r); size_t n = 0; uint8_t *b = mods_read(m, f, &n); Stream *s = b ? new_stream(b, n) : nullptr;
@@ -135,6 +136,7 @@ static int32_t *h_open(Request *q, int32_t *res, void *path, void *params, uint3
     InterlockedIncrement(&g_opens); uint64_t h = 0; void *old = TlsGetValue(s_tls);
     TlsSetValue(s_tls, &h); int32_t *r = o_open(q, res, path, params, flags); TlsSetValue(s_tls, old);
     if (h && mods_is_pack(h)) { auto x = mods_index(); int f = x->find(h); bool ok = f >= 0 && merge(q, r, h, *x, f); loaded_set(h, f < 0 ? "" : ok ? x->source(h) : "!" + x->source(h)); }
+    if (size_t n = 0; h && *r < 0) if (const uint8_t *g = gesture_pack(h, &n)) if (uint8_t *b = (uint8_t *)malloc(n)) { memcpy(b, g, n); if (Stream *s = new_stream(b, n)) { q->type = 2; q->stream = s; *r = 0; put("gestures: the game loads their pack (%u bytes)", (unsigned)n); } }
     if (h && *r >= 0 && q->type == 2 && look_uses(h)) add_points(q, h);
     return r;
 }

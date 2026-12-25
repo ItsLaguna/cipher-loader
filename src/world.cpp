@@ -6,7 +6,7 @@
 #include "scan.h"
 #include <math.h>
 volatile bool g_fov_ok, g_world_ok, g_hide_ok, g_far_ok;
-static std::mutex s_mtx; static WorldState s_state; static DWORD s_looked; // s_looked: when the window last asked
+static std::mutex s_mtx; static WorldState s_state; static DWORD s_looked; static int s_play = -1; static DWORD s_play_at; static bool s_stop; static volatile DWORD s_wheel; // s_looked: when the window last asked
 static struct { int time = -1, weather = -2; float speed = -1, fog = .1f; int fog_kind = 0; bool new_weather = false, new_speed = false; } s_want; // weather: -2 left to the game. speed: below 0 the game's own
 
 // ---- camera ----
@@ -56,6 +56,22 @@ static void fov_start(uint8_t *base)
 
 // ---- the script ----
 // W has what to do. It answers with how things are: a word, the clock in seconds, the weather, the weapon slot in hand and the mission.
+static const char PACKS[] = R"LUA(
+-- Gestures: their animations are in a pack of Cipher's, that has to be in the list a mission is loaded with.
+local loaded,pl=0 do local ok,x=pcall(function() return TppPackList end) if ok then pl=x end end
+if W.pack and pl and pl.MakeMissionPackList then
+  if pl.MakeMissionPackList~=pl.cipherMake then
+    local old=pl.MakeMissionPackList
+    pl.cipherMake=function(m,...)
+      local r=old(m,...) pl.cipherHas=nil
+      if pl.cipherPack and type(r)=="table" and type(m)=="number" and m>10010 and m<50000 then r[#r+1]=pl.cipherPack pl.cipherHas=m end
+      return r
+    end
+    pl.MakeMissionPackList=pl.cipherMake
+  end
+  pl.cipherPack=W.pack~="" and W.pack or nil
+end
+)LUA";
 static const char SCRIPT[] = R"LUA(
 local function get(k) local ok,x=pcall(function() return _G[k] end) if ok then return x end end
 local vars,mvars,tw,wm,tm,tc,cmd=get"vars",get"mvars",get"TppWeather",get"WeatherManager",get"TppMission",get"TppClock",get"TppCommand"
@@ -78,6 +94,24 @@ if how=="ok" or how=="acc" then
     tw.ForceRequestWeather(W.weather,W.soon,fog)
   end
 end
+-- The avatar is a type of character of its own, that the game loads by itself once it is asked for. Not where the
+-- story decides who you are. While there is no character yet it can be told right away.
+local new,has=0,vars.avatarSaveIsValid
+if W.avatar and not acc and mission>10010 and mission~=10280 and (how=="ok" and W.state==1 or how=="wait" and W.state==0 and W.avatar>0) and not demo then
+  local g=get"gvars"
+  if not (g and g.ply_isUsingTempPlayerType) and not (mvars and mvars.ply_isExistTempPlayerType) then
+    if W.avatar>0 then if vars.playerType==0 and has~=0 then vars.playerType=3 new=1 end
+    else if vars.playerType==3 and vars.sortiePrepPlayerType~=3 then vars.playerType=0 end new=2 end
+  end
+end
+)LUA", SCRIPT_END[] = R"LUA(if pl and pl.cipherHas==mission then loaded=1 end
+local can,PI,PS=0,get"PlayerInfo",get"PlayerStatus"
+if W.look and how=="ok" and W.state==1 and PI and PS then
+  local function any(l) local t={} for _,n in ipairs(l) do local ok,x=pcall(function() return PS[n] end) if ok and x then t[#t+1]=x end end if #t==0 then return false end local ok,x=pcall(PI.OrCheckStatus,t) return ok and x end
+  if any{"STAND","SQUAT"} and not any{"CRAWL","PARALLEL_MOVE","ON_HORSE","ON_VEHICLE","ON_HELICOPTER","BINOCLE","SUBJECT","CBOX","CBOX_EVADE","TRASH_BOX","CARRY","CURTAIN","CQC_CONTINUOUS","FALL","DEAD","NEAR_DEATH","CURE","UNCONSCIOUS"} then can=1 end
+end
+if W.play and can==1 then local t={"cipherGesture"} for i,p in ipairs(W.play) do t[i+1]={p,false,"","","",false} end Player.RequestToPlayDirectMotion(t) can=2 end
+if W.stop and how=="ok" and W.state==1 then Player.RequestToStopDirectMotion() end
 -- The selected weapon can still be on the back. These say that it is in use: aiming, shooting, reloading, or the button to aim.
 local use=0
 if W.hands then
@@ -86,7 +120,7 @@ if W.hands then
   local ok,x=pcall(function() return bit.band(PlayerVars.scannedButtonsDirect,PlayerPad.HOLD)~=0 end) if ok and x then use=use+32 end
   if is(10) then use=use+64 end -- only for the log
 end
-return string.format("%s %d %d %d %d %d",how,tonumber(vars.clock) or -1,tonumber(vars.weather) or -1,tonumber(vars.currentInventorySlot) or -1,mission,use)
+return string.format("%s %d %d %d %d %d %d %d %d %d %d",how,tonumber(vars.clock) or -1,tonumber(vars.weather) or -1,tonumber(vars.currentInventorySlot) or -1,mission,use,tonumber(vars.playerType) or -1,tonumber(has) or 1,new,can,loaded)
 )LUA";
 typedef const char *(*Reader)(void *, void *, size_t *);
 static int (*s_load)(void *, Reader, void *, const char *); static const char *(*s_text)(void *, int, size_t *); static void (*s_top)(void *, int); static int (*s_room)(void *, int);
@@ -106,16 +140,28 @@ static bool run(void *L, int (*call)(void *, int, int, int), const std::string &
     int r = s_load(L, read_text, &t, "=Cipher"); if (!r) r = call(L, 0, 1, 0);
     size_t n = 0; const char *s = s_text(L, -1, &n); out->assign(s ? s : "nothing", s ? n : 7); s_top(L, top); return !r;
 }
+// Before it is known which thread runs the game's scripts, which takes 10 seconds. A mission can be loaded sooner than
+// that, and the gestures have to be in its list by then. This only touches the scripts that are about to run here anyway.
+void world_early(void *L, int (*call)(void *, int, int, int))
+{
+    static volatile LONG busy; static DWORD last; static bool done; if (done || !g_world_ok || gesture_state() != GESTURES_MGO || InterlockedExchange(&busy, 1)) return;
+    DWORD now = GetTickCount(); if (now - last >= 50) {
+        last = now; std::string say; bool ok = run(L, call, "local W={pack=\"" + std::string(gesture_pack_path()) + "\"} " + PACKS + " return pl and pl.cipherMake and 'yes' or 'no'", &say);
+        if (ok && say == "yes") { done = true; put("gestures: in the list of what a mission loads"); }
+    }
+    InterlockedExchange(&busy, 0);
+}
 void world_script(void *L, int (*call)(void *, int, int, int)) // before one of the game's scripts, on their thread
 {
-    static DWORD last, held[2], shown[2]; static void *game; static int seen[2] = { -1, -1 }, bad, mission, tries; static bool was_ready, soon; static DWORD speed_at, ready_at;
+    static DWORD last, held[2], shown[2]; static void *game; static int seen[2] = { -1, -1 }, bad, mission, tries; static bool was_ready, soon; static DWORD avatar_at; static int avatar_n; static DWORD speed_at, ready_at;
     if (!g_world_ok) return;
-    DWORD now = GetTickCount(); bool hide[2] = { g_set.hide_hip, g_set.hide_back }; void *G = *(void **)((uint8_t *)L + 0x20); if ((!soon && now - last < (hide[0] || hide[1] ? 30 : 100)) || (game && G != game)) return;
-    std::string w; char b[160]; WorldState st; bool asked_time = false, asked_weather = false, asked_speed = false;
+    DWORD now = GetTickCount(); bool hide[2] = { g_set.hide_hip, g_set.hide_back }; void *G = *(void **)((uint8_t *)L + 0x20); if ((!soon && now - last < (g_set.avatar > 0 && s_state.how == WORLD_WAIT ? 10 : hide[0] || hide[1] ? 30 : 100)) || (game && G != game)) return;
+    static int s_packs; const int from = gesture_state(), want_pack = from == GESTURES_MGO; // in every mission, so they are there when the wheel is turned on. // Infinite Heaven's are loaded by itself
+    std::string w; char b[160]; WorldState st; bool asked_play = false; bool asked_time = false, asked_weather = false, asked_speed = false;
     {
         std::lock_guard<std::mutex> lk(s_mtx); st = s_state; bool looked = now - s_looked < 1000;
-        if (!looked && s_want.time < 0 && s_want.weather < 0 && !s_want.new_weather && s_want.speed < 0 && !s_want.new_speed && !hide[0] && !hide[1] && seen[0] != 0 && seen[1] != 0) return; // nothing to do
-        last = now; soon = false; if (now - st.at > 1000) st.how = WORLD_WAIT; bool ready = st.how == WORLD_OK || st.how == WORLD_ACC, back = ready && !was_ready; if (st.mission != mission) { back = ready; mission = st.mission; } was_ready = ready; if (back || !ready) ready_at = now; // back: just loaded, so everything has to be said again
+        if (!looked && s_want.time < 0 && s_want.weather < 0 && !s_want.new_weather && s_want.speed < 0 && !s_want.new_speed && !g_set.avatar && s_play < 0 && !s_stop && now - s_wheel >= 1000 && s_packs == want_pack && !hide[0] && !hide[1] && seen[0] != 0 && seen[1] != 0) return; // nothing to do
+        last = now; soon = false; if (now - st.at > 1000) st.how = WORLD_WAIT; bool ready = st.how == WORLD_OK || st.how == WORLD_ACC, back = ready && !was_ready; if (st.mission != mission) { back = ready; mission = st.mission; avatar_n = 0; } was_ready = ready; if (back || !ready) ready_at = now; // back: just loaded, so everything has to be said again
         if (ready) {
             if (s_want.time >= 0) { snprintf(b, sizeof b, "time=%d,", s_want.time); w += b; s_want.time = -1; asked_time = true; }
             if (st.how == WORLD_OK) {
@@ -137,22 +183,37 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
         }
     }
     if (hide[0] || hide[1]) w += "hands=true,";
-    std::string say; bool ok = run(L, call, "local W={" + w + "}" + SCRIPT, &say);
+    if (want_pack || s_packs) { w += "pack=\"" + std::string(want_pack ? gesture_pack_path() : "") + "\","; }
+    {
+        std::lock_guard<std::mutex> lk(s_mtx); if (s_play >= 0 && now - s_play_at > 500) s_play = -1;
+        if (s_play >= 0 || s_stop || now - s_wheel < 1000) { snprintf(b, sizeof b, "look=true,state=%d,", player_state()); w += b; }
+        if (s_play >= 0) { w += "play={"; for (int i = 0; i < 3; i++) w += "\"" + gesture_clip(s_play, i) + "\","; w += "},"; asked_play = true; }
+        if (s_stop) { w += "stop=true,"; s_stop = false; }
+    }
+    static int avatar_was; if (g_set.avatar != avatar_was) { avatar_was = g_set.avatar; avatar_n = 0; }
+    if (int a = g_set.avatar) if (a < 0 || !avatar_n || (avatar_n < 5 && now - avatar_at > 5000)) { snprintf(b, sizeof b, "avatar=%d,state=%d,", a, player_state()); w += b; } // not over and over, should the game keep changing it back
+    std::string say; bool ok = run(L, call, "local W={" + w + "}" + SCRIPT + PACKS + SCRIPT_END, &say);
     if (!ok) { if (bad++ < 5) put("! world: %s", say.c_str()); if (bad == 50) { put("! world: turned off"); g_world_ok = false; } return; }
-    char how[16] = ""; int clock = -1, weather = -1, slot = -1, code = 0, use = 0; if (say == "?") { if (game && ++tries > 50) { game = nullptr; tries = 0; } return; } // not the game's main scripts
+    char how[16] = ""; int clock = -1, weather = -1, slot = -1, code = 0, use = 0, type = -1, has = 1, now_is = 0, can = 0, loaded = 0; if (say == "?") { if (game && ++tries > 50) { game = nullptr; tries = 0; } return; } // not the game's main scripts
     bad = tries = 0; if (!game) { game = G; put("world: found the game's scripts"); }
-    int n = sscanf(say.c_str(), "%15s %d %d %d %d %d", how, &clock, &weather, &slot, &code, &use);
-    { static int was = -1, lines; int k = slot * 256 + use; if ((hide[0] || hide[1]) && k != was) { soon = n == 6; was = k; if (lines++ < 400) put("world: weapon slot %d, in use %02x", slot, use); } }
+    int n = sscanf(say.c_str(), "%15s %d %d %d %d %d %d %d %d %d %d", how, &clock, &weather, &slot, &code, &use, &type, &has, &now_is, &can, &loaded); s_packs = want_pack;
+    if (now_is == 1) { avatar_at = now; avatar_n++; put("world: the player is the avatar now (mission %d, %s, %d)", code, how, avatar_n); }
+    if (now_is == 2 && g_set.avatar < 0) { put("world: the avatar is off (type %d)", type); g_set.avatar = 0; settings_save(); }
+    { static int was = -1, lines; int k = slot * 256 + use; if ((hide[0] || hide[1]) && k != was) { soon = n == 11; was = k; if (lines++ < 400) put("world: weapon slot %d, in use %02x", slot, use); } }
     static DWORD noted; if ((asked_time || asked_speed || asked_weather) && now - noted > 1000) noted = now, put("world: asked for %s now %s", w.c_str(), say.c_str());
     std::lock_guard<std::mutex> lk(s_mtx); s_state.how = !strcmp(how, "ok") ? WORLD_OK : !strcmp(how, "acc") ? WORLD_ACC : !strcmp(how, "online") ? WORLD_ONLINE : WORLD_WAIT; s_state.at = now;
     if (s_state.how != WORLD_OK) { s_want.new_speed |= asked_speed; if (s_state.how != WORLD_ACC) s_want.new_weather |= asked_weather; } // it was not the moment for it
-    if (n == 6) { s_state.clock = clock; s_state.weather = weather; s_state.slot = slot; s_state.mission = code; s_state.use = use; }
+    if (asked_play && can == 2) { put("world: gesture %s", gesture_id(s_play)); s_play = -1; }
+    if (n == 11) { s_state.can = can != 0; s_state.gestures = from == GESTURES_IH || loaded; s_state.type = type; s_state.has_avatar = has; s_state.clock = clock; s_state.weather = weather; s_state.slot = slot; s_state.mission = code; s_state.use = use; }
 }
 WorldState world_state()
 {
     std::lock_guard<std::mutex> lk(s_mtx); s_looked = GetTickCount(); WorldState s = s_state; if (GetTickCount() - s.at > 3000) s.how = WORLD_WAIT; if (s_want.time >= 0) s.clock = s_want.time;
     s.want_weather = s_want.weather; s.fog = s_want.fog; s.fog_kind = s_want.fog_kind; s.speed = s_want.speed; return s;
 }
+void world_wheel() { if (!s_wheel || GetTickCount() - s_wheel > 200) s_wheel = GetTickCount(); }
+void world_gesture(int i) { std::lock_guard<std::mutex> lk(s_mtx); s_play = gesture_there(i) ? i : -1; s_play_at = GetTickCount(); }
+void world_gesture_stop() { std::lock_guard<std::mutex> lk(s_mtx); s_stop = true; }
 void world_time(int seconds) { std::lock_guard<std::mutex> lk(s_mtx); s_want.time = std::max(0, std::min(86399, seconds)); }
 void world_speed(float times) { std::lock_guard<std::mutex> lk(s_mtx); s_want.speed = times; s_want.new_speed = true; }
 void world_weather(int which, float fog, int kind) { std::lock_guard<std::mutex> lk(s_mtx); s_want.weather = which; s_want.fog = fog; s_want.fog_kind = kind; s_want.new_weather = true; }

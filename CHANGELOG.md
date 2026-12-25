@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.14.3
+
+- **New:** the gestures of Metal Gear Online, on a wheel (Tweaks, Gestures). Hold **Y** (Triangle), choose one of 8 with the right stick and let go. You pick which 8, out of 27.
+- Their animations are read from your own copy of Metal Gear Online, or from Infinite Heaven if it is in your list, even turned off. Cipher comes with none of them.
+- **New:** play as your avatar instead of Snake (Tweaks, Look). It changes right in the mission, and the other looks work with it. Infinite Heaven is not needed.
+
 ## 0.12.6
 
 - **New** in the Tweaks tab, and none of it needs Infinite Heaven:
