@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.2
+
+- Fixed an error message on the **Restart game** buttons after updating Cipher.
+
 ## 0.10.0
 
 The first public release.

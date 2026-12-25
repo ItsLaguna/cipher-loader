@@ -602,11 +602,13 @@ static bool confirm(const char *title, const std::string &text, const std::strin
     ImGui::SameLine(); if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
     ImGui::EndPopup(); return r;
 }
-static void restart_button()
+static void restart_button(const char *where) // two of them can be on the same tab
 {
+    ImGui::PushID(where);
     if (ImGui::Button("Restart game")) ImGui::OpenPopup("Restart the game?###restart");
     tip("Closes the game and starts it again, with Cipher.\nProgress since your last save is lost.");
     if (confirm("Restart the game?###restart", "The game closes and starts again.", "Progress since your last save is lost.", "Restart")) { settings_save(); game_restart(); }
+    ImGui::PopID();
 }
 static void delete_question()
 {
@@ -659,7 +661,7 @@ static bool draw_updates()
     ImGui::BeginDisabled(busy);
     if (ImGui::Button("Check now")) updates_check();
     if (u.checked && c.st == IT_NEWER) { ImGui::SameLine(); if (ImGui::Button("Update Cipher")) updates_apply(); tip("Downloads the new version, checks it against the release's checksum and puts it in place.\nIt is used from the next start."); }
-    ImGui::EndDisabled(); if (c.st == IT_INSTALLED) { ImGui::SameLine(); restart_button(); }
+    ImGui::EndDisabled(); if (c.st == IT_INSTALLED) { ImGui::SameLine(); restart_button("updated"); }
     if (!u.msg.empty()) { ImGui::SameLine(0, gap); ImGui::PushStyleColor(ImGuiCol_Text, u.state == UP_ERROR ? C_BAD : busy ? C_WARN : C_OK); ImGui::TextWrapped("%s", u.msg.c_str()); ImGui::PopStyleColor(); }
     if (!u.checked) return save;
     ImGui::Spacing(); ImGui::TextDisabled("Cipher"); ImGui::Bullet(); ImGui::Text("Cipher " CIPHER_VERSION); ImGui::SameLine(0, gap);
@@ -802,7 +804,7 @@ static void draw_settings()
     if (ImGui::Button("Open Cipher folder")) ShellExecuteW(NULL, L"open", g_home.c_str(), NULL, NULL, SW_SHOWNORMAL);
     ImGui::SameLine(); if (ImGui::Button("Reset to defaults")) { Settings d; d.toggle_key = g_set.toggle_key; d.open = g_set.open; d.ignored = g_set.ignored; memcpy(d.look, g_set.look, sizeof d.look); memcpy(d.look_camo, g_set.look_camo, sizeof d.look_camo); g_set = d; s_pad_msg.clear(); look = save = true; }
     tip("All settings on this tab. The open/close key stays as it is, and so do your mods.");
-    ImGui::SameLine(); restart_button(); ImGui::SameLine(); if (ImGui::Button("Reset window size")) s_reset_size = true;
+    ImGui::SameLine(); restart_button("settings"); ImGui::SameLine(); if (ImGui::Button("Reset window size")) s_reset_size = true;
     ImGui::EndChild(); if (look) s_restyle = true;
     if (save) settings_save();
 }
@@ -844,7 +846,7 @@ static bool init(IDXGISwapChain *sc)
     DXGI_SWAP_CHAIN_DESC d; if (FAILED(sc->GetDesc(&d)) || !d.OutputWindow || !IsWindowVisible(d.OutputWindow)) return false;
     if (FAILED(sc->GetDevice(__uuidof(ID3D11Device), (void **)&s_dev)) || !s_dev) { s_failed = true; put("! overlay: this is not a Direct3D 11 swap chain"); return false; }
     s_dev->GetImmediateContext(&s_ctx); g_game_hwnd = d.OutputWindow; s_bh = d.BufferDesc.Height ? d.BufferDesc.Height : 1080;
-    IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImGuiIO &io = ImGui::GetIO(); s_ini = narrow(g_home + L"\\imgui.ini"); io.IniFilename = s_ini.c_str(); io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange | ImGuiConfigFlags_NavEnableGamepad;
+    IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImGuiIO &io = ImGui::GetIO(); s_ini = narrow(g_home + L"\\imgui.ini"); io.IniFilename = s_ini.c_str(); io.ConfigDebugHighlightIdConflicts = false; /* a message for programmers */ io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange | ImGuiConfigFlags_NavEnableGamepad;
     apply_look(); ImGui_ImplWin32_Init(g_game_hwnd); ImGui_ImplDX11_Init(s_dev, s_ctx); DragAcceptFiles(g_game_hwnd, TRUE);
     s_oldproc = (WNDPROC)SetWindowLongPtrW(g_game_hwnd, GWLP_WNDPROC, (LONG_PTR)wndproc); s_toast_until = g_set.toast ? GetTickCount() + (DWORD)(g_set.toast_seconds * 1000) : 0;
     put("overlay ready: %ux%u, format %d, %u buffer(s), scale %.2f", d.BufferDesc.Width, d.BufferDesc.Height, (int)d.BufferDesc.Format, d.BufferCount, s_scale); return s_init = true;
