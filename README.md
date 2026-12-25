@@ -1,5 +1,3 @@
-<p align="center"><img src="docs/banner.png" alt="Cipher, runtime mod loader for METAL GEAR SOLID V" width="100%"></p>
-
 # Cipher
 
 Cipher is a runtime mod loader for METAL GEAR SOLID V: THE PHANTOM PAIN. It reads `.mgsv` mods straight from a folder and gives their files to the game while it runs. Nothing has to be unpacked or repacked, the game's archives are never written to, and SnakeBite isn't needed.
@@ -96,7 +94,6 @@ Cipher's code is its own. These people's work is credited because Cipher works t
 - **Morbidslinky:** More Animals and the Megalodon Swimsuit Revamp textures, used for testing.
 - **Holdfing:** DualShock4 NATIVE button icons, used to build and test live textures.
 - **ChoomRaider:** FoxPhysics, used for testing.
-- **Omnibus-Type:** Saira and Saira Stencil One, the fonts in the banner (SIL Open Font License).
 
 Included third-party code, under its own licence:
 
