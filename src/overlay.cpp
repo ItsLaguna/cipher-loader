@@ -135,13 +135,23 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 // ---- appearance ----
 static ImVec4 C_OK, C_INFO, C_WARN, C_BAD;
 static ImVec4 part(int i, float alpha) { float *c = g_set.part[i]; return ImVec4(c[0], c[1], c[2], alpha); }
-// Tick boxes and sliders have the same background as every other field, so theirs is set only while they are drawn.
+// Tick boxes and sliders have the same background as the fields, so theirs is set only while they are drawn.
+// Without a colour of their own they get the one of the theme or the accent, not the one of the fields.
+static ImVec4 s_frame[3];
 struct Tint {
-    bool on; Tint(int i) : on(g_set.custom_part[i]) { if (!on) return; ImGui::PushStyleColor(ImGuiCol_FrameBg, part(i, .28f)); ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, part(i, .45f)); ImGui::PushStyleColor(ImGuiCol_FrameBgActive, part(i, .6f)); }
+    bool on; Tint(int i) : on(g_set.custom_part[i] || g_set.custom_part[3]) { if (!on) return;
+        if (!g_set.custom_part[i]) { for (int k = 0; k < 3; k++) ImGui::PushStyleColor(ImGuiCol_FrameBg + k, s_frame[k]); return; }
+        ImGui::PushStyleColor(ImGuiCol_FrameBg, part(i, .28f)); ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, part(i, .45f)); ImGui::PushStyleColor(ImGuiCol_FrameBgActive, part(i, .6f)); }
     ~Tint() { if (on) ImGui::PopStyleColor(3); }
 };
 static bool check(const char *label, bool *v) { Tint t(0); return ImGui::Checkbox(label, v); }
 static bool slider(const char *label, float *v, float lo, float hi, const char *fmt) { Tint t(1); return ImGui::SliderFloat(label, v, lo, hi, fmt); }
+struct Arrow { // the arrow of a dropdown is a button to ImGui
+    bool on; Arrow() : on(g_set.custom_part[3]) { if (on) { ImGui::PushStyleColor(ImGuiCol_Button, part(3, .4f)); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, part(3, .6f)); } }
+    ~Arrow() { if (on) ImGui::PopStyleColor(2); }
+};
+static bool begin_combo(const char *label, const char *now, int flags = 0) { Arrow a; return ImGui::BeginCombo(label, now, flags); }
+static bool combo(const char *label, int *v, const char *const items[], int n) { Arrow a; return ImGui::Combo(label, v, items, n); }
 static void apply_look()
 {
     float base = std::min(2.5f, std::max(0.85f, s_bh / 1440.0f)); s_scale = base * g_set.ui_scale; // 1.0 at 1440p
@@ -159,10 +169,12 @@ static void apply_look()
     if (g_set.custom_accent) {
         float *a = g_set.accent; auto c = [&](float al, float k = 1) { return ImVec4(a[0] * k, a[1] * k, a[2] * k, al * a[3]); }; ImVec4 *o = st.Colors;
         o[ImGuiCol_Button] = c(.40f); o[ImGuiCol_ButtonHovered] = c(1); o[ImGuiCol_ButtonActive] = c(1, .85f); o[ImGuiCol_Header] = c(.31f); o[ImGuiCol_HeaderHovered] = c(.80f); o[ImGuiCol_HeaderActive] = c(1);
-        o[ImGuiCol_CheckMark] = c(1); o[ImGuiCol_SliderGrab] = c(1, .9f); o[ImGuiCol_SliderGrabActive] = c(1); o[ImGuiCol_FrameBgHovered] = c(.40f); o[ImGuiCol_FrameBgActive] = c(.67f); o[ImGuiCol_TitleBgActive] = c(1, .5f);
+        o[ImGuiCol_CheckMark] = c(1); o[ImGuiCol_SliderGrab] = c(1, .9f); o[ImGuiCol_SliderGrabActive] = c(1); o[ImGuiCol_FrameBg] = c(.28f); o[ImGuiCol_FrameBgHovered] = c(.40f); o[ImGuiCol_NavCursor] = c(1); o[ImGuiCol_FrameBgActive] = c(.67f); o[ImGuiCol_TitleBgActive] = c(1, .5f);
         o[ImGuiCol_Tab] = c(.86f, .6f); o[ImGuiCol_TabHovered] = c(.80f); o[ImGuiCol_TabSelected] = c(1, .75f); o[ImGuiCol_TabSelectedOverline] = c(1); o[ImGuiCol_SeparatorHovered] = c(.78f); o[ImGuiCol_SeparatorActive] = c(1);
         o[ImGuiCol_ResizeGrip] = c(.20f); o[ImGuiCol_ResizeGripHovered] = c(.67f); o[ImGuiCol_ResizeGripActive] = c(.95f); o[ImGuiCol_TextSelectedBg] = c(.35f); o[ImGuiCol_TextLink] = c(1);
     }
+    for (int k = 0; k < 3; k++) s_frame[k] = st.Colors[ImGuiCol_FrameBg + k];
+    if (g_set.custom_part[3]) { st.Colors[ImGuiCol_FrameBg] = part(3, .28f); st.Colors[ImGuiCol_FrameBgHovered] = part(3, .45f); st.Colors[ImGuiCol_FrameBgActive] = part(3, .6f); }
     if (g_set.custom_part[0]) st.Colors[ImGuiCol_CheckMark] = part(0, 1);
     if (g_set.custom_part[1]) { st.Colors[ImGuiCol_SliderGrab] = part(1, .85f); st.Colors[ImGuiCol_SliderGrabActive] = part(1, 1); }
     if (g_set.custom_part[2]) { st.Colors[ImGuiCol_WindowBg] = part(2, 1); st.Colors[ImGuiCol_PopupBg] = part(2, .96f); st.Colors[ImGuiCol_TextDisabled] = st.Colors[ImGuiCol_Text]; st.Colors[ImGuiCol_TextDisabled].w = .6f; }
@@ -697,14 +709,14 @@ static void draw_tweaks()
                 ImGui::PushID(i); ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); if (i == me) ImGui::TextColored(C_OK, "%s", WHO[i]); else ImGui::TextUnformatted(WHO[i]);
                 tip(i == me ? "You are playing as this one now." : "Used when you play as this one."); ImGui::SameLine(0, 14 * s_scale); ImGui::Dummy(ImVec2(0, 0));
                 ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1);
-                if (ImGui::BeginCombo("##outfit", now, ImGuiComboFlags_HeightLarge)) {
+                if (begin_combo("##outfit", now, ImGuiComboFlags_HeightLarge)) {
                     if (ImGui::Selectable("Same as selected", o < 0)) { o = c = -1; save = true; g_look_note = nullptr; }
                     for (auto &a : all) if ((a.id == 3 ? (ImGui::Spacing(), ImGui::SeparatorText("Experimental")) : (void)0), ImGui::Selectable(a.name, a.id == o)) { o = a.id; look_check(i, &o, &c); save = true; g_look_note = nullptr; }
                     ImGui::EndCombo();
                 }
                 ImGui::TableNextColumn(); auto camos = look_camos(o); if (!camos.empty()) {
                     const char *cn = "Camo: automatic"; for (auto &k : camos) if (k.first == c) cn = k.second;
-                    ImGui::SetNextItemWidth(-1); bool open = ImGui::BeginCombo("##camo", cn, ImGuiComboFlags_HeightLarge); if (!open) tip("Only for show: hiding still goes by the camo you selected in the game.\nAutomatic: the one you wear if this outfit comes in it, otherwise Olive Drab.");
+                    ImGui::SetNextItemWidth(-1); bool open = begin_combo("##camo", cn, ImGuiComboFlags_HeightLarge); if (!open) tip("Only for show: hiding still goes by the camo you selected in the game.\nAutomatic: the one you wear if this outfit comes in it, otherwise Olive Drab.");
                     if (open) { if (ImGui::Selectable("Automatic", c < 0)) { c = -1; save = true; } for (auto &k : camos) if (ImGui::Selectable(k.second, k.first == c)) { c = k.first; save = true; } ImGui::EndCombo(); }
                 }
                 ImGui::PopID();
@@ -729,8 +741,8 @@ static void draw_settings()
     if (section("Appearance")) {
         ImGui::PushItemWidth(260 * s_scale);
         static const char *themes[] = { "Dark", "Light", "Classic" }, *fonts[] = { "System (Segoe UI / Arial)", "Roboto", "Pixel (ImGui default)" };
-        if (ImGui::Combo("Theme", &g_set.theme, themes, 3)) look = save = true;
-        if (ImGui::Combo("Font", &g_set.font, fonts, 3)) look = save = true;
+        if (combo("Theme", &g_set.theme, themes, 3)) look = save = true;
+        if (combo("Font", &g_set.font, fonts, 3)) look = save = true;
         slider("Size", &g_set.ui_scale, .6f, 2, "%.2fx"); if (ImGui::IsItemDeactivatedAfterEdit()) look = save = true;
         if (slider("Background opacity", &g_set.opacity, .3f, 1, "%.2f")) look = true;
         save |= ImGui::IsItemDeactivatedAfterEdit();
@@ -742,8 +754,9 @@ static void draw_settings()
             save |= ImGui::IsItemDeactivatedAfterEdit(); ImGui::TextDisabled("Right-click the fields for HSV or hex.");
         }
         static const struct { const char *name, *about; } PARTS[] = { { "Custom tick box colour", "Goes before the accent colour." }, { "Custom slider colour", "Goes before the accent colour." },
-            { "Custom background colour", "How see-through it is stays with Background opacity.\nThe text goes by the theme: for a light background, choose the Light theme." } };
-        for (int i = 0; i < 3; i++) {
+            { "Custom background colour", "How see-through it is stays with Background opacity.\nThe text goes by the theme: for a light background, choose the Light theme." },
+            { "Custom field colour", "Text boxes, dropdowns and the colour fields here.\nGoes before the accent colour." } };
+        for (int i : { 0, 1, 3, 2 }) {
             ImGui::PushID(i); if (check(PARTS[i].name, &g_set.custom_part[i])) look = save = true;
             tip(PARTS[i].about);
             if (g_set.custom_part[i]) {

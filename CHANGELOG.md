@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.17
+
+- **New:** text boxes, dropdowns and colour fields can have their own colour too (Settings, Appearance, **Custom field colour**).
+- The accent colour now reaches them as well. They used to stay blue.
+
 ## 0.9.16
 
 - **New:** tick boxes, sliders and the background can each have their own colour, in Settings, Appearance.
