@@ -1,6 +1,6 @@
 # Cipher documentation
 
-This document covers Cipher 0.10.2.
+This document covers Cipher 0.10.3.
 
 - [Overview](#overview)
 - [Folders and files](#folders-and-files)
@@ -51,6 +51,8 @@ Everything is in a `cipher` folder next to `mgsvtpp.exe`:
 ## The window
 
 Open it with **F9**, or **Back + Start** on a controller. Both can be changed in Settings. With a controller, use the D-pad or left stick to move, **A** to press and **B** to go back (Cross and Circle on a PlayStation controller). **L1** and **R1** change tabs. In the Mods tab, **right** goes from the list to the details of the selected mod and **left** goes back.
+
+**Back to the game without closing the window:** click in the game, or press **L3 + R3** on the controller. The window loses its highlight, stays where it is, and all input goes to the game. Press **L3 + R3** again, or **F9**, to use the window again. The end of the row of tabs shows what to press.
 
 ### Mods tab
 
@@ -229,8 +231,8 @@ A mod that doesn't say where it comes from can't be checked until you set its pa
 | Appearance | Custom tick box colour, Custom slider colour, Custom field colour, Custom background colour | A colour of their own, each separate from the others. Fields are text boxes, dropdowns and the colour fields. All but the background go before the accent colour. The text goes by the theme, so choose the Light theme for a light background |
 | Controls | Open/close key | F9 by default. Press the button, then a key |
 | Controls | Controller shortcut | Press Change, hold two or more buttons, then let go |
-| Controls | Block game input while open | Keyboard, mouse and controller reach only Cipher |
-| Controls | Controller always controls the game | The controller keeps working in the game while the window is open |
+| Controls | Switch to game and back | The controller shortcut for switching between the [game and the window](#the-window) while it stays open. L3 + R3 by default |
+| Controls | Block game input while using Cipher | Keyboard, mouse and controller reach only Cipher while its window is highlighted |
 | Behaviour | Enable new mods automatically | Whether a new mod starts turned on |
 | Behaviour | Show startup popup | The message when the game starts, and for how long |
 | Behaviour | Show recent activity | The panel at the bottom of the Mods tab |
@@ -245,11 +247,15 @@ A mod that doesn't say where it comes from can't be checked until you set its pa
 
 **F9 does nothing, and there is no `cipher` folder.** The game didn't load Cipher. Check that `msacm32.dll` is next to `mgsvtpp.exe`, and on Linux that the launch options are set.
 
+**Linux: I replaced `msacm32.dll`, but the old version still runs.** Updating from Cipher 0.10.2 or older named the file `MSACM32.dll`. Linux sees that as another file, and the game uses that one. Delete `MSACM32.dll` and keep the new `msacm32.dll`. From 0.10.3 on, Cipher does this by itself.
+
 **The log says "this exe does not match".** This version of the game isn't supported, and Cipher has changed nothing. Please open an issue with the log.
 
 **IHHook is marked (not running).** Restart the game first. If that doesn't help on Linux, change the launch options to `WINEDLLOVERRIDES="msacm32,dinput8=n,b" %command%`.
 
 **A mod is on, but nothing changed.** Look at its files: **[loaded]** means the game has them. If it says **(restart to apply)**, restart the game.
+
+**The window opens, but doesn't react.** Close it and open it again, which clears all input. If that doesn't help, send the log. Lines starting with `overlay:` say how the window was opened and whether the mouse had to be read directly.
 
 **The game crashes when changing mods.** In Settings, Advanced, turn off **Swap loaded textures right away** and **Change your character's model right away**. The log says where the game crashed.
 

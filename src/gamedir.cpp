@@ -579,7 +579,7 @@ static void sync(bool start)
 static DWORD WINAPI worker(void *) { for (;;) if (WaitForSingleObject(s_wake, s_zeta || s_bridge ? 400 : INFINITE) == WAIT_OBJECT_0) sync(false); else { if (s_zeta) read_zeta(); if (s_bridge) read_live(); } }
 void gamedir_start()
 {
-    DeleteFileW((g_home + L"\\zeta.txt").c_str()); for (auto &p : zeta_files()) DeleteFileW(p.c_str()); empty_old(); load_own(); sync(true); s_wake = CreateEventW(0, FALSE, TRUE, 0); HANDLE t = CreateThread(0, 0, worker, 0, 0, 0); if (t) CloseHandle(t);
+    DeleteFileW((g_home + L"\\zeta.txt").c_str()); for (auto &p : zeta_files()) DeleteFileW(p.c_str()); empty_old(); updates_tidy(); load_own(); sync(true); s_wake = CreateEventW(0, FALSE, TRUE, 0); HANDLE t = CreateThread(0, 0, worker, 0, 0, 0); if (t) CloseHandle(t);
     std::vector<ModP> l; { std::lock_guard<std::mutex> lk(g_mods_mtx); l = g_mods; }
     for (auto &m : l) { bool bad; std::string s = gamedir_dll_note(*m, &bad); if (!s.empty()) put("%s %s: %s", bad ? "!" : "#", m->name.c_str(), s.c_str()); }
     if (g_set.update_check) updates_check();

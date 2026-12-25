@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.10.2"
+#define CIPHER_VERSION "0.10.3"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -37,13 +37,13 @@ struct Settings {
     bool custom_part[4] = {}; // colours of their own for: tick boxes, sliders, background, fields
     float part[4][3] = { { 0.26f, 0.59f, 0.98f }, { 0.26f, 0.59f, 0.98f }, { 0.06f, 0.06f, 0.06f }, { 0.26f, 0.59f, 0.98f } };
     int toggle_key = VK_F9;
-    bool pad_game = false;         // the controller keeps working in the game while the window is open
     bool live_models = true;       // load the character again when its packs change
     int look[3] = { -1, -1, -1 }, look_camo[3] = { -1, -1, -1 }; // the outfit to show on Snake, male and female soldiers. -1: the selected one
     bool live_textures = true;     // swap textures the game has already loaded
     bool hide_swaps = true;        // hold the picture still while textures swap
     bool pad_toggle = true;        // a controller shortcut opens and closes the window
     int pad_combo = 0x30;          // its buttons, Back + Start
+    int pad_back = 0xc0;           // switches between the game and the window while that stays open, L3 + R3
     bool block_input = true;       // the game gets no input while the window is open
     bool trace_log = false;        // every file the game opens goes in cipher.log
     float toast_seconds = 8;
@@ -149,7 +149,7 @@ struct UpdateItem { std::string id, what, now, next, title, url, sum, why; int p
 struct UpdateState { int state = UP_IDLE; bool checked = false; std::string msg; UpdateItem cipher; std::vector<UpdateItem> mods; };
 UpdateState updates_state();
 void updates_check(); // both on a thread of their own
-void updates_apply(); // Cipher itself
+void updates_apply(); void updates_tidy(); // Cipher itself
 int version_cmp(const std::string &a, const std::string &b); // <0, 0, >0
 int nexus_page(const std::string &site);
 int mod_page(const Mod &m); // the one set by hand, or the one its file names. 0: none

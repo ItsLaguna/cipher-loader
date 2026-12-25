@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.10.3
+
+- **New:** go back to the game while Cipher's window stays open, by clicking in the game or with a second controller shortcut (L3 + R3, can be changed). Mouse, keyboard and controller then work in the game again. The same shortcut or the open/close key lets you use the window again.
+- This replaces the **Controller always controls the game** option.
+- Fixed Cipher's window opening but not reacting to anything. It now works with any connected controller, also one that is connected late, and reads the mouse by itself when another mod keeps the mouse to itself.
+- Updating Cipher no longer changes the name of its file to capitals, `MSACM32.dll`. On Linux, that could leave two copies in the game folder, with the wrong one in use. Cipher now keeps the newest and names it `msacm32.dll`.
+
 ## 0.10.2
 
 - Fixed an error message on the **Restart game** buttons after updating Cipher.

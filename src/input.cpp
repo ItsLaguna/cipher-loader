@@ -1,4 +1,4 @@
-// Keeps mouse, keyboard and controller input from the game while the window is open.
+// Keeps mouse, keyboard and controller input from the game while the window is open and highlighted (g_ui_open).
 //  - The game reads mouse and keyboard as raw input (GetRawInputData) and moves the cursor back to
 //    the middle: those entries in its import table are swapped (data only).
 //  - Controllers come through XInput (import table) or DirectInput (device vtable).
@@ -11,7 +11,7 @@
 #include <dinput.h>
 volatile bool g_ui_open, g_pad_hold;
 static bool keys_off() { return g_ui_open && g_set.block_input; }
-static bool pad_off() { return (keys_off() && !g_set.pad_game) || g_pad_hold; }
+static bool pad_off() { return keys_off() || g_pad_hold; }
 static BOOL (WINAPI *o_SetCursorPos)(int, int);
 static BOOL (WINAPI *o_GetCursorPos)(POINT *);
 static UINT (WINAPI *o_GetRawInputData)(HRAWINPUT, UINT, void *, UINT *, UINT);
@@ -128,7 +128,7 @@ static HRESULT WINAPI h_GDS_W(void *s, DWORD cb, void *d) { return gds(o_GDS_W, 
 static HRESULT gdd(GetDeviceData_t o, void *self, DWORD cb, DIDEVICEOBJECTDATA *od, DWORD *inout, DWORD fl)
 {
     HRESULT hr = o(self, cb, od, inout, fl);
-    if (SUCCEEDED(hr) && inout && keys_off() && !g_set.pad_game) *inout = 0; // drained, but the game sees nothing
+    if (SUCCEEDED(hr) && inout && keys_off()) *inout = 0; // drained, but the game sees nothing
     return hr;
 }
 static HRESULT WINAPI h_GDD_A(void *s, DWORD cb, DIDEVICEOBJECTDATA *od, DWORD *io, DWORD f) { return gdd(o_GDD_A, s, cb, od, io, f); }

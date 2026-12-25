@@ -18,14 +18,14 @@ void settings_load()
         if (!strncmp(l, "page:", 5)) { std::string o = l + 5; while (!o.empty() && (o.back() == '\n' || o.back() == '\r')) o.pop_back(); size_t e = o.rfind(" = "); if (e != std::string::npos) s_pages[o.substr(0, e)] = o.substr(e + 3); continue; }
         if (sscanf(l, " %63[a-z_] = %159[^\r\n]", k, v) != 2) continue;
         float fv = (float)atof(v); int iv = atoi(v); std::string s = k;
-        if (s == "update_check") g_set.update_check = iv != 0; else if (s == "theme") g_set.theme = iv; else if (s == "pad_combo") g_set.pad_combo = iv; else if (s == "block_input") g_set.block_input = iv != 0; else if (s == "trace_log") g_set.trace_log = iv != 0; else if (s == "toast_seconds") g_set.toast_seconds = fv;
+        if (s == "update_check") g_set.update_check = iv != 0; else if (s == "theme") g_set.theme = iv; else if (s == "pad_combo") g_set.pad_combo = iv; else if (s == "pad_back") g_set.pad_back = iv; else if (s == "block_input") g_set.block_input = iv != 0; else if (s == "trace_log") g_set.trace_log = iv != 0; else if (s == "toast_seconds") g_set.toast_seconds = fv;
         else if (s == "ui_scale") g_set.ui_scale = fv; else if (s == "font") g_set.font = iv;
         else if (s == "opacity") g_set.opacity = fv; else if (s == "rounding") g_set.rounding = fv;
         else if (s == "custom_accent") g_set.custom_accent = iv != 0;
         else if (s == "own_colours") { int a[4] = {}; sscanf(v, "%d %d %d %d", &a[0], &a[1], &a[2], &a[3]); for (int i = 0; i < 4; i++) g_set.custom_part[i] = a[i] != 0; }
         else if (s == "tick_colour" || s == "slider_colour" || s == "background_colour" || s == "field_colour") { float *p = g_set.part[s[0] == 't' ? 0 : s[0] == 's' ? 1 : s[0] == 'b' ? 2 : 3]; sscanf(v, "%f %f %f", &p[0], &p[1], &p[2]); }
         else if (s == "accent") sscanf(v, "%f %f %f %f", &g_set.accent[0], &g_set.accent[1], &g_set.accent[2], &g_set.accent[3]);
-        else if (s == "toggle_key") g_set.toggle_key = iv; else if (s == "pad_game") g_set.pad_game = iv != 0; else if (s == "look") sscanf(v, "%d %d %d", &g_set.look[0], &g_set.look[1], &g_set.look[2]); else if (s == "look_camo") sscanf(v, "%d %d %d", &g_set.look_camo[0], &g_set.look_camo[1], &g_set.look_camo[2]); else if (s == "live_models") g_set.live_models = iv != 0; else if (s == "live_textures") g_set.live_textures = iv != 0; else if (s == "hide_swaps") g_set.hide_swaps = iv != 0; else if (s == "pad_toggle") g_set.pad_toggle = iv != 0;
+        else if (s == "toggle_key") g_set.toggle_key = iv; else if (s == "look") sscanf(v, "%d %d %d", &g_set.look[0], &g_set.look[1], &g_set.look[2]); else if (s == "look_camo") sscanf(v, "%d %d %d", &g_set.look_camo[0], &g_set.look_camo[1], &g_set.look_camo[2]); else if (s == "live_models") g_set.live_models = iv != 0; else if (s == "live_textures") g_set.live_textures = iv != 0; else if (s == "hide_swaps") g_set.hide_swaps = iv != 0; else if (s == "pad_toggle") g_set.pad_toggle = iv != 0;
         else if (s == "toast") g_set.toast = iv != 0; else if (s == "new_mods_enabled") g_set.new_mods_enabled = iv != 0;
         else if (s == "show_activity") g_set.show_activity = iv != 0;
         else if (s == "feed_height") g_set.feed_height = fv; else if (s == "detail_width") g_set.detail_width = fv;
@@ -40,6 +40,7 @@ void settings_load()
     if (g_set.theme < 0 || g_set.theme > 2) g_set.theme = 0;
     if (!(g_set.toast_seconds >= 2 && g_set.toast_seconds <= 20)) g_set.toast_seconds = 8;
     if (g_set.pad_combo <= 0 || g_set.pad_combo > 0xffff) g_set.pad_combo = 0x30;
+    if (g_set.pad_back <= 0 || g_set.pad_back > 0xffff) g_set.pad_back = 0xc0;
     if (g_set.toggle_key <= 0 || g_set.toggle_key > 0xfe) g_set.toggle_key = VK_F9;
     if (!(g_set.feed_height >= 40 && g_set.feed_height <= 2000)) g_set.feed_height = 130;
     if (!(g_set.detail_width >= 200 && g_set.detail_width <= 4000)) g_set.detail_width = 340;
@@ -50,10 +51,10 @@ void settings_save()
 {
     std::lock_guard<std::mutex> one(s_file);
     FILE *f = _wfopen((g_home + L"\\settings.ini").c_str(), L"wb"); if (!f) return;
-    fprintf(f, "ui_scale = %g\nfont = %d\nopacity = %g\nrounding = %g\ncustom_accent = %d\naccent = %g %g %g %g\ntoggle_key = %d\npad_toggle = %d\npad_game = %d\nlive_textures = %d\nhide_swaps = %d\ntoast = %d\nnew_mods_enabled = %d\nshow_activity = %d\nfeed_height = %g\ndetail_width = %g\n",
+    fprintf(f, "ui_scale = %g\nfont = %d\nopacity = %g\nrounding = %g\ncustom_accent = %d\naccent = %g %g %g %g\ntoggle_key = %d\npad_toggle = %d\nlive_textures = %d\nhide_swaps = %d\ntoast = %d\nnew_mods_enabled = %d\nshow_activity = %d\nfeed_height = %g\ndetail_width = %g\n",
         g_set.ui_scale, g_set.font, g_set.opacity, g_set.rounding, g_set.custom_accent, g_set.accent[0], g_set.accent[1], g_set.accent[2], g_set.accent[3],
-        g_set.toggle_key, g_set.pad_toggle, g_set.pad_game, g_set.live_textures, g_set.hide_swaps, g_set.toast, g_set.new_mods_enabled, g_set.show_activity, g_set.feed_height, g_set.detail_width);
-    fprintf(f, "theme = %d\npad_combo = %d\nblock_input = %d\ntrace_log = %d\ntoast_seconds = %g\n", g_set.theme, g_set.pad_combo, g_set.block_input, g_set.trace_log, g_set.toast_seconds);
+        g_set.toggle_key, g_set.pad_toggle, g_set.live_textures, g_set.hide_swaps, g_set.toast, g_set.new_mods_enabled, g_set.show_activity, g_set.feed_height, g_set.detail_width);
+    fprintf(f, "theme = %d\npad_combo = %d\npad_back = %d\nblock_input = %d\ntrace_log = %d\ntoast_seconds = %g\n", g_set.theme, g_set.pad_combo, g_set.pad_back, g_set.block_input, g_set.trace_log, g_set.toast_seconds);
     fprintf(f, "update_check = %d\nlive_models = %d\n", g_set.update_check, g_set.live_models);
     fprintf(f, "own_colours = %d %d %d %d\n", g_set.custom_part[0], g_set.custom_part[1], g_set.custom_part[2], g_set.custom_part[3]);
     static const char *const part[4] = { "tick", "slider", "background", "field" }; for (int i = 0; i < 4; i++) fprintf(f, "%s_colour = %g %g %g\n", part[i], g_set.part[i][0], g_set.part[i][1], g_set.part[i][2]);

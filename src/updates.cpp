@@ -178,17 +178,54 @@ static void check()
 }
 
 // ---- updating Cipher ----
+// The game asks for "MSACM32.dll", in capitals, and that is also what it says is loaded. The file is always
+// msacm32.dll, as in the release: on Linux the two are different files, and only one of them would be used.
+static const wchar_t DLL[] = L"msacm32.dll";
+static std::wstring game_folder() { return g_home.substr(0, g_home.find_last_of(L"\\/") + 1); }
+static std::vector<std::wstring> copies() // every spelling of it that is there
+{
+    std::vector<std::wstring> v; WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((game_folder() + L"msacm32*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return v;
+    do if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !_wcsicmp(d.cFileName, DLL)) v.push_back(d.cFileName); while (FindNextFileW(h, &d));
+    FindClose(h); return v;
+}
+static std::wstring aside() // a DLL in use can't be deleted, but it can be moved. The folder is emptied when the game starts
+{
+    static int n; std::wstring old = g_home + L"\\old"; CreateDirectoryW(old.c_str(), 0); return old + L"\\msacm32." + std::to_wstring(GetTickCount()) + L"_" + std::to_wstring(n++) + L".dll";
+}
+static std::string version_in(const std::wstring &path) // of a Cipher DLL, or "" if it isn't one
+{
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, 0, OPEN_EXISTING, 0, 0); if (f == INVALID_HANDLE_VALUE) return "";
+    std::string d; DWORD n = GetFileSize(f, 0); if (n != INVALID_FILE_SIZE && n < 64u << 20) { d.resize(n); if (!ReadFile(f, &d[0], n, &n, 0)) n = 0; d.resize(n); } CloseHandle(f);
+    for (size_t p = 0; (p = d.find("Cipher ", p)) != std::string::npos;) { p += 7; size_t e = p; while (e < d.size() && (isdigit((unsigned char)d[e]) || d[e] == '.')) e++; if (e > p && isdigit((unsigned char)d[p]) && d.substr(p, e - p).find('.') != std::string::npos) return d.substr(p, e - p); }
+    return "";
+}
+// Leaves one msacm32.dll, the newest, when there are two or its name is in capitals.
+void updates_tidy()
+{
+    auto v = copies(); if (v.empty() || (v.size() == 1 && v[0] == DLL)) return;
+    std::wstring dir = game_folder(), keep; std::string best;
+    for (auto &n : v) { std::string x = version_in(dir + n); if (x.empty()) return; int c = keep.empty() ? 1 : version_cmp(x, best); if (c > 0 || (!c && n == DLL)) { keep = n; best = x; } }
+    for (auto &n : v) if (n != keep && !MoveFileExW((dir + n).c_str(), aside().c_str(), 0)) { put("! updates: a second msacm32.dll could not be moved away (error %lu)", GetLastError()); return; }
+    if (keep != DLL) {
+        std::wstring t = aside(); if (!MoveFileExW((dir + keep).c_str(), t.c_str(), 0)) { put("! updates: msacm32.dll could not be renamed (error %lu)", GetLastError()); return; }
+        if (!MoveFileExW(t.c_str(), (dir + DLL).c_str(), 0)) { put("! updates: msacm32.dll could not be renamed (error %lu)", GetLastError()); MoveFileExW(t.c_str(), (dir + keep).c_str(), 0); return; }
+    }
+    put("updates: %d file(s) named msacm32.dll, kept %s", (int)v.size(), best.c_str());
+    if (version_cmp(best, CIPHER_VERSION)) feed("Cipher %s was in the game folder too, restart the game to use it", best.c_str());
+}
 static std::string install(const UpdateItem &it) // why it failed, or ""
 {
     std::string d; int st = http(it.url, d); if (st != 200 || d.size() < 1024 || d[0] != 'M' || d[1] != 'Z') return "the download failed (" + std::to_string(st) + ")";
     if (it.sum.size() != 64) return "the release has no checksum for it";
     if (sha256(d) != it.sum) return "its checksum doesn't match";
-    std::wstring me(1024, 0), old = g_home + L"\\old"; HMODULE h = nullptr; GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, (LPCWSTR)(void *)&updates_state, &h); me.resize(GetModuleFileNameW(h, &me[0], 1000));
-    std::wstring tmp = g_home + L"\\msacm32.new"; HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); DWORD n = 0; if (f == INVALID_HANDLE_VALUE) return "it could not be saved";
+    std::wstring tmp = g_home + L"\\msacm32.new", dir = game_folder(); HANDLE f = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, 0, CREATE_ALWAYS, 0, 0); DWORD n = 0; if (f == INVALID_HANDLE_VALUE) return "it could not be saved";
     bool ok = WriteFile(f, d.data(), (DWORD)d.size(), &n, 0) && n == d.size(); CloseHandle(f); if (!ok) { DeleteFileW(tmp.c_str()); return "it could not be saved"; }
-    CreateDirectoryW(old.c_str(), 0); old += L"\\msacm32." + std::to_wstring(GetTickCount()) + L".dll";
-    if (!MoveFileExW(me.c_str(), old.c_str(), 0)) { DeleteFileW(tmp.c_str()); return "the current one could not be moved away (error " + std::to_string(GetLastError()) + ")"; }
-    if (!MoveFileExW(tmp.c_str(), me.c_str(), 0)) { DWORD e = GetLastError(); MoveFileExW(old.c_str(), me.c_str(), 0); DeleteFileW(tmp.c_str()); return "it could not be put in place (error " + std::to_string(e) + ")"; }
+    std::vector<std::pair<std::wstring, std::wstring>> moved; auto back = [&] { for (auto &m : moved) MoveFileExW(m.second.c_str(), m.first.c_str(), 0); DeleteFileW(tmp.c_str()); };
+    for (auto &c : copies()) {
+        std::wstring to = aside(); if (!MoveFileExW((dir + c).c_str(), to.c_str(), 0)) { DWORD e = GetLastError(); back(); return "the current one could not be moved away (error " + std::to_string(e) + ")"; }
+        moved.push_back({ dir + c, to });
+    }
+    if (!MoveFileExW(tmp.c_str(), (dir + DLL).c_str(), 0)) { DWORD e = GetLastError(); back(); return "it could not be put in place (error " + std::to_string(e) + ")"; }
     return "";
 }
 static void apply()

@@ -44,7 +44,16 @@ static std::string key_name(int vk)
     char b[64] = {}; if (sc && GetKeyNameTextA(lp, b, sizeof b) > 0) return b;
     snprintf(b, sizeof b, "Key 0x%02X", vk); return b;
 }
-static void toggle() { s_visible = !s_visible; if (s_visible) input_ui_opened(); g_ui_open = s_visible; if (s_init) ImGui::GetIO().MouseDrawCursor = s_visible; }
+static volatile bool s_opened; // since the last frame, or highlighted again
+// Input goes to one of the two: to the window while it is highlighted, otherwise to the game.
+static volatile bool s_away, s_leaving;
+static void show(bool on) // highlighted, or not at all
+{
+    s_visible = on; s_away = false;
+    if (s_visible) { input_ui_opened(); s_opened = true; } g_ui_open = s_visible; if (s_init) ImGui::GetIO().MouseDrawCursor = s_visible;
+}
+static void toggle() { show(!s_visible); }
+static void leave() { s_away = s_leaving = true; s_capture_key = false; g_ui_open = false; ImGui::GetIO().MouseDrawCursor = false; } // back to the game, the window stays open
 
 // The triggers are analog: counted as buttons (bits XInput leaves unused) when pressed past half.
 #define PAD_LT 0x0400
@@ -78,6 +87,7 @@ static bool header(const char *name, ImGuiTreeNodeFlags flags = 0) { Steady s(na
 template <class... A> static bool node(const char *id, ImGuiTreeNodeFlags flags, const char *fmt, A... a) { Steady s(id); return ImGui::TreeNodeEx(id, flags, fmt, a...); }
 
 static int s_pad_capture;  // setting the shortcut: 0 off, 3 waiting for all buttons to be let go (the press on Change), 1 waiting for buttons, 2 holding
+static int s_pad_which;    // which one: 0 opens and closes, 1 switches between the game and the window
 static WORD s_pad_held; static std::string s_pad_msg; // the buttons held so far, and what setting it said last
 static std::string pad_combo_name(int c)
 {
@@ -86,34 +96,81 @@ static std::string pad_combo_name(int c)
     std::string s; for (auto &x : n) if (c & x.bit) s += (s.empty() ? "" : " + ") + std::string(x.name);
     return s.empty() ? "(none)" : s;
 }
+static XINPUT_GAMEPAD s_pad; static int s_pads; // all controllers taken together, and how many there are
 static void pad_poll() // the controller shortcut opens and closes the window
 {
-    static DWORD (WINAPI *get)(DWORD, XINPUT_STATE *); static bool tried, held, release; static DWORD on; static unsigned frame;
+    static DWORD (WINAPI *get)(DWORD, XINPUT_STATE *); static bool tried, held, held2, release; static DWORD on; static unsigned frame;
     if (!tried) { tried = true; for (auto n : { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" }) if (HMODULE m = LoadLibraryA(n)) if ((get = (decltype(get))(void *)GetProcAddress(m, "XInputGetState"))) break; }
     if (!get) return;
-    WORD all = 0, want = (WORD)g_set.pad_combo; bool combo = false; frame++;
+    WORD all = 0, want = (WORD)g_set.pad_combo, want2 = (WORD)g_set.pad_back; bool combo = false, combo2 = false; frame++; XINPUT_GAMEPAD p = {}; int n = 0; auto more = [](SHORT &a, SHORT b) { if (abs(b) > abs(a)) a = b; };
     for (DWORD i = 0; i < 4; i++) {
         if (!(on & (1u << i)) && (frame + i * 15) % 60) continue; // free slots are looked at about once a second
         XINPUT_STATE s = {}; if (get(i, &s)) { on &= ~(1u << i); continue; }
         WORD b = s.Gamepad.wButtons | (s.Gamepad.bLeftTrigger > 128 ? PAD_LT : 0) | (s.Gamepad.bRightTrigger > 128 ? PAD_RT : 0);
-        on |= 1u << i; all |= b; if (want && (b & want) == want) combo = true;
+        const XINPUT_GAMEPAD &q = s.Gamepad; n++; p.wButtons |= q.wButtons; p.bLeftTrigger = std::max(p.bLeftTrigger, q.bLeftTrigger); p.bRightTrigger = std::max(p.bRightTrigger, q.bRightTrigger); more(p.sThumbLX, q.sThumbLX); more(p.sThumbLY, q.sThumbLY); more(p.sThumbRX, q.sThumbRX); more(p.sThumbRY, q.sThumbRY);
+        on |= 1u << i; all |= b; if (want && (b & want) == want) combo = true; if ((b & want2) == want2) combo2 = true;
     }
-    if (s_pad_capture && !s_visible) { s_pad_capture = 0; s_pad_held = 0; }
+    s_pad = p; s_pads = n;
+    if (s_pad_capture && (!s_visible || s_away)) { s_pad_capture = 0; s_pad_held = 0; }
     if (s_pad_capture) { // every button held together counts, saved when all are let go
         if (s_pad_capture == 3) { if (!all) s_pad_capture = 1; }
         else if (all) { s_pad_held |= all; s_pad_capture = 2; }
         else if (s_pad_capture == 2) {
             int n = 0; for (WORD b = s_pad_held; b; b &= b - 1) n++;
-            if (n >= 2) { g_set.pad_combo = s_pad_held; settings_save(); s_pad_msg = "Saved."; } else s_pad_msg = "Use at least two buttons.";
+            WORD other = (WORD)(s_pad_which ? g_set.pad_combo : g_set.pad_back); // one inside the other would always do both
+            if (n >= 2 && ((s_pad_held & other) == other || (s_pad_held & other) == s_pad_held)) s_pad_msg = "Too close to the other shortcut, " + pad_combo_name(other) + ".";
+            else if (n >= 2) { (s_pad_which ? g_set.pad_back : g_set.pad_combo) = s_pad_held; settings_save(); s_pad_msg = "Saved."; } else s_pad_msg = "Use at least two buttons.";
             s_pad_held = 0; s_pad_capture = 0;
         }
-        held = true; return;
+        held = held2 = true; return;
     }
     if (g_set.pad_toggle && combo && !held) { toggle(); release = true; }
-    held = combo; if (!all) release = false;
-    g_pad_hold = release && !s_visible; // the shortcut's own buttons don't reach the game
+    else if (g_set.pad_toggle && combo2 && !held2 && s_visible) { if (s_away) show(true); else leave(); release = true; }
+    held = combo; held2 = combo2; if (!all) release = false;
+    if (release) s_pad = {}; // and do nothing in the window that just opened
+    g_pad_hold = release; // the shortcut's own buttons don't reach the game
 }
 
+// ---- input for the window ----
+// The game handles messages on one thread and draws on another, so ImGui's list of input is only touched
+// with this held. Never while drawing: that could wait for a message, and the game would hang.
+static std::recursive_mutex s_in; static volatile LONG s_mouse_msgs; static volatile DWORD s_fps;
+static void pad_feed() // ImGui itself only looks at the first controller, and misses one that is connected later
+{
+    ImGuiIO &io = ImGui::GetIO(); if (!s_pads) { if (io.BackendFlags & ImGuiBackendFlags_HasGamepad) { io.BackendFlags &= ~ImGuiBackendFlags_HasGamepad; s_pad = {}; } else return; } else io.BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    static const struct { ImGuiKey k; WORD b; } B[] = { { ImGuiKey_GamepadStart, XINPUT_GAMEPAD_START }, { ImGuiKey_GamepadBack, XINPUT_GAMEPAD_BACK }, { ImGuiKey_GamepadFaceLeft, XINPUT_GAMEPAD_X }, { ImGuiKey_GamepadFaceRight, XINPUT_GAMEPAD_B }, { ImGuiKey_GamepadFaceUp, XINPUT_GAMEPAD_Y }, { ImGuiKey_GamepadFaceDown, XINPUT_GAMEPAD_A },
+        { ImGuiKey_GamepadDpadLeft, XINPUT_GAMEPAD_DPAD_LEFT }, { ImGuiKey_GamepadDpadRight, XINPUT_GAMEPAD_DPAD_RIGHT }, { ImGuiKey_GamepadDpadUp, XINPUT_GAMEPAD_DPAD_UP }, { ImGuiKey_GamepadDpadDown, XINPUT_GAMEPAD_DPAD_DOWN }, { ImGuiKey_GamepadL1, XINPUT_GAMEPAD_LEFT_SHOULDER }, { ImGuiKey_GamepadR1, XINPUT_GAMEPAD_RIGHT_SHOULDER }, { ImGuiKey_GamepadL3, XINPUT_GAMEPAD_LEFT_THUMB }, { ImGuiKey_GamepadR3, XINPUT_GAMEPAD_RIGHT_THUMB } };
+    for (auto &b : B) io.AddKeyEvent(b.k, (s_pad.wButtons & b.b) != 0);
+    auto axis = [&](ImGuiKey k, int v, int from, int to) { float f = (float)(v - from) / (to - from); io.AddKeyAnalogEvent(k, f > .1f, f < 0 ? 0 : f > 1 ? 1 : f); }; const int L = XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE;
+    axis(ImGuiKey_GamepadL2, s_pad.bLeftTrigger, XINPUT_GAMEPAD_TRIGGER_THRESHOLD, 255); axis(ImGuiKey_GamepadR2, s_pad.bRightTrigger, XINPUT_GAMEPAD_TRIGGER_THRESHOLD, 255);
+    axis(ImGuiKey_GamepadLStickLeft, s_pad.sThumbLX, -L, -32768); axis(ImGuiKey_GamepadLStickRight, s_pad.sThumbLX, L, 32767); axis(ImGuiKey_GamepadLStickUp, s_pad.sThumbLY, L, 32767); axis(ImGuiKey_GamepadLStickDown, s_pad.sThumbLY, -L, -32768);
+    axis(ImGuiKey_GamepadRStickLeft, s_pad.sThumbRX, -L, -32768); axis(ImGuiKey_GamepadRStickRight, s_pad.sThumbRX, L, 32767); axis(ImGuiKey_GamepadRStickUp, s_pad.sThumbRY, L, 32767); axis(ImGuiKey_GamepadRStickDown, s_pad.sThumbRY, -L, -32768);
+}
+// Mouse messages can fail to arrive: another mod may keep them, or replace the function that gets them.
+// The mouse is then read directly, until messages come in again.
+static bool s_direct; // reading it directly right now
+static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp);
+static void mouse_check(bool opened)
+{
+    static ImVec2 last; static DWORD moved, wrong[3]; static LONG msgs, had[3]; static bool ready[3]; ImGuiIO &io = ImGui::GetIO(); DWORD now = GetTickCount();
+    if (opened) for (auto &r : ready) r = false; // held since before the window opened: not a click in it
+    if (GetForegroundWindow() != g_game_hwnd) { moved = now; for (auto &w : wrong) w = now; return; }
+    if (opened || s_mouse_msgs != msgs) { msgs = s_mouse_msgs; moved = now; if (s_direct) put("overlay: mouse messages arrive again"); s_direct = false; }
+    if (io.MousePos.x != last.x || io.MousePos.y != last.y) { last = io.MousePos; if (!s_direct) moved = now; }
+    POINT p; if (!GetCursorPos(&p) || !ScreenToClient(g_game_hwnd, &p)) return;
+    if (opened) { io.AddMousePosEvent((float)p.x, (float)p.y); return; } // no message says where it is until it moves
+    bool off = fabsf(p.x - io.MousePos.x) > 2 || fabsf(p.y - io.MousePos.y) > 2; if (!off && !s_direct) moved = now;
+    auto direct = [] { s_direct = true; put("! overlay: mouse messages don't arrive, reading the mouse directly"); }; if (!s_direct && off && now - moved > 200) direct();
+    if (s_direct) io.AddMousePosEvent((float)p.x, (float)p.y);
+    static const int K[3] = { VK_LBUTTON, VK_RBUTTON, VK_MBUTTON }; bool swap = GetSystemMetrics(SM_SWAPBUTTON);
+    for (int b = 0; b < 3; b++) {
+        bool down = GetAsyncKeyState(K[swap && b < 2 ? 1 - b : b]) & 0x8000;
+        if (!down) ready[b] = true;
+        if (down == io.MouseDown[b] || !ready[b]) { wrong[b] = now; had[b] = s_mouse_msgs; continue; }
+        if (!s_direct && now - wrong[b] > 60 && had[b] == s_mouse_msgs) direct(); // not one message since it was pressed
+        if (s_direct || now - wrong[b] > 150) { io.AddMouseButtonEvent(b, down); if (!s_direct) put("! overlay: mouse button %d was stuck %s", b, down ? "up" : "down"); wrong[b] = now; }
+    }
+}
 static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 {
     if (msg == WM_DROPFILES) { // files or folders dropped on the game window
@@ -123,9 +180,10 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
     }
     bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
     if (s_capture_key && down) { if (wp != VK_ESCAPE) { g_set.toggle_key = (int)wp; settings_save(); } s_capture_key = false; return 0; }
-    if (down && (int)wp == g_set.toggle_key && !(lp & 0x40000000)) { toggle(); return 0; }
-    if (s_visible && s_init) {
-        ImGui_ImplWin32_WndProcHandler(h, msg, wp, lp);
+    if (down && (int)wp == g_set.toggle_key && !(lp & 0x40000000)) { if (s_visible && s_away) show(true); else toggle(); return 0; } // the only key there is, so it also highlights the window
+    if (s_visible && !s_away && s_init) {
+        if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) InterlockedIncrement(&s_mouse_msgs);
+        { std::lock_guard<std::recursive_mutex> lk(s_in); ImGui_ImplWin32_WndProcHandler(h, msg, wp, lp); }
         bool mouse = msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST, key = msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_CHAR; ImGuiIO &io = ImGui::GetIO();
         if (g_set.block_input ? mouse || key : (mouse && io.WantCaptureMouse) || (key && io.WantTextInput)) return 0;
     }
@@ -772,19 +830,32 @@ static void draw_settings()
     if (section("Controls")) {
         ImGui::AlignTextToFramePadding(); ImGui::Text("Open/close key"); ImGui::SameLine();
         if (ImGui::Button(s_capture_key ? "Press a key... (Esc cancels)###key" : (key_name(g_set.toggle_key) + "###key").c_str())) s_capture_key = true;
-        save |= check("Controller shortcut", &g_set.pad_toggle); tip("Press these controller buttons together to open or close Cipher.\nWhile it's open: D-pad or left stick to move, A to press, B to go back,\nL1 and R1 to change tabs."); ImGui::SameLine(0, gap);
-        if (s_pad_capture) {
-            if (s_pad_capture == 2) ImGui::TextColored(C_INFO, "%s (let go to save)", pad_combo_name(s_pad_held).c_str()); else ImGui::TextColored(C_INFO, "Hold the buttons you want, then let go");
-            ImGui::SameLine(0, gap); if (ImGui::Button("Cancel")) { s_pad_capture = 0; s_pad_held = 0; }
-        } else {
-            ImGui::TextDisabled("%s", pad_combo_name(g_set.pad_combo).c_str()); ImGui::SameLine(0, gap);
-            if (ImGui::Button("Change##pad")) { s_pad_held = 0; s_pad_msg.clear(); s_pad_capture = 3; }
-            tip("Then hold two or more buttons on the controller together and let go.");
-            if (g_set.pad_combo != 0x30) { ImGui::SameLine(); if (ImGui::Button("Default##pad")) { g_set.pad_combo = 0x30; save = true; s_pad_msg.clear(); } tip("Back + Start"); }
-            if (!s_pad_msg.empty()) { ImGui::SameLine(0, gap); ImGui::TextDisabled("%s", s_pad_msg.c_str()); }
+        tip("Opens and closes Cipher. Click in the game to go back to it while this window stays open,\nthen press the key to use this window again.");
+        save |= check("Controller shortcut", &g_set.pad_toggle); tip("Press these controller buttons together to open or close Cipher.\nWhile it's open: D-pad or left stick to move, A to press, B to go back,\nL1 and R1 to change tabs.");
+        const float col = 210 * s_scale, wide = std::max(ImGui::CalcTextSize(pad_combo_name(g_set.pad_combo).c_str()).x, ImGui::CalcTextSize(pad_combo_name(g_set.pad_back).c_str()).x); ImGui::SameLine(col); // both rows in the same columns
+        auto shortcut = [&](int which, int &combo, int standard, const char *about) {
+            ImGui::PushID(which);
+            if (s_pad_capture && s_pad_which == which) {
+                if (s_pad_capture == 2) ImGui::TextColored(C_INFO, "%s (let go to save)", pad_combo_name(s_pad_held).c_str()); else ImGui::TextColored(C_INFO, "Hold the buttons you want, then let go");
+                ImGui::SameLine(0, gap); if (ImGui::Button("Cancel")) { s_pad_capture = 0; s_pad_held = 0; }
+            } else {
+                ImGui::TextDisabled("%s", pad_combo_name(combo).c_str()); tip(about); ImGui::SameLine(col + wide + gap);
+                if (ImGui::Button("Change")) { s_pad_held = 0; s_pad_msg.clear(); s_pad_which = which; s_pad_capture = 3; }
+                tip("Then hold two or more buttons on the controller together and let go.");
+                if (combo != standard) {
+                    ImGui::SameLine(); if (ImGui::Button("Default")) { int other = which ? g_set.pad_combo : g_set.pad_back; if ((standard & other) == other || (standard & other) == standard) { s_pad_which = which; s_pad_msg = "Too close to the other shortcut."; } else { combo = standard; save = true; s_pad_msg.clear(); } }
+                    tip(pad_combo_name(standard).c_str());
+                }
+                if (!s_pad_msg.empty() && s_pad_which == which) { ImGui::SameLine(0, gap); ImGui::TextDisabled("%s", s_pad_msg.c_str()); }
+            }
+            ImGui::PopID();
+        };
+        shortcut(0, g_set.pad_combo, 0x30, "Opens and closes Cipher.");
+        if (g_set.pad_toggle) {
+            const char *about = "While Cipher is open: goes back to the game without closing this window,\nand from the game back to this window.";
+            const float in = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x; ImGui::Indent(in); ImGui::AlignTextToFramePadding(); ImGui::Text("Switch to game and back"); tip(about); ImGui::SameLine(col); shortcut(1, g_set.pad_back, 0xc0, about); ImGui::Unindent(in);
         }
-        save |= check("Block game input while open", &g_set.block_input); tip("While this window is open, keyboard, mouse and controller\nreach only Cipher, not the game.");
-        save |= check("Controller always controls the game", &g_set.pad_game); tip("The controller keeps working in the game while this window is open,\nand doesn't move around in it. Goes before the blocking above.");
+        save |= check("Block game input while using Cipher", &g_set.block_input); tip("While this window is highlighted, keyboard, mouse and controller\nreach only Cipher, not the game.");
     }
     if (section("Behaviour")) {
         save |= check("Enable new mods automatically", &g_set.new_mods_enabled);
@@ -826,6 +897,10 @@ static void draw_ui()
     ImGui::SetNextWindowSizeConstraints(ImVec2(520 * s_scale, 380 * s_scale), ImVec2(FLT_MAX, FLT_MAX));
     if (ImGui::Begin("Cipher " CIPHER_VERSION "###cipher", &s_visible, ImGuiWindowFlags_NoCollapse)) { s_win_pos = ImGui::GetWindowPos(); s_win_size = ImGui::GetWindowSize(); }
     if (ImGui::BeginTabBar("tabs")) {
+        std::string open = key_name(g_set.toggle_key), t; if (g_set.pad_toggle && s_pads) open += " or " + pad_combo_name(g_set.pad_back); // how to change between the game and this window, at the end of the row of tabs
+        if (s_away) t = open + ": use this window"; else if (g_set.pad_toggle && s_pads) t = pad_combo_name(g_set.pad_back) + ": back to the game";
+        ImRect r = ImGui::GetCurrentTabBar()->BarRect; float w = ImGui::CalcTextSize(t.c_str()).x;
+        if (r.GetWidth() > w + 260 * s_scale) ImGui::GetWindowDrawList()->AddText(ImVec2(r.Max.x - w - 6 * s_scale, r.Min.y + ImGui::GetStyle().FramePadding.y), ImGui::GetColorU32(s_away ? C_INFO : ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)), t.c_str());
         static const struct { const char *name; void (*draw)(); } TABS[] = { { "Mods", draw_mods }, { "Tweaks", draw_tweaks }, { "Settings", draw_settings } };
         static int at, go = -1; ImGuiContext &g = *ImGui::GetCurrentContext(); const int n = IM_ARRAYSIZE(TABS); // L1 and R1 on the controller go to the next one
         if ((ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NavEnableGamepad) && !g.NavWindowingTarget && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !g.ActiveId) {
@@ -889,13 +964,28 @@ static void render(IDXGISwapChain *sc)
     static thread_local bool inside; if (inside || s_failed) return;
     if (!s_init && !init(sc)) return;
     DXGI_SWAP_CHAIN_DESC d; if (FAILED(sc->GetDesc(&d)) || d.OutputWindow != g_game_hwnd) return;
+    { static DWORD at, n; DWORD now = GetTickCount(); n++; if (now - at >= 1000) { s_fps = at ? n * 1000 / (now - at) : 0; at = now; n = 0; } }
     inside = true; pad_poll(); live_frame(s_dev, s_ctx); hold_picture(sc);
     if (s_visible || GetTickCount() < s_toast_until) {
         if (d.BufferDesc.Height && d.BufferDesc.Height != s_bh) { s_bh = d.BufferDesc.Height; s_restyle = true; }
         if (s_restyle) { s_restyle = false; ImGui_ImplDX11_InvalidateDeviceObjects(); apply_look(); }
-        if (g_set.pad_game || s_pad_capture) ImGui::GetIO().ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad; else ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
-        ImGui_ImplDX11_NewFrame(); ImGui_ImplWin32_NewFrame(); ImGui::NewFrame(); draw_ui();
-        if (!s_visible && g_ui_open) { g_ui_open = false; ImGui::GetIO().MouseDrawCursor = false; } // closed with X
+        { int &f = ImGui::GetIO().ConfigFlags; if (s_pad_capture || s_away) f &= ~ImGuiConfigFlags_NavEnableGamepad; else f |= ImGuiConfigFlags_NavEnableGamepad; if (s_away) f |= ImGuiConfigFlags_NoMouse; else f &= ~ImGuiConfigFlags_NoMouse; }
+        ImGui_ImplDX11_NewFrame();
+        {
+            std::lock_guard<std::recursive_mutex> lk(s_in); ImGuiIO &io = ImGui::GetIO(); ImGuiContext &g = *ImGui::GetCurrentContext(); bool opened = s_opened; s_opened = false;
+            if (opened) { // nothing from the last time is left
+                io.ClearEventsQueue(); io.ClearInputKeys(); io.ClearInputMouse();
+                put("overlay: opened, %lu frames per second, %d controller(s), window %s, messages go to %s first", s_fps, s_pads, GetForegroundWindow() == g_game_hwnd ? "in front" : "not in front", (WNDPROC)GetWindowLongPtrW(g_game_hwnd, GWLP_WNDPROC) == wndproc ? "Cipher" : "another mod");
+            }
+            ImGui_ImplWin32_NewFrame(); io.DeltaTime = !(io.DeltaTime > .00001f) ? .00001f : std::min(io.DeltaTime, .5f); // the clock can jump, and must not take the window with it
+            pad_feed(); if (s_visible && !s_away) mouse_check(opened);
+            bool late = g.InputEventsQueue.Size > 60; if (late) { static bool said; if (!said) { said = true; put("overlay: input came in faster than it was used, catching up"); } }
+            io.ConfigInputTrickleEventQueue = !late; ImGui::NewFrame(); if (s_visible && !s_away && (opened || !g.NavWindow)) ImGui::SetNextWindowFocus();
+            if (s_leaving) { s_leaving = false; if (s_away) { ImGui::ClosePopupsExceptModals(); ImGui::ClearActiveID(); ImGui::FocusWindow(nullptr); } }
+        }
+        draw_ui();
+        if (s_visible && !s_away && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem | ImGuiHoveredFlags_AllowWhenBlockedByPopup)) leave();
+        if (!s_visible && g_ui_open) { g_ui_open = s_away = false; ImGui::GetIO().MouseDrawCursor = false; } // closed with X
         ImGui::Render(); ID3D11Texture2D *bb = nullptr; ID3D11RenderTargetView *rt = nullptr;
         if (SUCCEEDED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&bb)) && make_target(bb, &rt)) {
             ID3D11RenderTargetView *old[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {}; ID3D11DepthStencilView *ds = nullptr; s_ctx->OMGetRenderTargets(8, old, &ds);
