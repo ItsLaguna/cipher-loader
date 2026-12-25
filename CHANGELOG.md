@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.10.0
+
+The first public release.
+
 ## 0.9.17
 
 - **New:** text boxes, dropdowns and colour fields can have their own colour too (Settings, Appearance, **Custom field colour**).
@@ -43,7 +47,7 @@ Most changes no longer need a restart, and there is a new Tweaks tab.
 
 ## 0.7.4
 
-The first public release of Cipher, a runtime mod loader for METAL GEAR SOLID V: THE PHANTOM PAIN. Your `.mgsv` mods stay as they are, and the game gets their files while it runs, with no unpacking or repacking.
+The first version on GitHub of Cipher, a runtime mod loader for METAL GEAR SOLID V: THE PHANTOM PAIN. Your `.mgsv` mods stay as they are, and the game gets their files while it runs, with no unpacking or repacking.
 
 - Works with IHHook, Infinite Heaven and Zeta. Mods can also be turned on and off from Zeta's menu.
 - Textures change right away while you play.

@@ -1,6 +1,6 @@
 # Cipher documentation
 
-This document covers Cipher 0.9.17.
+This document covers Cipher 0.10.0.
 
 - [Overview](#overview)
 - [Folders and files](#folders-and-files)
