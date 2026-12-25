@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.9.15"
+#define CIPHER_VERSION "0.9.16"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -34,6 +34,8 @@ struct Settings {
     float opacity = 0.94f, rounding = 6.0f;
     bool custom_accent = false;
     float accent[4] = { 0.26f, 0.59f, 0.98f, 1.0f };
+    bool custom_part[3] = {}; // colours of their own for: tick boxes, sliders, background
+    float part[3][3] = { { 0.26f, 0.59f, 0.98f }, { 0.26f, 0.59f, 0.98f }, { 0.06f, 0.06f, 0.06f } };
     int toggle_key = VK_F9;
     bool pad_game = false;         // the controller keeps working in the game while the window is open
     bool live_models = true;       // load the character again when its packs change

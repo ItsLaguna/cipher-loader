@@ -1,6 +1,6 @@
 # Cipher documentation
 
-This document covers Cipher 0.9.15.
+This document covers Cipher 0.9.16.
 
 - [Overview](#overview)
 - [Folders and files](#folders-and-files)
@@ -226,6 +226,7 @@ A mod that doesn't say where it comes from can't be checked until you set its pa
 | --- | --- | --- |
 | Updates | Check for updates when the game starts | See [Updates](#updates) |
 | Appearance | Theme, Font, Size, Background opacity, Corner rounding, Custom accent colour | How the window looks |
+| Appearance | Custom tick box colour, Custom slider colour, Custom background colour | A colour of their own, each separate from the others. The first two go before the accent colour. The text goes by the theme, so choose the Light theme for a light background |
 | Controls | Open/close key | F9 by default. Press the button, then a key |
 | Controls | Controller shortcut | Press Change, hold two or more buttons, then let go |
 | Controls | Block game input while open | Keyboard, mouse and controller reach only Cipher |

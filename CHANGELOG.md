@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.9.16
+
+- **New:** tick boxes, sliders and the background can each have their own colour, in Settings, Appearance.
+
 ## 0.9.15
 
 Most changes no longer need a restart, and there is a new Tweaks tab.

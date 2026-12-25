@@ -134,6 +134,14 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
 
 // ---- appearance ----
 static ImVec4 C_OK, C_INFO, C_WARN, C_BAD;
+static ImVec4 part(int i, float alpha) { float *c = g_set.part[i]; return ImVec4(c[0], c[1], c[2], alpha); }
+// Tick boxes and sliders have the same background as every other field, so theirs is set only while they are drawn.
+struct Tint {
+    bool on; Tint(int i) : on(g_set.custom_part[i]) { if (!on) return; ImGui::PushStyleColor(ImGuiCol_FrameBg, part(i, .28f)); ImGui::PushStyleColor(ImGuiCol_FrameBgHovered, part(i, .45f)); ImGui::PushStyleColor(ImGuiCol_FrameBgActive, part(i, .6f)); }
+    ~Tint() { if (on) ImGui::PopStyleColor(3); }
+};
+static bool check(const char *label, bool *v) { Tint t(0); return ImGui::Checkbox(label, v); }
+static bool slider(const char *label, float *v, float lo, float hi, const char *fmt) { Tint t(1); return ImGui::SliderFloat(label, v, lo, hi, fmt); }
 static void apply_look()
 {
     float base = std::min(2.5f, std::max(0.85f, s_bh / 1440.0f)); s_scale = base * g_set.ui_scale; // 1.0 at 1440p
@@ -155,6 +163,9 @@ static void apply_look()
         o[ImGuiCol_Tab] = c(.86f, .6f); o[ImGuiCol_TabHovered] = c(.80f); o[ImGuiCol_TabSelected] = c(1, .75f); o[ImGuiCol_TabSelectedOverline] = c(1); o[ImGuiCol_SeparatorHovered] = c(.78f); o[ImGuiCol_SeparatorActive] = c(1);
         o[ImGuiCol_ResizeGrip] = c(.20f); o[ImGuiCol_ResizeGripHovered] = c(.67f); o[ImGuiCol_ResizeGripActive] = c(.95f); o[ImGuiCol_TextSelectedBg] = c(.35f); o[ImGuiCol_TextLink] = c(1);
     }
+    if (g_set.custom_part[0]) st.Colors[ImGuiCol_CheckMark] = part(0, 1);
+    if (g_set.custom_part[1]) { st.Colors[ImGuiCol_SliderGrab] = part(1, .85f); st.Colors[ImGuiCol_SliderGrabActive] = part(1, 1); }
+    if (g_set.custom_part[2]) { st.Colors[ImGuiCol_WindowBg] = part(2, 1); st.Colors[ImGuiCol_PopupBg] = part(2, .96f); st.Colors[ImGuiCol_TextDisabled] = st.Colors[ImGuiCol_Text]; st.Colors[ImGuiCol_TextDisabled].w = .6f; }
     st.Colors[ImGuiCol_WindowBg].w = g_set.opacity; st.Colors[ImGuiCol_ModalWindowDimBg].w = 0; /* dialogs dim only Cipher's window */ st.WindowRounding = g_set.rounding; st.ChildRounding = st.FrameRounding = st.GrabRounding = st.PopupRounding = st.TabRounding = g_set.rounding * .5f;
     st.WindowPadding = ImVec2(12, 12); st.FramePadding = ImVec2(8, 4); st.ItemSpacing = ImVec2(9, 7); st.CellPadding = ImVec2(6, 4); st.ItemInnerSpacing = ImVec2(8, 4); st.ScrollbarSize = 13; st.ScaleAllSizes(s_scale);
     st.MouseCursorScale = std::max(1.0f, s_scale); // ImGui rounds this down, which hides the pointer below 1440p
@@ -469,7 +480,7 @@ static void draw_list()
             float x0 = ImGui::GetCursorScreenPos().x + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x, sp = ImGui::GetStyle().ItemSpacing.x, need = ImGui::GetFrameHeight() + sp + ImGui::CalcTextSize(name.c_str()).x; for (auto &t : tags) need += sp + ImGui::CalcTextSize(t.text.c_str()).x;
             bool two = !tags.empty() && need > ImGui::GetContentRegionAvail().x; float row = ImGui::GetFrameHeight() + (two ? ImGui::GetTextLineHeight() + 4 * s_scale : 0); // the tags go below the name when they don't fit beside it
             if (m.broken) ImGui::BeginDisabled();
-            bool on = m.enabled && !m.broken; if (ImGui::Checkbox("##on", &on)) { mods_enable(m, on); changed = true; }
+            bool on = m.enabled && !m.broken; if (check("##on", &on)) { mods_enable(m, on); changed = true; }
             if (m.broken) ImGui::EndDisabled();
             ImGui::SameLine(); ImGui::AlignTextToFramePadding();
             if (ImGui::Selectable((name + "##" + m.id).c_str(), s_sel == m.id || (s_picked.size() > 1 && s_picked.count(m.id)), ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0, row))) pick(m.id);
@@ -630,7 +641,7 @@ static bool section(const char *name) // collapsible, open by default, remembere
 }
 static bool draw_updates()
 {
-    const float gap = 14 * s_scale; bool save = ImGui::Checkbox("Check for updates when the game starts", &g_set.update_check);
+    const float gap = 14 * s_scale; bool save = check("Check for updates when the game starts", &g_set.update_check);
     tip("Looks for a new version of Cipher on GitHub, and of your mods on Nexus Mods.\nOnly the numbers of the mods' pages are sent, no account is needed.\nNothing is downloaded until you choose to update.");
     UpdateState u = updates_state(); auto have = versions(); bool busy = u.state == UP_BUSY; const UpdateItem &c = u.cipher; if (u.state == UP_DONE && c.st != IT_NEWER && c.st != IT_INSTALLED && !new_mods(u, have, nullptr)) u.msg = "Up to date."; // the rest is ignored
     ImGui::BeginDisabled(busy);
@@ -720,22 +731,33 @@ static void draw_settings()
         static const char *themes[] = { "Dark", "Light", "Classic" }, *fonts[] = { "System (Segoe UI / Arial)", "Roboto", "Pixel (ImGui default)" };
         if (ImGui::Combo("Theme", &g_set.theme, themes, 3)) look = save = true;
         if (ImGui::Combo("Font", &g_set.font, fonts, 3)) look = save = true;
-        ImGui::SliderFloat("Size", &g_set.ui_scale, .6f, 2, "%.2fx"); if (ImGui::IsItemDeactivatedAfterEdit()) look = save = true;
-        if (ImGui::SliderFloat("Background opacity", &g_set.opacity, .3f, 1, "%.2f")) look = true;
+        slider("Size", &g_set.ui_scale, .6f, 2, "%.2fx"); if (ImGui::IsItemDeactivatedAfterEdit()) look = save = true;
+        if (slider("Background opacity", &g_set.opacity, .3f, 1, "%.2f")) look = true;
         save |= ImGui::IsItemDeactivatedAfterEdit();
-        if (ImGui::SliderFloat("Corner rounding", &g_set.rounding, 0, 12, "%.0f")) look = true;
+        if (slider("Corner rounding", &g_set.rounding, 0, 12, "%.0f")) look = true;
         save |= ImGui::IsItemDeactivatedAfterEdit();
-        if (ImGui::Checkbox("Custom accent colour", &g_set.custom_accent)) look = save = true;
+        if (check("Custom accent colour", &g_set.custom_accent)) look = save = true;
         if (g_set.custom_accent) {
             if (ImGui::ColorEdit4("Accent", g_set.accent, ImGuiColorEditFlags_AlphaBar | ImGuiColorEditFlags_AlphaPreviewHalf | ImGuiColorEditFlags_DisplayRGB | ImGuiColorEditFlags_Uint8)) look = true;
             save |= ImGui::IsItemDeactivatedAfterEdit(); ImGui::TextDisabled("Right-click the fields for HSV or hex.");
+        }
+        static const struct { const char *name, *about; } PARTS[] = { { "Custom tick box colour", "Goes before the accent colour." }, { "Custom slider colour", "Goes before the accent colour." },
+            { "Custom background colour", "How see-through it is stays with Background opacity.\nThe text goes by the theme: for a light background, choose the Light theme." } };
+        for (int i = 0; i < 3; i++) {
+            ImGui::PushID(i); if (check(PARTS[i].name, &g_set.custom_part[i])) look = save = true;
+            tip(PARTS[i].about);
+            if (g_set.custom_part[i]) {
+                ImGui::SameLine(250 * s_scale); if (ImGui::ColorEdit3("##colour", g_set.part[i], ImGuiColorEditFlags_DisplayRGB | ImGuiColorEditFlags_Uint8)) look = true;
+                save |= ImGui::IsItemDeactivatedAfterEdit();
+            }
+            ImGui::PopID();
         }
         ImGui::PopItemWidth();
     }
     if (section("Controls")) {
         ImGui::AlignTextToFramePadding(); ImGui::Text("Open/close key"); ImGui::SameLine();
         if (ImGui::Button(s_capture_key ? "Press a key... (Esc cancels)###key" : (key_name(g_set.toggle_key) + "###key").c_str())) s_capture_key = true;
-        save |= ImGui::Checkbox("Controller shortcut", &g_set.pad_toggle); tip("Press these controller buttons together to open or close Cipher.\nWhile it's open: D-pad or left stick to move, A to press, B to go back,\nL1 and R1 to change tabs."); ImGui::SameLine(0, gap);
+        save |= check("Controller shortcut", &g_set.pad_toggle); tip("Press these controller buttons together to open or close Cipher.\nWhile it's open: D-pad or left stick to move, A to press, B to go back,\nL1 and R1 to change tabs."); ImGui::SameLine(0, gap);
         if (s_pad_capture) {
             if (s_pad_capture == 2) ImGui::TextColored(C_INFO, "%s (let go to save)", pad_combo_name(s_pad_held).c_str()); else ImGui::TextColored(C_INFO, "Hold the buttons you want, then let go");
             ImGui::SameLine(0, gap); if (ImGui::Button("Cancel")) { s_pad_capture = 0; s_pad_held = 0; }
@@ -746,21 +768,21 @@ static void draw_settings()
             if (g_set.pad_combo != 0x30) { ImGui::SameLine(); if (ImGui::Button("Default##pad")) { g_set.pad_combo = 0x30; save = true; s_pad_msg.clear(); } tip("Back + Start"); }
             if (!s_pad_msg.empty()) { ImGui::SameLine(0, gap); ImGui::TextDisabled("%s", s_pad_msg.c_str()); }
         }
-        save |= ImGui::Checkbox("Block game input while open", &g_set.block_input); tip("While this window is open, keyboard, mouse and controller\nreach only Cipher, not the game.");
-        save |= ImGui::Checkbox("Controller always controls the game", &g_set.pad_game); tip("The controller keeps working in the game while this window is open,\nand doesn't move around in it. Goes before the blocking above.");
+        save |= check("Block game input while open", &g_set.block_input); tip("While this window is open, keyboard, mouse and controller\nreach only Cipher, not the game.");
+        save |= check("Controller always controls the game", &g_set.pad_game); tip("The controller keeps working in the game while this window is open,\nand doesn't move around in it. Goes before the blocking above.");
     }
     if (section("Behaviour")) {
-        save |= ImGui::Checkbox("Enable new mods automatically", &g_set.new_mods_enabled);
-        save |= ImGui::Checkbox("Show startup popup", &g_set.toast);
-        if (g_set.toast) { ImGui::SameLine(0, gap); ImGui::SetNextItemWidth(160 * s_scale); ImGui::SliderFloat("##toastsec", &g_set.toast_seconds, 2, 20, "%.0f s"); save |= ImGui::IsItemDeactivatedAfterEdit(); }
-        save |= ImGui::Checkbox("Show recent activity", &g_set.show_activity); tip("Panel at the bottom of the Mods tab listing what Cipher just did.");
-        save |= ImGui::Checkbox("Detailed file logging (for troubleshooting)", &g_set.trace_log); tip("Writes every file the game asks for to cipher.log. Makes the log much bigger.");
+        save |= check("Enable new mods automatically", &g_set.new_mods_enabled);
+        save |= check("Show startup popup", &g_set.toast);
+        if (g_set.toast) { ImGui::SameLine(0, gap); ImGui::SetNextItemWidth(160 * s_scale); slider("##toastsec", &g_set.toast_seconds, 2, 20, "%.0f s"); save |= ImGui::IsItemDeactivatedAfterEdit(); }
+        save |= check("Show recent activity", &g_set.show_activity); tip("Panel at the bottom of the Mods tab listing what Cipher just did.");
+        save |= check("Detailed file logging (for troubleshooting)", &g_set.trace_log); tip("Writes every file the game asks for to cipher.log. Makes the log much bigger.");
     }
     if (section("Advanced")) {
-        save |= ImGui::Checkbox("Change your character's model right away (experimental)", &g_set.live_models); tip("Turning a mod for your outfit on or off loads your character again, as changing clothes does.\nIt disappears for a moment meanwhile. Off: it changes the next time you change outfit.");
+        save |= check("Change your character's model right away (experimental)", &g_set.live_models); tip("Turning a mod for your outfit on or off loads your character again, as changing clothes does.\nIt disappears for a moment meanwhile. Off: it changes the next time you change outfit.");
         if (!g_player_ok) note("Not available with this version of the game.");
-        save |= ImGui::Checkbox("Swap loaded textures right away (experimental)", &g_set.live_textures); tip("Off: textures change the next time the game loads them.\nTurn this off if the game crashes when you change mods.");
-        if (g_set.live_textures) { ImGui::Indent(); save |= ImGui::Checkbox("Hold the picture still while they load", &g_set.hide_swaps); tip("Most textures are swapped at once. Some have to be loaded again by the game, which takes\nabout half a second, and it would show boxes meanwhile. The game itself keeps running."); ImGui::Unindent(); }
+        save |= check("Swap loaded textures right away (experimental)", &g_set.live_textures); tip("Off: textures change the next time the game loads them.\nTurn this off if the game crashes when you change mods.");
+        if (g_set.live_textures) { ImGui::Indent(); save |= check("Hold the picture still while they load", &g_set.hide_swaps); tip("Most textures are swapped at once. Some have to be loaded again by the game, which takes\nabout half a second, and it would show boxes meanwhile. The game itself keeps running."); ImGui::Unindent(); }
         if (!g_live_ok) note("Not available with this version of the game, or another mod got there first.");
     }
     ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();

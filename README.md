@@ -33,7 +33,7 @@ Why name it "Cipher"? Besides the obvious nod to the game, [a cipher](https://di
 - **Zeta's menu:** the mods in Cipher show up in it, where they can be turned on and off and moved.
 - **Updates:** Cipher can update itself, and tells you when a mod has a new version on Nexus Mods. Both only when you ask for it.
 - **Controller support** in the window, with a shortcut you can change.
-- **Themes, fonts, size, opacity and accent colour**, a list of recent activity, and a button that restarts the game.
+- **Themes, fonts, size, opacity and your own colours**, a list of recent activity, and a button that restarts the game.
 
 ## Installing
 

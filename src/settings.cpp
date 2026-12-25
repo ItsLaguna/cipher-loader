@@ -22,6 +22,8 @@ void settings_load()
         else if (s == "ui_scale") g_set.ui_scale = fv; else if (s == "font") g_set.font = iv;
         else if (s == "opacity") g_set.opacity = fv; else if (s == "rounding") g_set.rounding = fv;
         else if (s == "custom_accent") g_set.custom_accent = iv != 0;
+        else if (s == "own_colours") { int a[3] = {}; sscanf(v, "%d %d %d", &a[0], &a[1], &a[2]); for (int i = 0; i < 3; i++) g_set.custom_part[i] = a[i] != 0; }
+        else if (s == "tick_colour" || s == "slider_colour" || s == "background_colour") { float *p = g_set.part[s[0] == 't' ? 0 : s[0] == 's' ? 1 : 2]; sscanf(v, "%f %f %f", &p[0], &p[1], &p[2]); }
         else if (s == "accent") sscanf(v, "%f %f %f %f", &g_set.accent[0], &g_set.accent[1], &g_set.accent[2], &g_set.accent[3]);
         else if (s == "toggle_key") g_set.toggle_key = iv; else if (s == "pad_game") g_set.pad_game = iv != 0; else if (s == "look") sscanf(v, "%d %d %d", &g_set.look[0], &g_set.look[1], &g_set.look[2]); else if (s == "look_camo") sscanf(v, "%d %d %d", &g_set.look_camo[0], &g_set.look_camo[1], &g_set.look_camo[2]); else if (s == "live_models") g_set.live_models = iv != 0; else if (s == "live_textures") g_set.live_textures = iv != 0; else if (s == "hide_swaps") g_set.hide_swaps = iv != 0; else if (s == "pad_toggle") g_set.pad_toggle = iv != 0;
         else if (s == "toast") g_set.toast = iv != 0; else if (s == "new_mods_enabled") g_set.new_mods_enabled = iv != 0;
@@ -42,6 +44,7 @@ void settings_load()
     if (!(g_set.feed_height >= 40 && g_set.feed_height <= 2000)) g_set.feed_height = 130;
     if (!(g_set.detail_width >= 200 && g_set.detail_width <= 4000)) g_set.detail_width = 340;
     for (float &c : g_set.accent) if (!(c >= 0 && c <= 1)) c = 1;
+    for (auto &p : g_set.part) for (float &c : p) if (!(c >= 0 && c <= 1)) c = 0;
 }
 void settings_save()
 {
@@ -52,6 +55,8 @@ void settings_save()
         g_set.toggle_key, g_set.pad_toggle, g_set.pad_game, g_set.live_textures, g_set.hide_swaps, g_set.toast, g_set.new_mods_enabled, g_set.show_activity, g_set.feed_height, g_set.detail_width);
     fprintf(f, "theme = %d\npad_combo = %d\nblock_input = %d\ntrace_log = %d\ntoast_seconds = %g\n", g_set.theme, g_set.pad_combo, g_set.block_input, g_set.trace_log, g_set.toast_seconds);
     fprintf(f, "update_check = %d\nlive_models = %d\n", g_set.update_check, g_set.live_models);
+    fprintf(f, "own_colours = %d %d %d\n", g_set.custom_part[0], g_set.custom_part[1], g_set.custom_part[2]);
+    static const char *const part[3] = { "tick", "slider", "background" }; for (int i = 0; i < 3; i++) fprintf(f, "%s_colour = %g %g %g\n", part[i], g_set.part[i][0], g_set.part[i][1], g_set.part[i][2]);
     fprintf(f, "look = %d %d %d\nlook_camo = %d %d %d\n", g_set.look[0], g_set.look[1], g_set.look[2], g_set.look_camo[0], g_set.look_camo[1], g_set.look_camo[2]);
     for (auto &o : g_set.ignored) fprintf(f, "ignore:%s = %s\n", o.first.c_str(), o.second.c_str());
     { std::lock_guard<std::mutex> lk(s_mtx); for (auto &o : s_pages) fprintf(f, "page:%s = %s\n", o.first.c_str(), o.second.c_str()); }
