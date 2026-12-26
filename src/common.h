@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.17.1"
+#define CIPHER_VERSION "0.18.6"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -43,16 +43,18 @@ struct Settings {
     float cam_far[2] = { 1, 1 }; // the camera's distance, times this. The same two
     bool hide_back = false, hide_hip = false, hide_quick = true; // the weapon there, while it isn't in use. hide_quick: without waiting until it is put away
     int look[4] = { -1, -1, -1, -1 }, look_camo[4] = { -1, -1, -1, -1 }; // the outfit to show on Snake, male and female soldiers, and on Quiet if you play as her. -1: the selected one
+    bool look_fx = true; // a look has the effects of its outfit and camo
     int skull = 1; bool hat = true; // Skull Face: 1 with a moving coat, 0 with a stiff one, because he did not load. With his hat
     int avatar = 0;                // who to play as. 0: the selected one, 1: the avatar, 2: Ocelot, 3: Quiet, 4: Snake. -1: the selected one again, but the game still has to be told
     std::string selected;          // who was selected before Cipher put somebody else there, for world.cpp
     bool acc_direct = true;        // Ocelot and Quiet are there when the Aerial Command Center loads. Turned off if the game ever hangs with it: they come in right after, then
-    bool gestures = false; std::string wheel[8] = { "Salute", "VenomSnake", "QuietThumbsUpGood", "Pointing", "Disappointed", "StandAttention", "GutsPose", "Ocelot" }; // from the top, clockwise
+    bool gestures = false; std::string wheel[8] = { "Salute", "VenomSnake", "QuietThumbsUpGood", "Pointing", "Disappointed", "StandAttention", "GutsPose", "Ocelot" }, neutral = "-"; // from the top, clockwise, and the one in the middle
     bool live_textures = true;     // swap textures the game has already loaded
     bool hide_swaps = true;        // hold the picture still while textures swap
     bool pad_toggle = true;        // a controller shortcut opens and closes the window
     int pad_combo = 0x30;          // its buttons, Back + Start
     int pad_back = 0xc0;           // switches between the game and the window while that stays open, L3 + R3
+    int tone = 1; float tone_volume = .5f; // the sound while a gesture is held: 0 none, 1 melody, 2 guitar, 3 bass
     int pad_wheel = 0x8040;        // opens the gesture wheel, L3 + Y
     bool block_input = true;       // the game gets no input while the window is open
     bool trace_log = false;        // every file the game opens goes in cipher.log
@@ -232,6 +234,9 @@ void extra_start(uint64_t (*hash)(const char *)); uint64_t extra_file(int id, in
 bool look_uses(uint64_t pack);                                  // is this the pack of a look that can lack attachment points?
 #define PACK_FATIGUES 0x5229fe7cc36ee2b2ull                      // the pack of an outfit that has them all
 void look_me(uint8_t *me);
+uint32_t look_me_index();                                       // which character is played, 99 if unknown
+int look_parts_worn(uint32_t i, int parts);                     // which outfit character i counts as wearing, if that one is selected. The same one if it has no look
+int look_camo_worn(uint32_t i, int parts, int camo);            // and which camo
 bool look_shown(uint32_t i);                                    // was this character loaded as something else than the selected outfit?
 int look_give_up(uint32_t i);                                   // its look did not load: back to the selected outfit. 0 if it had none, 2 or 3 if Skull Face is tried again, without the moving coat or the hat
 bool look_loaded(uint32_t i);                                   // are all of its packs in?
@@ -250,7 +255,24 @@ enum { GESTURES_READING, GESTURES_MGO, GESTURES_IH, GESTURES_NO_MGO, GESTURES_UN
 void gesture_start(uint64_t (*hash)(const char *)); int gesture_state();
 bool gesture_there(int i); int gesture_count(), gesture_find(const std::string &id); const char *gesture_name(int i), *gesture_id(int i), *gesture_pack_path();
 std::string gesture_clip(int i, int part);                       // part: 0 its start, 1 the pose, 2 its end
+uint8_t *gesture_more(uint64_t hash, const uint8_t *pack, size_t *size); // malloc'd, or null to leave it as it is
 const uint8_t *gesture_pack(uint64_t hash, size_t *size);        // null if this is not the pack they are in
+bool gesture_swap(std::vector<uint8_t> &clip, const std::vector<uint8_t> &mtar); // left and right
+// ---- blend.cpp: the movement between gestures ----
+void blend_start(uint8_t *base, void *(*hook)(uint8_t *, int, const void *));
+std::vector<uint8_t> blend_clip(const std::vector<std::vector<uint8_t>> &layout); // the animation to mix into
+void blend_source(const std::vector<uint8_t> &mtar), blend_prepare(), blend_begin(int g), blend_step(bool started); bool blend_ready(int g), blend_swapped(int g), gesture_dance(int g); uint64_t blend_name();
+void blend_input(float x, float y, int first, const int *slots, bool swapped); // the stick, the gesture that was chosen, and the 8 around it, -1 for none
+// ---- tone.cpp: the sounds of gestures ----
+void tone_set(bool down, float note), tone_off(); // note: in semitones
+// ---- pose.cpp: holding a gesture ----
+extern bool g_pose_ok;
+typedef void *(*HookBoth)(uint8_t *, int, const void *);
+extern volatile bool g_effect_ok;                               // looks can have the effects of their outfit
+void effect_start(uint8_t *base, HookBoth hook);
+void effect_frame(uint8_t *me);
+void pose_start(uint8_t *base, HookBoth hook);
+void pose_ask(int g), pose_want(int g, bool first), pose_end(); bool pose_asked(), pose_on(), pose_mixed(); int pose_first(); // ask: it is about to be played. on: it is held now, until pose_end
 
 // ---- voice.cpp: the voices of Ocelot and Quiet ----
 void voice_start(uint64_t (*hash)(const char *)); uint64_t voice_for(uint32_t type); const uint8_t *voice_pack(uint64_t hash, size_t *size);

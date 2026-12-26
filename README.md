@@ -27,7 +27,7 @@ Why name it "Cipher"? Besides the obvious nod to the game, [a cipher](https://di
 - **Changes apply while you play:** textures change on the spot, and your character's model is loaded again when a mod for it changes. Most other files change when you go to another area.
 - **Scripts without a restart:** with Infinite Heaven installed, its add-ons, Zeta mods, camera mods and staff mods can be turned on and off while you play. See [Scripts through Infinite Heaven](docs/cipher.md#scripts-through-infinite-heaven).
 - **Infinite Heaven's options in Cipher's window:** search, sliders, lists and tick boxes, with help on every option. Works with a controller too.
-- **Looks:** wear one outfit and show another. The one you selected keeps its stats. Skull Face and the hospital patient are in there too.
+- **Looks:** wear one outfit and show another, with the effects of the one you see or just for show. Skull Face and the hospital patient are in there too.
 - **Field of view, camera distance, time, weather and hidden weapons** in the Tweaks tab, without needing Infinite Heaven.
 - **No-clip camera:** leave your character and fly anywhere, through walls too.
 - **Metal Gear Online's gestures** on a wheel, and playing as your avatar, Ocelot or Quiet.
@@ -96,6 +96,7 @@ Cipher's code is its own. These people's work is credited because Cipher works t
 - **topher-au, TinManTex, Morbidslinky and ZipfsLaw:** SnakeBite and the `.mgsv` format, which made modding this game possible for everyone.
 - **TinManTex:** Infinite Heaven and IHHook. **caplag** keeps Infinite Heaven up to date. The two small files that ask the game for Ocelot's and Quiet's voices are adapted from Infinite Heaven's own.
 - **ZipfsLaw:** Zeta.
+- **Yazed0071:** V_Framework (MIT licence). Its public work showed where the game decides what an outfit does.
 - **Atvaark:** GzsTool and FtexTool, whose public work on the game's formats helped in checking Cipher's own readers.
 - **Morbidslinky:** More Animals and the Megalodon Swimsuit Revamp textures, used for testing.
 - **Holdfing:** DualShock4 NATIVE button icons, used to build and test live textures.

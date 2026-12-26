@@ -140,7 +140,7 @@ void player_pulse() // on the thread that draws: says so when the game stops upd
     if (gone && o != opens) put("status: %ld files opened meanwhile", (long)(o - opens)); 
     opens = o; was = s;
 }
-static void h_frame(uint8_t *me) { look_me(me); look(me); self(me); status(me); o_frame(me); }
+static void h_frame(uint8_t *me) { look_me(me); look(me); effect_frame(me); self(me); status(me); o_frame(me); }
 void player_start(uint8_t *base)
 {
     uint8_t *m = nullptr, *f = nullptr, *info = nullptr, *t; int32_t d; DWORD old, tmp; int a = scan_one(base, SIG_FRAME, sizeof SIG_FRAME, &m), b = scan_one(base, SIG_INFO, sizeof SIG_INFO, &info), ok = 0;

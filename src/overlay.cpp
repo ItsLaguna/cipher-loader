@@ -116,22 +116,49 @@ static XINPUT_GAMEPAD s_pad; static int s_pads; // all controllers taken togethe
 // it open, or the thumb would be missing for the stick. The game sees them being let go when it opens. A single button has to be held for a moment.
 // s_wheel: 0 closed, 1 Y is held, 2 open, 3 closed again but the stick is not back in the middle.
 static int s_wheel, s_wheel_at = -1; static bool s_wheel_hint; static DWORD s_wheel_since;
+// While a gesture is held: the left stick shows what is on the wheel in that direction, and goes back to the chosen one when it is
+// let go. Metal Gear Online has the left stick for it too, with four directions. B ends it, or A if B opens the wheel. R3 is for zooming.
+static DWORD s_pose_hint;
+static void pose_tone(float x, float y) // RT plays a note while the stick is pushed. Its direction is the note, eight of them all the way around, and LT is for the higher ones
+{
+    static const float NOTES[16] = { -12, -10, -8, -7, -5, -3, -1, 0, 0, 2, 4, 5, 7, 9, 11, 12 }; static int at; static DWORD last; const DWORD now = GetTickCount(); if (!g_set.tone) return;
+    const bool far1 = x * x + y * y >= .25f; if (far1) last = now;
+    if (far1) { float a = fmodf(atan2f(x, y) / 6.2831853f * 8 - .5f + 16, 8); float v = fmodf(12 - a, 8); const float mid = at + .5f; float d = fabsf(v - mid); if (d > 4) d = 8 - d; if (d > .58f) at = std::min(7, (int)v); } // from the bottom, against the clock. It holds on to a note a little
+    tone_set(s_pad.bRightTrigger > 60 && now - last < 100, NOTES[at + (s_pad.bLeftTrigger > 60 ? 8 : 0)]);
+}
+static void pose_poll(WORD all, bool busy)
+{
+    static bool on, still, swapped; static WORD was; static int at = -1, next = -1; static DWORD since, asked, ended; const DWORD now = GetTickCount(); const WORD down = all & ~was, wheel = (WORD)g_set.pad_wheel; was = all;
+    if (!pose_asked()) asked = 0; else if (!asked) asked = now | 1; else if (now - asked > 3000) { asked = 0; pose_ask(-1); world_gesture_stop(); g_pose_ok = false; put("! gestures: the one that was asked for was not found, they are not held any more"); } // or it would never end
+    const bool now_on = pose_on(); if (now_on != on) { on = now_on; still = swapped = false; at = next = -1; ended = 0; s_pose_hint = on ? now + 6000 : 0; if (!on) tone_off(); } if (!on) return;
+    if (!s_pads || !g_set.gestures || (!busy && !s_wheel && down & (wheel & XINPUT_GAMEPAD_B ? XINPUT_GAMEPAD_A : XINPUT_GAMEPAD_B))) pose_end(), ended = ended ? ended : now | 1;
+    if (ended && now - ended > 1000) { ended = now | 1; world_gesture_stop(); }
+    if (busy || ended || (s_visible && !s_away)) { tone_off(); if (pose_mixed()) { int none[8]; for (int &i : none) i = -1; blend_input(0, 0, pose_first(), none, swapped); } return; }
+    const float x = s_pad.sThumbLX / 32767.f, y = s_pad.sThumbLY / 32767.f, far2 = x * x + y * y; if (far2 < .09f) still = true; // it may still be pushed from walking
+    if (!s_wheel && down & XINPUT_GAMEPAD_LEFT_SHOULDER & ~wheel) swapped = !swapped;
+    pose_tone(still && !s_wheel ? x : 0, still && !s_wheel ? y : 0);
+    if (pose_mixed()) { int slot[8]; for (int i = 0; i < 8; i++) { slot[i] = gesture_find(g_set.wheel[i]); if (!gesture_there(slot[i])) slot[i] = -1; } blend_input(still ? x : 0, still ? y : 0, pose_first(), slot, swapped); return; }
+    if (!still) return;
+    int want = far2 > .3f ? (int)(atan2f(x, y) / 6.2831853f * 8 + 8.5f) % 8 : far2 < .16f ? -1 : at; if (want != next) { next = want; since = now; }
+    if (next == at || now - since < 50) return; // not on the way from one to the other
+    at = next; int g = at >= 0 ? gesture_find(g_set.wheel[at]) : -1; pose_want(gesture_there(g) ? g : pose_first(), false);
+}
 static void wheel_poll(WORD all, bool busy)
 {
     static DWORD played, length; DWORD now = GetTickCount(); const WORD Y = (WORD)g_set.pad_wheel, B = XINPUT_GAMEPAD_B; const bool one = !(Y & (Y - 1)); const float x = s_pad.sThumbRX / 32767.f, y = s_pad.sThumbRY / 32767.f, far2 = x * x + y * y;
     if (played && now - played > length) played = 0;
-    if (played && now - played > 700 && s_pad.sThumbLX * (float)s_pad.sThumbLX + s_pad.sThumbLY * (float)s_pad.sThumbLY > 20000.f * 20000) { played = 0; world_gesture_stop(); } // walking away ends it
+    if (played && !g_pose_ok && now - played > 700 && s_pad.sThumbLX * (float)s_pad.sThumbLX + s_pad.sThumbLY * (float)s_pad.sThumbLY > 20000.f * 20000) { played = 0; world_gesture_stop(); } // walking away ends it
     if (!g_set.gestures || busy || (s_visible && !s_away) || !s_pads) { s_wheel = 0; g_pad_wheel = false; return; }
     if (!s_wheel && all & Y && !one) world_wheel(); // so that it is known by then if it can open
     if (!s_wheel && all == Y) { s_wheel = 1; s_wheel_since = now; }
     if (s_wheel == 1) {
         world_wheel(); if (all != Y || now - s_wheel_since > 1000) { s_wheel = all & Y ? 4 : 0; return; } // 4: too late, or something else was pressed too
-        if ((!one || now - s_wheel_since >= 350) && world_state().can) { WorldState w = world_state(); s_wheel = 2; s_wheel_at = -1; s_wheel_hint = !w.gestures; g_pad_wheel = true; }
+        if ((!one || now - s_wheel_since >= 350) && (world_state().can || pose_on())) { WorldState w = world_state(); s_wheel = 2; s_wheel_at = -1; s_wheel_hint = !w.gestures && !pose_on(); g_pad_wheel = true; }
     } else if (s_wheel == 2) {
         world_wheel(); if (far2 > .3f) s_wheel_at = (int)(atan2f(x, y) / 6.2831853f * 8 + 8.5f) % 8; // from the top, clockwise
         if (all & B & ~Y) { s_wheel = 3; s_wheel_since = now; }
         else if (!(all & Y)) {
-            int g = s_wheel_at >= 0 && !s_wheel_hint ? gesture_find(g_set.wheel[s_wheel_at]) : -1; if (gesture_there(g)) { world_gesture(g); played = now; length = 4200; }
+            int g = s_wheel_hint ? -1 : gesture_find(s_wheel_at >= 0 ? g_set.wheel[s_wheel_at] : g_set.neutral); if (gesture_there(g)) { if (pose_on()) pose_want(g, true); else world_gesture(g); played = now; length = 4200; }
             s_wheel = 3; s_wheel_since = now;
         }
     } else if (s_wheel == 3) { if (!(all & (Y | B)) && (far2 < .06f || now - s_wheel_since > 600)) { s_wheel = 0; g_pad_wheel = false; } }
@@ -141,26 +168,40 @@ static void wheel_draw()
 {
     ImDrawList *d = ImGui::GetForegroundDrawList(); const ImVec2 size = ImGui::GetIO().DisplaySize, c(size.x / 2, size.y / 2); const float R = 215 * s_scale, r = 78 * s_scale, PI = 3.14159265f; const ImGuiStyle &st = ImGui::GetStyle();
     auto col = [&](int i, float a) { ImVec4 v = st.Colors[i]; v.w = a; return ImGui::ColorConvertFloat4ToU32(v); };
+    auto wrap = [](const char *t, float wide) { std::vector<std::string> lines; std::string line; for (const char *p = t; ; p++) { if (!*p || (*p == ' ' && ImGui::CalcTextSize((line + " " + std::string(p + 1, strcspn(p + 1, " "))).c_str()).x > wide)) { lines.push_back(line); line.clear(); if (!*p) break; } else line += *p; } return lines; };
     for (int i = 0; i < 8; i++) {
         const float gap = .018f, a = (i - 2.5f) * PI / 4 + gap, b = (i - 1.5f) * PI / 4 - gap, m = (i - 2) * PI / 4; bool on = i == s_wheel_at && !s_wheel_hint; int g = gesture_find(g_set.wheel[i]); bool there = gesture_there(g);
         d->PathClear(); d->PathArcTo(c, R, a, b, 24); d->PathArcTo(c, r, b, a, 12); d->PathFillConcave(col(on && there ? ImGuiCol_CheckMark : ImGuiCol_WindowBg, on && there ? .92f : .78f));
         const char *t = there ? gesture_name(g) : "-"; const float wide = 84 * s_scale; ImVec2 n = ImGui::CalcTextSize(t, nullptr, false, wide), at(c.x + cosf(m) * (R + r) * .515f, c.y + sinf(m) * (R + r) * .515f); // lines in the middle of their own part
-        std::vector<std::string> lines; { std::string line; for (const char *p = t; ; p++) { if (!*p || (*p == ' ' && ImGui::CalcTextSize((line + " " + std::string(p + 1, strcspn(p + 1, " "))).c_str()).x > wide)) { lines.push_back(line); line.clear(); if (!*p) break; } else line += *p; } }
+        const auto lines = wrap(t, wide);
         float ty = at.y - ImGui::GetTextLineHeight() * lines.size() / 2; (void)n;
         for (auto &l : lines) { ImVec2 s = ImGui::CalcTextSize(l.c_str()); ImVec2 p((float)(int)(at.x - s.x / 2), (float)(int)ty); d->AddText(p, on && there ? IM_COL32_WHITE : col(there ? ImGuiCol_Text : ImGuiCol_TextDisabled, s_wheel_hint ? .45f : 1), l.c_str()); ty += ImGui::GetTextLineHeight(); }
     }
-    auto middle = [&](const char *a, const char *b) { d->AddCircleFilled(c, r - 7 * s_scale, col(ImGuiCol_WindowBg, .78f), 48); float h = ImGui::GetTextLineHeight(); for (int i = 0; i < 2; i++) { const char *t = i ? b : a; ImVec2 s = ImGui::CalcTextSize(t); d->AddText(ImVec2((float)(int)(c.x - s.x / 2), (float)(int)(c.y - h + i * h)), col(i ? ImGuiCol_TextDisabled : ImGuiCol_Text, 1), t); } };
-    if (s_wheel_hint) middle("Not loaded yet", "next mission"); else middle("Gestures", "B: cancel");
+    const int rest = gesture_find(g_set.neutral); const bool there = gesture_there(rest) && !s_wheel_hint, on = there && s_wheel_at < 0; // Neutral, for letting go without the stick
+    d->AddCircleFilled(c, r - 7 * s_scale, col(on ? ImGuiCol_CheckMark : ImGuiCol_WindowBg, on ? .92f : .78f), 48);
+    auto lines = wrap(s_wheel_hint ? "Not loaded yet" : there ? gesture_name(rest) : "Gestures", 100 * s_scale); const size_t names = lines.size(); lines.push_back(s_wheel_hint ? "next mission" : "B: cancel");
+    float ty = c.y - ImGui::GetTextLineHeight() * lines.size() / 2; for (size_t i = 0; i < lines.size(); i++) { const ImVec2 s = ImGui::CalcTextSize(lines[i].c_str()); d->AddText(ImVec2((float)(int)(c.x - s.x / 2), (float)(int)ty), on ? IM_COL32_WHITE : col(i >= names ? ImGuiCol_TextDisabled : ImGuiCol_Text, 1), lines[i].c_str()); ty += ImGui::GetTextLineHeight(); }
 }
 static bool cam_hinted() { return g_cam_on && (int)(g_cam_hint - GetTickCount()) > 0 && !g_ui_open; }
+static bool pose_hinted() { return s_pose_hint && (int)(s_pose_hint - GetTickCount()) > 0 && pose_on() && !g_ui_open && s_wheel != 2; }
+static void bottom_text(const char *const *text, int n) // in a box
+{
+    ImDrawList *d = ImGui::GetForegroundDrawList(); const ImVec2 size = ImGui::GetIO().DisplaySize, pad(16 * s_scale, 11 * s_scale); const float line = ImGui::GetTextLineHeight(), gap = 7 * s_scale; float wide = 0; for (int i = 0; i < n; i++) wide = std::max(wide, ImGui::CalcTextSize(text[i]).x);
+    const ImVec2 s(wide, line * n + gap * (n - 1)), at((float)(int)((size.x - s.x) / 2), (float)(int)(size.y - s.y - 64 * s_scale)); ImVec4 b = ImGui::GetStyle().Colors[ImGuiCol_WindowBg]; b.w = .8f;
+    d->AddRectFilled(ImVec2(at.x - pad.x, at.y - pad.y), ImVec2(at.x + s.x + pad.x, at.y + s.y + pad.y), ImGui::ColorConvertFloat4ToU32(b), ImGui::GetStyle().WindowRounding);
+    for (int i = 0; i < n; i++) d->AddText(ImVec2((float)(int)((size.x - ImGui::CalcTextSize(text[i]).x) / 2), (float)(int)(at.y + i * (line + gap))), ImGui::GetColorU32(ImGuiCol_Text), text[i]);
+}
+static void pose_draw()
+{
+    const int w = g_set.pad_wheel; std::string one = "Left stick: other gestures"; if (pose_mixed() && !(w & XINPUT_GAMEPAD_LEFT_SHOULDER)) one += "    LB: mirror"; one += w & XINPUT_GAMEPAD_B ? "    A: stop" : "    B: stop";
+    const char *t[] = { one.c_str(), "RT with the left stick: play a note    LT: higher" }; bottom_text(t, g_set.tone ? 2 : 1);
+}
 static void cam_draw() // how the no-clip camera works, at the bottom
 {
-    ImDrawList *d = ImGui::GetForegroundDrawList(); const ImVec2 size = ImGui::GetIO().DisplaySize, pad(16 * s_scale, 11 * s_scale); char t[400]; const std::string key = key_name(g_set.cam_key);
+    char t[400]; const std::string key = key_name(g_set.cam_key);
     if (!g_cam_keys && s_pads) snprintf(t, sizeof t, "Left stick: fly    Right stick: look    RT / LT: up / down    LB / RB: slow / fast\nD-pad up / down: speed, now %.3g m/s    B: back to your character", g_set.cam_speed);
     else snprintf(t, sizeof t, "WASD: fly    Mouse: look    E / Q: up / down    Shift / Alt: fast / slow\nMouse wheel: speed, now %.3g m/s    %s: back to your character", g_set.cam_speed, key.c_str());
-    char *two = strchr(t, '\n'); *two++ = 0; const float line = ImGui::GetTextLineHeight(), gap = 7 * s_scale; ImVec2 s1 = ImGui::CalcTextSize(t), s2 = ImGui::CalcTextSize(two), s(std::max(s1.x, s2.x), line * 2 + gap), at((float)(int)((size.x - s.x) / 2), (float)(int)(size.y - s.y - 64 * s_scale)); ImVec4 b = ImGui::GetStyle().Colors[ImGuiCol_WindowBg]; b.w = .8f;
-    d->AddRectFilled(ImVec2(at.x - pad.x, at.y - pad.y), ImVec2(at.x + s.x + pad.x, at.y + s.y + pad.y), ImGui::ColorConvertFloat4ToU32(b), ImGui::GetStyle().WindowRounding); 
-    d->AddText(ImVec2((float)(int)((size.x - s1.x) / 2), at.y), ImGui::GetColorU32(ImGuiCol_Text), t); d->AddText(ImVec2((float)(int)((size.x - s2.x) / 2), (float)(int)(at.y + line + gap)), ImGui::GetColorU32(ImGuiCol_Text), two);
+    char *two = strchr(t, '\n'); *two++ = 0; const char *both[] = { t, two }; bottom_text(both, 2);
 }
 static void pad_poll() // the controller shortcut opens and closes the window
 {
@@ -194,7 +235,7 @@ static void pad_poll() // the controller shortcut opens and closes the window
     const bool combo3 = (all & g_set.pad_cam) == g_set.pad_cam; if (g_set.cam_fly && combo3 && !held3 && !release && (!s_visible || s_away)) { cam_toggle(false); release = true; }
     held = combo; held2 = combo2; held3 = combo3; if (!all) release = false;
     if (cam_poll(s_pad, release ? 0 : all)) release = all != 0;
-    wheel_poll(all, release || g_cam_on);
+    pose_poll(all, release || g_cam_on); wheel_poll(all, release || g_cam_on);
     if (release) s_pad = {}; // and do nothing in the window that just opened
     g_pad_hold = release; // the shortcut's own buttons don't reach the game
 }
@@ -1091,26 +1132,33 @@ static void draw_gestures(bool &save)
         ImGui::Spacing(); const float in = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x; ImGui::Indent(in);
         if (ImGui::BeginTable("wheel", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) {
             for (int c = 0; c < 2; c++) { ImGui::TableSetupColumn(c ? "b" : "a"); ImGui::TableSetupColumn(c ? "d" : "c", 0, 200 * s_scale); }
-            for (int k = 0; k < 8; k++) {
-                int i = k / 2 + (k & 1) * 4, g = gesture_find(g_set.wheel[i]); if (!(k & 1)) ImGui::TableNextRow();
-                ImGui::PushID(i); ImGui::TableNextColumn(); if (k & 1) { ImGui::Dummy(ImVec2(8 * s_scale, 0)); ImGui::SameLine(); } ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(AT[i]); ImGui::SameLine(0, 10 * s_scale); ImGui::Dummy(ImVec2(0, 0));
+            auto cell = [&](int id, const char *name, std::string &is, bool second, const char *about) {
+                const int g = gesture_find(is); if (!second) ImGui::TableNextRow();
+                ImGui::PushID(id); ImGui::TableNextColumn(); if (second) { ImGui::Dummy(ImVec2(8 * s_scale, 0)); ImGui::SameLine(); } ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(name); ImGui::SameLine(0, 10 * s_scale); ImGui::Dummy(ImVec2(0, 0));
                 ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1);
                 if (begin_combo("##g", g < 0 ? "(empty)" : gesture_name(g), ImGuiComboFlags_HeightLarge)) {
-                    if (ImGui::Selectable("(empty)", g < 0)) { g_set.wheel[i] = "-"; save = true; }
-                    for (int n = 0; n < gesture_count(); n++) if (gesture_there(n) && ImGui::Selectable(gesture_name(n), n == g)) { g_set.wheel[i] = gesture_id(n); save = true; }
+                    if (ImGui::Selectable("(empty)", g < 0)) { is = "-"; save = true; }
+                    for (int n = 0; n < gesture_count(); n++) if (gesture_there(n) && ImGui::Selectable(gesture_name(n), n == g)) { is = gesture_id(n); save = true; }
                     ImGui::EndCombo();
-                }
+                } else if (about) tip(about);
                 ImGui::PopID();
-            }
+            };
+            cell(8, "Neutral", g_set.neutral, false, "The one in the middle: open the wheel and let go without moving the stick.\nYou stay in it, and the left stick mixes it with the others.\nEmpty: letting go in the middle does nothing.");
+            for (int k = 0; k < 8; k++) { const int i = k / 2 + (k & 1) * 4; cell(i, AT[i], g_set.wheel[i], k & 1, nullptr); }
             ImGui::EndTable();
         }
         ImGui::Spacing(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Buttons"); ImGui::SameLine(110 * s_scale); const char *about = "Opens the wheel. One of them is enough to keep it open.";
         pad_shortcut(2, 0x8040, 110 * s_scale + ImGui::CalcTextSize(pad_combo_name(g_set.pad_wheel).c_str()).x + 16 * s_scale, about, save);
+        if (g_pose_ok) {
+            static const char *const TONE[] = { "None", "Melody", "Guitar", "Bass" }; ImGui::Spacing(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Sound"); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(130 * s_scale);
+            if (begin_combo("##tone", TONE[g_set.tone])) { for (int i = 0; i < 4; i++) if (ImGui::Selectable(TONE[i], i == g_set.tone)) { g_set.tone = i; save = true; } ImGui::EndCombo(); } tip("While you hold a gesture, RT plays a note and the left stick chooses it. LT is for the higher ones. Only you hear it.");
+            if (g_set.tone) { ImGui::SameLine(0, 12 * s_scale); ImGui::SetNextItemWidth(130 * s_scale); float v = g_set.tone_volume * 100; if (slider("##tonevol", &v, 0, 100, "Volume %.0f%%")) g_set.tone_volume = v / 100; save |= ImGui::IsItemDeactivatedAfterEdit(); }
+        }
         ImGui::Unindent(in);
     }
     ImGui::Spacing();
     if (!g_world_ok) note("Not available with this version of the game."); else if (from == GESTURES_READING) note("Reading Metal Gear Online's files..."); else if (from == GESTURES_NO_MGO) note("These come from Metal Gear Online, which isn't installed. Infinite Heaven has them too: with it in your list, even turned off, they work after a restart."); else if (from == GESTURES_UNKNOWN) note("They were not found in your copy of Metal Gear Online. Infinite Heaven has them too: with it in your list, even turned off, they work after a restart.");
-    else if (g_set.gestures) { WorldState w = world_state(); if (!w.gestures && w.how != WORLD_ONLINE) ImGui::TextColored(C_INFO, "Not loaded yet, they come with the next mission or area you go to."); else if (g_set.pad_wheel & (g_set.pad_wheel - 1)) note("Press %s, keep one of them held, choose with the right stick and let go. B cancels, and walking away ends a gesture.", pad_combo_name(g_set.pad_wheel).c_str()); else note("Hold %s, choose with the right stick and let go. B cancels, and walking away ends a gesture.", pad_combo_name(g_set.pad_wheel).c_str()); }
+    else if (g_set.gestures) { WorldState w = world_state(); if (!w.gestures && w.how != WORLD_ONLINE) ImGui::TextColored(C_INFO, "Not loaded yet, they come with the next mission or area you go to."); else if (g_set.pad_wheel & (g_set.pad_wheel - 1)) note("Press %s, keep one of them held, choose with the right stick and let go. B cancels. A gesture is held until you press B, and the left stick changes it.", pad_combo_name(g_set.pad_wheel).c_str()); else note("Hold %s, choose with the right stick and let go. B cancels. A gesture is held until you press B, and the left stick changes it.", pad_combo_name(g_set.pad_wheel).c_str()); }
 }
 static void draw_tweaks()
 {
@@ -1146,13 +1194,15 @@ static void draw_tweaks()
                 ImGui::TableNextColumn(); if (o == LOOK_SKULL) { if (check("Hat", &g_set.hat)) { save = true; g_look_note = nullptr; } tip("With his hat or without."); }
                 auto camos = look_camos(o); if (!camos.empty()) {
                     const char *cn = "Camo: automatic"; for (auto &k : camos) if (k.first == c) cn = k.second;
-                    ImGui::SetNextItemWidth(-1); bool open = begin_combo("##camo", cn, ImGuiComboFlags_HeightLarge); if (!open) tip("Only for show: hiding still goes by the camo you selected in the game.\nAutomatic: the one you wear if this outfit comes in it, otherwise Olive Drab.");
+                    ImGui::SetNextItemWidth(-1); bool open = begin_combo("##camo", cn, ImGuiComboFlags_HeightLarge); if (!open) tip("Hiding goes by this camo if Effects of the outfit is on.\nAutomatic: the one you wear if this outfit comes in it, otherwise Olive Drab.");
                     if (open) { if (ImGui::Selectable("Automatic", c < 0)) { c = -1; save = true; } for (auto &k : camos) if (ImGui::Selectable(k.second, k.first == c)) { c = k.first; save = true; } ImGui::EndCombo(); }
                 }
                 ImGui::PopID();
             }
             ImGui::EndTable();
         }
+        ImGui::Spacing(); ImGui::BeginDisabled(!g_effect_ok); if (check("Effects of the outfit", &g_set.look_fx)) save = true; ImGui::EndDisabled();
+        tip("On: a look counts as worn. Raiden is faster, the Battle Dress protects you, and hiding goes by the camo you see.\nOff: only for show, everything goes by the outfit you selected in the game.\nSkull Face has none of his own. Always off in online missions.");
         ImGui::EndDisabled(); ImGui::Spacing();
         if (!g_look_ok) note("Not available with this version of the game.");
         else if (const char *why = g_look_note) ImGui::TextColored(C_WARN, "%s", why);
@@ -1323,7 +1373,7 @@ static void render(IDXGISwapChain *sc)
     DXGI_SWAP_CHAIN_DESC d; if (FAILED(sc->GetDesc(&d)) || d.OutputWindow != g_game_hwnd) return;
     { static DWORD at, n; DWORD now = GetTickCount(); n++; if (now - at >= 1000) { s_fps = at ? n * 1000 / (now - at) : 0; at = now; n = 0; } }
     inside = true; pad_poll(); pad_hold(); live_frame(s_dev, s_ctx); hold_picture(sc);
-    if (s_visible || GetTickCount() < s_toast_until || s_wheel == 2 || cam_hinted()) {
+    if (s_visible || GetTickCount() < s_toast_until || s_wheel == 2 || cam_hinted() || pose_hinted()) {
         if (d.BufferDesc.Height && d.BufferDesc.Height != s_bh) { s_bh = d.BufferDesc.Height; s_restyle = true; }
         if (s_restyle) { s_restyle = false; ImGui_ImplDX11_InvalidateDeviceObjects(); apply_look(); }
         { int &f = ImGui::GetIO().ConfigFlags; if (s_pad_capture || s_away) f &= ~ImGuiConfigFlags_NavEnableGamepad; else f |= ImGuiConfigFlags_NavEnableGamepad; if (s_away) f |= ImGuiConfigFlags_NoMouse; else f &= ~ImGuiConfigFlags_NoMouse; }
@@ -1340,7 +1390,7 @@ static void render(IDXGISwapChain *sc)
             io.ConfigInputTrickleEventQueue = !late; ImGui::NewFrame(); if (s_visible && !s_away && (opened || !g.NavWindow)) ImGui::SetNextWindowFocus();
             if (s_leaving) { s_leaving = false; if (s_away) { ImGui::ClosePopupsExceptModals(); ImGui::ClearActiveID(); ImGui::FocusWindow(nullptr); } }
         }
-        draw_ui(); if (s_wheel == 2) wheel_draw(); if (cam_hinted()) cam_draw();
+        draw_ui(); if (s_wheel == 2) wheel_draw(); if (cam_hinted()) cam_draw(); else if (pose_hinted()) pose_draw();
         if (s_visible && !s_away && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem | ImGuiHoveredFlags_AllowWhenBlockedByPopup)) leave();
         if (!s_visible && g_ui_open) { g_ui_open = s_away = false; ImGui::GetIO().MouseDrawCursor = false; } // closed with X
         ImGui::Render(); ID3D11Texture2D *bb = nullptr; ID3D11RenderTargetView *rt = nullptr;

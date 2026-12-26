@@ -117,6 +117,20 @@ void look_mark(bool on)
 }
 bool look_waiting() { return g_look_waiting; }
 void look_me(uint8_t *me) { s_me = me; }
+uint32_t look_me_index() { uint32_t i; return s_me && get(s_me + 0x234, &i) ? i : 99; }
+// For what an outfit does (effect.cpp). Not online, and not for the looks that are characters: these have nothing of their own.
+static const Dress *worn(uint32_t i, int parts)
+{
+    uint32_t f; int k; if (!g_set.look_fx || !g_look_ok || i > 15 || !s_me || !get(s_me + 0x224, &f) || f >> 18 & 1 || (k = look_slot(i)) < 0) return nullptr;
+    const Dress &d = s_dress[k]; return d.set && d.parts == parts && d.as_type == d.type && d.as_parts < OCELOT ? &d : nullptr;
+}
+int look_parts_worn(uint32_t i, int parts) { const Dress *d = worn(i, parts); return d ? d->as_parts : parts; }
+int look_camo_worn(uint32_t i, int parts, int camo)
+{
+    const Dress *d = worn(i, parts); if (!d) return camo;
+    if (fatigues(d->as_parts) || swim(d->as_parts)) return d->camo == camo && camo_fits(d->as_camo, d->as_parts) ? d->as_camo : camo;
+    return d->as_parts == d->parts ? camo : OWN[d->as_parts];
+}
 static int type_now() // the character type of whoever is played, or -1
 {
     uint8_t *me = s_me, *vars, *t, r; uint32_t i; if (!me || !get(me + 0x80, &vars) || !get(me + 0x234, &i) || i > 15 || !vars || !get(vars + 0x40, &t) || !t || !get(t + i, &r)) return -1;

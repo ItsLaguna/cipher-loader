@@ -30,20 +30,21 @@ static int rank_of(const char *k, int d) {
     return i;
 }
 int fpk_rank(const char *name, int d) { return rank_of(name, d); }
-void fpk_name_sum(const char *name, uint32_t n, uint8_t *out) { // MD5, for names up to 1000 letters
-    static const uint8_t S[16] = { 7,12,17,22, 5,9,14,20, 4,11,16,23, 6,10,15,21 }; uint8_t m[1088] = {0}; uint32_t s[4] = { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476 };
-    if (n > 1000) n = 1000;
-    memcpy(m, name, n); m[n] = 0x80; uint32_t all = (n + 9 + 63) / 64 * 64, bits = n * 8; memcpy(m + all - 8, &bits, 4);
-    for (uint32_t at = 0; at < all; at += 64) {
-        uint32_t a = s[0], b = s[1], c = s[2], e = s[3];
+void md5_of(const uint8_t *d, size_t n, uint8_t *out) {
+    static const uint8_t S[16] = { 7,12,17,22, 5,9,14,20, 4,11,16,23, 6,10,15,21 }; uint32_t K[64], s[4] = { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476 };
+    for (int i = 0; i < 64; i++) K[i] = (uint32_t)floor(fabs(sin(i + 1.0)) * 4294967296.0);
+    uint8_t end[128] = {0}; size_t whole = n / 64 * 64, rest = n - whole, more = rest + 9 > 64 ? 128 : 64; uint64_t bits = (uint64_t)n * 8; memcpy(end, d + whole, rest); end[rest] = 0x80; memcpy(end + more - 8, &bits, 8);
+    for (size_t at = 0; at < whole + more; at += 64) {
+        const uint8_t *m = at < whole ? d + at : end + (at - whole); uint32_t a = s[0], b = s[1], c = s[2], e = s[3];
         for (uint32_t i = 0; i < 64; i++) {
             uint32_t f, g; if (i < 16) { f = (b & c) | (~b & e); g = i; } else if (i < 32) { f = (e & b) | (~e & c); g = (5 * i + 1) % 16; } else if (i < 48) { f = b ^ c ^ e; g = (3 * i + 5) % 16; } else { f = c ^ (b | ~e); g = (7 * i) % 16; }
-            f += a + (uint32_t)floor(fabs(sin(i + 1.0)) * 4294967296.0) + u32(m + at + g * 4); a = e; e = c; c = b; uint32_t r = S[i / 16 * 4 + i % 4]; b += f << r | f >> (32 - r);
+            f += a + K[i] + u32(m + g * 4); a = e; e = c; c = b; uint32_t r = S[i / 16 * 4 + i % 4]; b += f << r | f >> (32 - r);
         }
         s[0] += a; s[1] += b; s[2] += c; s[3] += e;
     }
     memcpy(out, s, 16);
 }
+void fpk_name_sum(const char *name, uint32_t n, uint8_t *out) { md5_of((const uint8_t *)name, n > 1000 ? 1000 : n, out); }
 static int cmp_a(const void *a, const void *b) { const Ent *x = a, *y = b; return x->rank != y->rank ? x->rank - y->rank : strcmp(x->key, y->key); }
 static int cmp_d(const void *a, const void *b) { const Ent *x = a, *y = b; return x->rank != y->rank ? x->rank - y->rank : strcmp(y->key, x->key); }
 

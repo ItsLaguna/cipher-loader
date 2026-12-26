@@ -180,7 +180,7 @@ if W.look and how=="ok" and W.state==1 and PI and PS then
   local function any(l) local t={} for _,n in ipairs(l) do local ok,x=pcall(function() return PS[n] end) if ok and x then t[#t+1]=x end end if #t==0 then return false end local ok,x=pcall(PI.OrCheckStatus,t) return ok and x end
   if any{"STAND","SQUAT"} and not any{"CRAWL","PARALLEL_MOVE","ON_HORSE","ON_VEHICLE","ON_HELICOPTER","BINOCLE","SUBJECT","CBOX","CBOX_EVADE","TRASH_BOX","CARRY","CURTAIN","CQC_CONTINUOUS","FALL","DEAD","NEAR_DEATH","CURE","UNCONSCIOUS"} then can=1 end
 end
-if W.play and can==1 then local t={"cipherGesture"} for i,p in ipairs(W.play) do t[i+1]={p,false,"","","",false} end Player.RequestToPlayDirectMotion(t) can=2 end
+if W.play and can==1 then local t={"cipherGesture"} for i,p in ipairs(W.play) do local h=W.hold==true and i==2 t[i+1]={p,h,"","","",h} end Player.RequestToPlayDirectMotion(t) can=2 end
 if W.stop and how=="ok" and W.state==1 then Player.RequestToStopDirectMotion() end
 -- The selected weapon can still be on the back. These say that it is in use: aiming, shooting, reloading, or the button to aim.
 local use=0
@@ -245,7 +245,7 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
         bool person = st.how == WORLD_OK && character_there(), fresh = now - ready_at < 3000; if (person) w += "player=true,"; // fresh: just loaded, a weapon may still come in
         if (person) { // a weapon that is hidden shows while it is used, and a moment longer, until it is put away
             std::string l; for (int i = 0; i < 2; i++) {
-                if (st.slot == i && (st.use & 63)) held[i] = now;
+                if (st.slot == i && (st.use & (pose_on() ? 31 : 63))) held[i] = now; // not for the button alone while a gesture is held
                 int show = !hide[i] || (held[i] && now - held[i] < (g_set.hide_quick ? 1 : 330)); // that long it takes to get it on the back // seen: what it was told last, -1 for nothing yet
                 if (show == 1 && seen[i] == -1 && !hide[i]) seen[i] = 1;
                 if (show != seen[i] || (hide[i] && now - shown[i] > (fresh ? 100 : 1000))) { snprintf(b, sizeof b, "{%d,%s},", i, show ? "true" : "false"); l += b; seen[i] = show; shown[i] = now; } // again now and then: another weapon may be there
@@ -259,13 +259,14 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
     {
         std::lock_guard<std::mutex> lk(s_mtx); if (s_play >= 0 && now - s_play_at > 500) s_play = -1;
         if (s_play >= 0 || s_stop || now - s_wheel < 1000) { snprintf(b, sizeof b, "look=true,state=%d,", player_state()); w += b; }
-        if (s_play >= 0) { w += "play={"; for (int i = 0; i < 3; i++) w += "\"" + gesture_clip(s_play, i) + "\","; w += "},"; asked_play = true; }
+        if (s_play >= 0) { w += "play={"; for (int i = 0; i < 3; i++) w += "\"" + gesture_clip(s_play, i) + "\","; w += g_pose_ok ? "},hold=true," : "},"; asked_play = true; if (g_pose_ok) pose_ask(s_play); }
         if (s_stop) { w += "stop=true,"; s_stop = false; }
     }
     static int avatar_was; if (g_set.avatar != avatar_was) { avatar_was = g_set.avatar; avatar_n = 0; }
     static bool who; look_unlock(g_set.avatar != 0); if (g_set.avatar || who) { who = true; w += "who=" + std::to_string(g_set.avatar) + (g_set.acc_direct ? ",direct=true" : "") + sel_text() + ","; }
     if (int a = g_set.avatar) if (a < 0 || !avatar_n || (avatar_n < 5 && now - avatar_at > 5000)) { snprintf(b, sizeof b, "avatar=%d,state=%d,%s", a, player_state(), player_settled() ? "calm=true," : ""); w += b; } // not over and over, should the game keep changing it back
     std::string say; bool ok = run(L, call, "local W={" + w + "}" + PACKS + SCRIPT, &say);
+    if (asked_play && (!ok || say == "?")) pose_ask(-1);
     if (!ok) { if (bad++ < 5) put("! world: %s", say.c_str()); if (bad == 50) { put("! world: turned off"); g_world_ok = false; } return; }
     char how[16] = ""; int clock = -1, weather = -1, slot = -1, code = 0, use = 0, type = -1, has = 1, now_is = 0, can = 0, loaded = 0; char sel[160] = "-"; if (say == "?") { if (game && ++tries > 50) { game = nullptr; tries = 0; } return; } // not the game's main scripts
     if (hud != hud_was) { hud_was = hud; put("world: the HUD is %s", hud ? "off" : "back"); }
@@ -279,7 +280,7 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
     static DWORD noted; if ((asked_time || asked_speed || asked_weather) && now - noted > 1000) noted = now, put("world: asked for %s now %s", w.c_str(), say.c_str());
     std::lock_guard<std::mutex> lk(s_mtx); s_state.how = !strcmp(how, "ok") ? WORLD_OK : !strcmp(how, "acc") ? WORLD_ACC : !strcmp(how, "online") ? WORLD_ONLINE : WORLD_WAIT; s_state.at = now;
     if (s_state.how != WORLD_OK) { s_want.new_speed |= asked_speed; if (s_state.how != WORLD_ACC) s_want.new_weather |= asked_weather; } // it was not the moment for it
-    if (asked_play && can == 2) { put("world: gesture %s", gesture_id(s_play)); s_play = -1; }
+    if (asked_play && can == 2) { put("world: gesture %s", gesture_id(s_play)); s_play = -1; } else if (asked_play) pose_ask(-1);
     if (n >= 11) { s_state.can = can != 0; s_state.gestures = from == GESTURES_IH || loaded; s_state.type = type; s_state.has_avatar = has; s_state.clock = clock; s_state.weather = weather; s_state.slot = slot; s_state.mission = code; s_state.use = use; }
 }
 WorldState world_state()

@@ -113,6 +113,7 @@ static bool merge(Request *q, int32_t *res, uint64_t h, const Index &x, int firs
         mod.push_back({ d, s }); if (rel.find("/pack/player/parts/") != std::string::npos) { put("    in %s:", m.name.c_str()); fpk_list({ d, s }, put_name, nullptr); } names = m.name + (names.empty() ? "" : ", " + names);
     }
     if (!mod.empty() && (b = fpk_merge(base, mod.data(), (int)mod.size(), mods_is_pack(h) == 2, &size, &rep, &add))) {
+        if (size_t n = size; uint8_t *more = gesture_more(h, b, &n)) { free(b); b = more; size = n; }
         if (Stream *s = new_stream(b, size)) {
             if (have) s_release(q->stream);
             q->type = 2; q->stream = s; *res = 0; done = true; QueryPerformanceCounter(&t1);
@@ -151,6 +152,7 @@ static int hook(uint8_t *fn, const void *to) {
     DWORD old, tmp; if (!VirtualProtect(fn, 14, PAGE_EXECUTE_READWRITE, &old)) return 0;
     jump(fn, to); VirtualProtect(fn, 14, old, &tmp); FlushInstructionCache(GetCurrentProcess(), fn, 14); return 1;
 }
+static void *hook_both(uint8_t *fn, int steal, const void *to) { void *o = copy_start(fn, steal); return hook(fn, to) ? o : nullptr; } // and how to call what was there
 #define RESTART L"CIPHER_RESTART"
 void game_restart()
 {
@@ -174,7 +176,7 @@ static void start()
     s_find = (FindFn)fd.find; s_game_hash = (HashFn)fd.hash; s_release = (ReleaseFn)fd.release;
     o_first = (FirstFn)copy_start(fd.first, 14); o_open = (OpenFn)copy_start(fd.open, 18);
     int a = hook(fd.first, (void *)h_first), b = a && hook(fd.open, (void *)h_open); put(a && b ? "# ready" : "# FAILED: could not hook (%d %d)", a, b);
-    crash_start(base); live_start(base); player_start(base); world_start(base); overlay_start(base);
+    crash_start(base); live_start(base); player_start(base); world_start(base); effect_start(base, hook_both); pose_start(base, hook_both); blend_start(base, hook_both); overlay_start(base);
 }
 
 // ---- passing the real msacm32 functions through ----

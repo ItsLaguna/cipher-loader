@@ -42,11 +42,13 @@ static UINT WINAPI h_GetRawInputData(HRAWINPUT h, UINT cmd, void *data, UINT *si
     }
     return r;
 }
+static void wheel_only(XINPUT_GAMEPAD &g) { const int w = g_set.pad_wheel; g.wButtons &= ~((w & ~(PAD_LT | PAD_RT)) | XINPUT_GAMEPAD_B); if (w & PAD_LT) g.bLeftTrigger = 0; if (w & PAD_RT) g.bRightTrigger = 0; g.sThumbRX = g.sThumbRY = 0; }
 static DWORD WINAPI h_XInputGetState(DWORD i, XINPUT_STATE *s)
 {
     DWORD r = o_XInputGetState(i, s);
     if (pad_off() && !r && s) s->Gamepad = {};
-    else if (g_pad_wheel && !r && s) { const int w = g_set.pad_wheel; s->Gamepad.wButtons &= ~((w & ~(PAD_LT | PAD_RT)) | XINPUT_GAMEPAD_B); if (w & PAD_LT) s->Gamepad.bLeftTrigger = 0; if (w & PAD_RT) s->Gamepad.bRightTrigger = 0; s->Gamepad.sThumbRX = s->Gamepad.sThumbRY = 0; }
+    else if (!r && s && pose_on()) { s->Gamepad.bLeftTrigger = s->Gamepad.bRightTrigger = 0; s->Gamepad.wButtons &= ~(XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER); if (g_pad_wheel) wheel_only(s->Gamepad); } // no weapon in the hands
+    else if (g_pad_wheel && !r && s) wheel_only(s->Gamepad);
     return r;
 }
 void input_ui_opened() { if (o_GetCursorPos) o_GetCursorPos(&s_cur); }

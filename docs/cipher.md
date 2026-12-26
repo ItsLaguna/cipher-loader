@@ -178,10 +178,11 @@ The **Tweaks** tab changes things in the game right away. None of it needs Infin
 
 ### Look
 
-Shows another outfit on your character while the one you selected in the game stays selected. Stats, camouflage index and everything else go by the selected one, only what you see is different. Mods for the outfit you pick show up too.
+Shows another outfit on your character while the one you selected in the game stays selected. Menus and your save go by the selected one. Mods for the outfit you pick show up too.
 
 - There is one look for Snake, one for male soldiers and one for female soldiers.
 - If the outfit comes in several camos, you can choose which one to show. **Automatic** takes the camo you wear if the outfit has it, otherwise Olive Drab.
+- **Effects of the outfit** makes a look count as worn: running speed, damage and healing, how well its camo hides you, Raiden's way to run, the knockdown of Raiden and the Cyborg Ninja, and their sounds. That goes both ways: with the Battle Dress selected and fatigues as the look, you are not protected. A look has the grade of the outfit you selected, or the first one. The items of the Parasite Suit still need the real suit. Turn it off to have looks just for show. Skull Face has no effects of his own, and in online missions the selected outfit always counts.
 - **Play as** changes who you are, not just what you look like:
   - **The one you selected** is who you pick when you prepare a mission. Choose this to play as one of your soldiers.
   - **Snake** is always Snake, whoever you picked there.
@@ -202,7 +203,14 @@ Shows another outfit on your character while the one you selected in the game st
 
 The gestures of Metal Gear Online, for the character you play as. Turn on **Gesture wheel** and pick the 8 that are on it. Their animations load together with every mission, so the wheel works right away.
 
-- Press **L3 + Y** (Triangle) to open the wheel, keep one of the two held, choose with the right stick and let go. **B** (Circle) cancels, and walking away ends a gesture. **Change** sets other buttons, also a single one, which you then hold for a moment.
+- Press **L3 + Y** (Triangle) to open the wheel, keep one of the two held, choose with the right stick and let go. **B** (Circle) cancels. **Change** sets other buttons, also a single one, which you then hold for a moment.
+- **Neutral** is the one in the middle, as in Metal Gear Online: open the wheel and let go without moving the stick. The left stick mixes it with the ones around it, and it comes back when you let go of the stick. If you choose another one on the wheel, that one is what it comes back to.
+- You stay in place and hold the gesture until you press **B** (Circle), or **A** (Cross) if B is among the buttons that open the wheel.
+- While you hold one, push the **left stick** to move to the gesture that is on your wheel in that direction. The poses are mixed by where the stick is, so half a push is halfway there, and turning the stick makes a dance. An empty place on the wheel is skipped. Let go to return to the one you chose. Opening the wheel again chooses another one.
+- The **mirrored** ones have left and right swapped, for example to have Roll dance, side go to both sides. Metal Gear Online has the same 14. Cipher makes them from the others.
+- **LB** mirrors the gesture you hold, and again to go back. The dances are left out, they have their own mirrored ones.
+- **RT** with the left stick plays a note, one of eight around the stick. **LT** is for the higher ones. **Sound** sets what it sounds like and how loud it is. Cipher makes the tones itself, and only you hear them.
+- No weapon comes out while you hold a gesture.
 - It opens while you stand or crouch, not while you aim, ride, carry someone or do something else, and not in the Aerial Command Center or online missions. It needs a controller.
 - The animations are read from the copy of Metal Gear Online in your game folder (`mgo`). Nothing is copied or written. With Infinite Heaven on, its copy of them is used. That is also where they come from if Metal Gear Online doesn't have them, even with Infinite Heaven turned off.
 
@@ -365,7 +373,7 @@ The game looks files up by a 64-bit hash of their path. Cipher works out the sam
 
 Scripts are the exception: the game reads most of them once. Those go [through Infinite Heaven](#scripts-through-infinite-heaven), which can load scripts later.
 
-A look works in a similar way. The game turns the number of your outfit into file names in a few places. Cipher exchanges the number there and nowhere else, so the rest of the game still sees the outfit you selected.
+A look works in a similar way. The game turns the number of your outfit into file names in a few places. Cipher exchanges the number there, so the rest of the game still sees the outfit you selected. For **Effects of the outfit** it does the same where the game works out what an outfit does.
 
 The window is drawn with Dear ImGui on the game's Direct3D 11. No code of the graphics library is changed, only entries in its function tables, as the game checks for that.
 
@@ -386,10 +394,14 @@ IHHook changes some of the same functions. The two are made to work side by side
 | `ihmenu.cpp` | Infinite Heaven's options: asking for them and changing them |
 | `player.cpp` | Loading the player's character again when its files change |
 | `gesture.cpp` | Finding the gestures in Metal Gear Online's files |
+| `pose.cpp` | Holding a gesture |
+| `blend.cpp` | Mixing the poses of gestures |
+| `tone.cpp` | The sounds of gestures |
 | `voice.cpp` | The voices of Ocelot and Quiet |
 | `extra.cpp` | The looks of Skull Face and Quiet's other outfits |
 | `world.cpp` | Camera, time, weather and hiding weapons |
 | `look.cpp` | Looks |
+| `effect.cpp` | What the outfit of a look does |
 | `points.cpp` | Adding the points that weapons and gear hang from to models without them |
 | `ftex.c` | Reading the game's textures |
 | `overlay.cpp` | The window |

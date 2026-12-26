@@ -2,7 +2,7 @@
 // gesture.cpp reads those from the game that is installed.
 #pragma once
 #include <stdint.h>
-struct GestureInfo { const char *id, *name, *clip[3]; uint64_t hash[3]; }; // its start, the pose and its end
+struct GestureInfo { const char *id, *name, *clip[3]; uint64_t hash[3]; int of = -1; }; // its start, the pose and its end. of: made from this one, with left and right swapped
 #define GESTURE_CLIPS "/Assets/mgo/motion/SI_game/fani/bodies/"
 static const GestureInfo GESTURES[] = {
     { "Salute", "Salute", { "snam/snambud/snambud_s_slt_start_l", "snam/snambud/snambud_s_slt_idl_l", "snam/snambud/snambud_s_slt_ed_l" }, { 0x20c39de0153e1ull, 0x8686280af7c8ull, 0xbfc725e6d72dull } },
@@ -32,8 +32,23 @@ static const GestureInfo GESTURES[] = {
     { "SuperSUp", "Hero, up", { "snam/snamidl/snamidl_s_10_st", "snam/snamidl/snamidl_s_10_lp", "snam/snamidl/snamidl_s_ed" }, { 0x36858037a76e4ull, 0x20e3e7ebc9178ull, 0x3495eb490eafbull } },
     { "SuperSSide", "Hero, side", { "snam/snamidl/snamidl_s_11_st", "snam/snamidl/snamidl_s_11_lp", "snam/snamidl/snamidl_s_ed" }, { 0x1263a2184974bull, 0xd9cc6ecd6647ull, 0x3495eb490eafbull } },
     { "Pointing", "Pointing", { "snam/snamidl/snamidl_s_19_st", "snam/snamidl/snamidl_s_19_lp", "snam/snamidl/snamidl_s_ed" }, { 0x131367bdffc17ull, 0x4a893c93260bull, 0x3495eb490eafbull } },
+    { "VenomSnakeMirror", "Venom Snake, mirrored", { "cipher/mirror/VenomSnake_st", "cipher/mirror/VenomSnake_lp", "snam/snamidl/snamidl_s_ed" }, { 0x17a81aa2ab404ull, 0x4627afc81572ull, 0x3495eb490eafbull }, 1 },
+    { "OcelotMirror", "Ocelot, mirrored", { "cipher/mirror/Ocelot_st", "cipher/mirror/Ocelot_lp", "snam/snamidl/snamidl_s_ed" }, { 0x37a919dd73f92ull, 0x1221a64b43da1ull, 0x3495eb490eafbull }, 2 },
+    { "QuietThumbsUpGoodMirror", "Quiet, thumbs up, mirrored", { "cipher/mirror/QuietThumbsUpGood_st", "cipher/mirror/QuietThumbsUpGood_lp", "snam/snamidl/snamidl_s_ed" }, { 0x1e55e61483983ull, 0x3d141dad99f0cull, 0x3495eb490eafbull }, 3 },
+    { "DVolunteerMirror", "Volunteer, mirrored", { "cipher/mirror/DVolunteer_st", "cipher/mirror/DVolunteer_lp", "snam/snamidl/snamidl_s_ed" }, { 0x23044c38ca930ull, 0x3a38f93473c4cull, 0x3495eb490eafbull }, 6 },
+    { "DBowMirror", "Deep bow, mirrored", { "cipher/mirror/DBow_st", "cipher/mirror/DBow_lp", "snam/snamidl/snamidl_s_ed" }, { 0x32fb9a5cfee4full, 0x2d897efc7874eull, 0x3495eb490eafbull }, 7 },
+    { "KungFuMirror", "Kung fu, mirrored", { "cipher/mirror/KungFu_st", "cipher/mirror/KungFu_lp", "snam/snamidl/snamidl_s_ed" }, { 0x38480a5c25ab3ull, 0x2abae6d49275cull, 0x3495eb490eafbull }, 13 },
+    { "BodyBuilderSideChestMirror", "Bodybuilder, side, mirrored", { "cipher/mirror/BodyBuilderSideChest_st", "cipher/mirror/BodyBuilderSideChest_lp", "snam/snamidl/snamidl_s_ed" }, { 0xaa1e90b377e5ull, 0x2dee36145bc20ull, 0x3495eb490eafbull }, 15 },
+    { "RollDanceSideMirror", "Roll dance, side, mirrored", { "cipher/mirror/RollDanceSide_st", "cipher/mirror/RollDanceSide_lp", "snam/snamidl/snamidl_s_ed" }, { 0x2fbb6ca5f26aaull, 0x2d1bf7fc3bdf3ull, 0x3495eb490eafbull }, 17 },
+    { "UDanceSideMirror", "U dance, side, mirrored", { "cipher/mirror/UDanceSide_st", "cipher/mirror/UDanceSide_lp", "snam/snamidl/snamidl_s_ed" }, { 0xf4829cf51eccull, 0x1f6a99d8eb835ull, 0x3495eb490eafbull }, 20 },
+    { "LDanceUpMirror", "L dance, up, mirrored", { "cipher/mirror/LDanceUp_st", "cipher/mirror/LDanceUp_lp", "snam/snamidl/snamidl_s_ed" }, { 0x2c67937e59038ull, 0x2a13700ab5a7ull, 0x3495eb490eafbull }, 21 },
+    { "LDanceSideMirror", "L dance, side, mirrored", { "cipher/mirror/LDanceSide_st", "cipher/mirror/LDanceSide_lp", "snam/snamidl/snamidl_s_ed" }, { 0x3e2dba924af1cull, 0x160639dcc084cull, 0x3495eb490eafbull }, 22 },
+    { "GutsPoseMirror", "Guts pose, mirrored", { "cipher/mirror/GutsPose_st", "cipher/mirror/GutsPose_lp", "snam/snamidl/snamidl_s_ed" }, { 0x1ec7c684d1a51ull, 0x3e17f36c6b8baull, 0x3495eb490eafbull }, 23 },
+    { "SuperSSideMirror", "Hero, side, mirrored", { "cipher/mirror/SuperSSide_st", "cipher/mirror/SuperSSide_lp", "snam/snamidl/snamidl_s_ed" }, { 0x3e1cbe25b77a9ull, 0x2e7347b7130ecull, 0x3495eb490eafbull }, 25 },
+    { "PointingMirror", "Pointing, mirrored", { "cipher/mirror/Pointing_st", "cipher/mirror/Pointing_lp", "snam/snamidl/snamidl_s_ed" }, { 0x2c134be634230ull, 0x121f42da8fd73ull, 0x3495eb490eafbull }, 26 },
 };
 enum { NGESTURES = sizeof GESTURES / sizeof *GESTURES };
+#define GESTURE_LIVE 0x3a77d06bc7e43ull // cipher/live: the one that others are mixed into, see blend.cpp
 #define GESTURE_PACK "/Assets/tpp/pack/player/motion/cg/cg_additional_motion"
 #define GESTURE_MTAR "/Assets/tpp/motion/mtar/player2/player2_cg_additional_motion.mtar"
 #define GESTURE_FOX2 "/Assets/tpp/level_asset/chara/player/game_object/player2_cg_additional_motion.fox2"

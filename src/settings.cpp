@@ -26,11 +26,11 @@ void settings_load()
         else if (s == "tick_colour" || s == "slider_colour" || s == "background_colour" || s == "field_colour") { float *p = g_set.part[s[0] == 't' ? 0 : s[0] == 's' ? 1 : s[0] == 'b' ? 2 : 3]; sscanf(v, "%f %f %f", &p[0], &p[1], &p[2]); }
         else if (s == "accent") sscanf(v, "%f %f %f %f", &g_set.accent[0], &g_set.accent[1], &g_set.accent[2], &g_set.accent[3]);
         else if (s == "toggle_key") g_set.toggle_key = iv; else if (s == "cam_fly") sscanf(v, "%d %d %f %d %d %d", &a[0], &a[1], &g_set.cam_speed, &g_set.cam_key, &g_set.pad_cam, &a[2]), g_set.cam_fly = a[0] != 0, g_set.cam_invert = a[1] != 0, g_set.cam_clean = a[2] != 0; else if (s == "look") sscanf(v, "%d %d %d %d", &g_set.look[0], &g_set.look[1], &g_set.look[2], &g_set.look[3]); else if (s == "look_camo") sscanf(v, "%d %d %d", &g_set.look_camo[0], &g_set.look_camo[1], &g_set.look_camo[2]); else if (s == "live_models") g_set.live_models = iv != 0; else if (s == "live_textures") g_set.live_textures = iv != 0; else if (s == "hide_swaps") g_set.hide_swaps = iv != 0; else if (s == "pad_toggle") g_set.pad_toggle = iv != 0;
-        else if (s == "gestures") g_set.gestures = atoi(v) != 0;
+        else if (s == "gestures") g_set.gestures = atoi(v) != 0; else if (s == "gesture_neutral") { char w[40] = "-"; sscanf(v, "%39s", w); g_set.neutral = w; } else if (s == "gesture_sound") sscanf(v, "%d %f", &g_set.tone, &g_set.tone_volume);
         else if (s == "gesture_wheel") { char w[8][40] = {}; int n = sscanf(v, "%39s %39s %39s %39s %39s %39s %39s %39s", w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]); for (int i = 0; i < n; i++) g_set.wheel[i] = w[i]; }
         else if (s == "avatar") g_set.avatar = std::max(-1, std::min(4, atoi(v)));
         else if (s == "selected") g_set.selected = std::string(v).substr(0, strspn(v, "0123456789,;-"));
-        else if (s == "skull_moves") g_set.skull = atoi(v) != 0; else if (s == "skull_hat") g_set.hat = atoi(v) != 0;
+        else if (s == "skull_moves") g_set.skull = atoi(v) != 0; else if (s == "skull_hat") g_set.hat = atoi(v) != 0; else if (s == "look_effects") g_set.look_fx = atoi(v) != 0;
         else if (s == "acc_together") g_set.acc_direct = atoi(v) != 0;
         else if (s == "fov") sscanf(v, "%f %f", &g_set.fov[0], &g_set.fov[1]); else if (s == "camera_distance") sscanf(v, "%f %f", &g_set.cam_far[0], &g_set.cam_far[1]); else if (s == "hide_weapons") { int a = 0, b = 0, c = 1; sscanf(v, "%d %d %d", &a, &b, &c); g_set.hide_back = a != 0; g_set.hide_hip = b != 0; g_set.hide_quick = c != 0; }
         else if (s == "toast") g_set.toast = iv != 0; else if (s == "new_mods_enabled") g_set.new_mods_enabled = iv != 0;
@@ -51,6 +51,8 @@ void settings_load()
     if (g_set.pad_combo <= 0 || g_set.pad_combo > 0xffff) g_set.pad_combo = 0x30;
     if (g_set.pad_back <= 0 || g_set.pad_back > 0xffff) g_set.pad_back = 0xc0;
     if (g_set.pad_wheel <= 0 || g_set.pad_wheel > 0xffff) g_set.pad_wheel = 0x8040;
+    if (g_set.tone < 0 || g_set.tone > 3) g_set.tone = 1;
+    if (!(g_set.tone_volume >= 0 && g_set.tone_volume <= 1)) g_set.tone_volume = .5f;
     if (!(g_set.cam_speed >= .5f && g_set.cam_speed <= 100)) g_set.cam_speed = 6;
     if (g_set.pad_cam <= 0 || g_set.pad_cam > 0xffff) g_set.pad_cam = 0x8080;
     if (g_set.cam_key <= 0 || g_set.cam_key > 0xfe) g_set.cam_key = VK_F8;
@@ -68,6 +70,8 @@ void settings_save()
         g_set.ui_scale, g_set.font, g_set.opacity, g_set.rounding, g_set.custom_accent, g_set.accent[0], g_set.accent[1], g_set.accent[2], g_set.accent[3],
         g_set.toggle_key, g_set.pad_toggle, g_set.live_textures, g_set.hide_swaps, g_set.toast, g_set.new_mods_enabled, g_set.show_activity, g_set.feed_height, g_set.detail_width);
     fprintf(f, "theme = %d\npad_combo = %d\npad_back = %d\npad_wheel = %d\nblock_input = %d\ntrace_log = %d\ntoast_seconds = %g\n", g_set.theme, g_set.pad_combo, g_set.pad_back, g_set.pad_wheel, g_set.block_input, g_set.trace_log, g_set.toast_seconds);
+    fprintf(f, "look_effects = %d\ngesture_neutral = %s\n", g_set.look_fx, g_set.neutral.empty() ? "-" : g_set.neutral.c_str());
+    fprintf(f, "gesture_sound = %d %g\n", g_set.tone, g_set.tone_volume);
     fprintf(f, "cam_fly = %d %d %g %d %d %d\n", g_set.cam_fly, g_set.cam_invert, g_set.cam_speed, g_set.cam_key, g_set.pad_cam, g_set.cam_clean);
     fprintf(f, "update_check = %d\nlive_models = %d\n", g_set.update_check, g_set.live_models);
     fprintf(f, "own_colours = %d %d %d %d\n", g_set.custom_part[0], g_set.custom_part[1], g_set.custom_part[2], g_set.custom_part[3]);

@@ -5,10 +5,11 @@
 #include "common.h"
 #include "fpk.h"
 #include "gestures.h"
+#include "points.h"
 #include <algorithm>
-static_assert(NGESTURES < 32, "a bit for each");
+static_assert(NGESTURES < 64, "a bit for each");
 #define PATH ((1ull << 50) - 1) // a path without its type
-static uint64_t (*s_hash)(const char *); static uint64_t s_pack_hash[2], s_ih; static std::vector<uint8_t> s_pack[2]; static volatile uint32_t s_have; static volatile int s_state = GESTURES_READING;
+static uint64_t (*s_hash)(const char *); static uint64_t s_pack_hash[2], s_ih; static std::vector<uint8_t> s_pack[2]; static volatile uint64_t s_have; static volatile bool s_mirror = true; static volatile int s_state = GESTURES_READING;
 
 static uint32_t u32(const void *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static uint64_t u64(const void *p) { uint64_t v; memcpy(&v, p, 8); return v; }
@@ -35,18 +36,23 @@ static bool dat_open(Dat &d, const std::wstring &path)
     }
     return true;
 }
-static uint8_t *dat_read(const Dat &d, uint64_t entry, uint32_t most, uint64_t *hash, size_t *size) // malloc'd, unpacked
+static void unlock(uint8_t *p, uint32_t n, uint32_t low, uint64_t seed) // 8 at a time, the end is read past by up to 7, which were allocated
 {
     static const uint32_t K[8] = { 0xbb8adedb, 0x65229958, 0x08453206, 0x88121302, 0x4c344955, 0x2c02f10c, 0x4887f823, 0xf3818583 };
+    for (uint32_t i = 0; i < n; i += 8) { int k = 2 * (int)(((uint64_t)low + seed + i / 11) % 4); uint32_t v[2]; memcpy(v, p + i, 8); v[0] ^= K[k] ^ (uint32_t)seed; v[1] ^= K[k + 1] ^ (uint32_t)(seed >> 32); memcpy(p + i, v, 8); }
+}
+static uint8_t *dat_read(const Dat &d, uint64_t entry, uint32_t most, uint64_t *hash, size_t *size, bool say = false) // malloc'd, unpacked
+{
     uint8_t h[32]; uint64_t at = (entry >> 40) << d.shift; if (!read_at(d.h, at, h, 32)) return nullptr;
-    *hash = (uint64_t)(u32(h + 4) ^ X[0]) << 32 | (u32(h) ^ X[0]); uint32_t a = u32(h + 8) ^ X[1], b = u32(h + 12) ^ X[2], full = d.version != 2 ? a : b, n = d.version != 2 ? b : a, m5[4] = { u32(h + 16) ^ X[3], u32(h + 20) ^ X[0], u32(h + 24) ^ X[0], u32(h + 28) ^ X[1] };
-    if (n < 16 || n > most || full > 0x20000000) return nullptr;
-    uint8_t *p = (uint8_t *)malloc(n + 8); if (!p || !read_at(d.h, at + 32, p, n)) { free(p); return nullptr; }
-    uint32_t low = (uint32_t)*hash, s[2] = {}; uint64_t seed = 0; if (d.version == 2) { memcpy(&seed, (uint8_t *)m5 + low % 2 * 8, 8); s[0] = (uint32_t)seed; s[1] = (uint32_t)(seed >> 32); }
-    for (uint32_t i = 0; i < n; i += 8) { // 8 at a time, the end is read past by up to 7, which were allocated
-        int k = 2 * (int)(((uint64_t)low + seed + i / 11) % 4); uint32_t v[2]; memcpy(v, p + i, 8); v[0] ^= K[k] ^ s[0]; v[1] ^= K[k + 1] ^ s[1]; memcpy(p + i, v, 8);
+    *hash = (uint64_t)(u32(h + 4) ^ X[0]) << 32 | (u32(h) ^ X[0]); const uint32_t a = u32(h + 8) ^ X[1], b = u32(h + 12) ^ X[2], m5[4] = { u32(h + 16) ^ X[3], u32(h + 20) ^ X[0], u32(h + 24) ^ X[0], u32(h + 28) ^ X[1] }, low = (uint32_t)*hash;
+    for (int way = 0; way < 4; way++) { // which of the two is the size it has in there, and how it is locked: the sum says if it was right
+        const uint32_t n = way & 1 ? b : a, full = way & 1 ? a : b; if (((way & 1) && a == b) || n < 16 || n > most || full > 0x20000000) continue;
+        uint64_t seed = 0; if (way & 2) memcpy(&seed, (const uint8_t *)m5 + low % 2 * 8, 8);
+        uint8_t *p = (uint8_t *)malloc(n + 8), sum[16]; if (!p || !read_at(d.h, at + 32, p, n)) { free(p); continue; }
+        unlock(p, n, low, seed); md5_of(p, n, sum); if (!memcmp(sum, m5, 16)) { uint8_t *o = unpack_game(p, n, full, size); if (!o && say) put("gestures: %u and %u bytes, starts %08x %08x %08x %08x", a, b, u32(p), u32(p + 4), u32(p + 8), u32(p + 12)); free(p); return o; }
+        if (say) put("gestures: %u and %u bytes, starts %08x %08x, sum %d", a, b, u32(p), u32(p + 4), memcmp(sum, m5, 16)); free(p);
     }
-    uint8_t *o = unpack_game(p, n, full, size); free(p); return o;
+    return nullptr;
 }
 
 // ---- a set of animations (.mtar) ----
@@ -59,25 +65,79 @@ static bool mtar_list(const uint8_t *d, size_t n, std::vector<Clip> &v)
     for (uint32_t i = 0; i < c; i++) { const uint8_t *e = d + 0x20 + i * 32; Clip x = { u64(e) & PATH, u32(e + 8), u16(e + 12) * 16u, u16(e + 16) * 16u, u32(e + 24), e }; if (x.at && (uint64_t)x.at + x.size + x.extra <= n && x.end < n) v.push_back(x); }
     return !v.empty();
 }
-static bool wanted(uint64_t name) { for (auto &g : GESTURES) for (auto h : g.hash) if (h == name) return true; return false; }
-static bool mtar_cut(const uint8_t *d, size_t n, std::vector<uint8_t> &out) // the same with only the gestures in it: the game has little room for more
+// Some gestures of Metal Gear Online are others with left and right swapped. It does that while they play, which this game can't, so
+// they are made here. A clip has one part for each part of the body: a place, or a turn as an angle and an axis with a sign bit for
+// each of x, y and z. X points to the left, so a place gets the other x, and a turn the other signs for y and z. Elbows and knees
+// have a turn that brings the x axis to where they point: this one gets the other half of a half turn. Then the sides are swapped.
+static const uint8_t SIDES[][2] = { { 6, 8 }, { 7, 9 }, { 10, 12 }, { 11, 13 }, { 14, 15 }, { 16, 17 } }; // arms, hands, legs, feet, toes, fingers
+static bool points_a_joint(int part, int i) { return ((part == 6 || part == 8) && i == 2) || ((part == 10 || part == 12) && i == 1); }
+static std::vector<std::vector<uint8_t>> layout_of(const uint8_t *d, size_t n) // the kinds of what each part has. Empty if it is not a body as known here
 {
-    std::vector<Clip> all, keep; if (!mtar_list(d, n, all)) return false;
-    const uint32_t bones = u32(d + 0x14); std::vector<uint32_t> starts = { (uint32_t)n };
-    for (auto &c : all) { starts.push_back(c.at); if (c.end) starts.push_back(c.end); if (wanted(c.name)) keep.push_back(c); }
-    std::sort(starts.begin(), starts.end()); auto until = [&](uint32_t at) { auto i = std::upper_bound(starts.begin(), starts.end(), at); return i == starts.end() ? (uint32_t)n : *i; }; // these don't say how long they are: up to what comes next
-    const uint32_t stop = until(bones); if (keep.empty() || bones >= n || stop - bones > 0x100000) return false;
-    auto pad = [&] { while (out.size() & 15) out.push_back(0); }; auto put32 = [&](size_t at, uint32_t v) { memcpy(&out[at], &v, 4); }; auto add = [&](uint32_t from, uint32_t to) { uint32_t at = (uint32_t)out.size(); out.insert(out.end(), d + from, d + to); pad(); return at; };
-    out.assign(0x20 + keep.size() * 32, 0); memcpy(&out[0], d, 0x14); put32(4, (uint32_t)keep.size()); put32(0x14, add(bones, stop)); // what else the header and the entries have points to other places in the file. The game does without
-    for (size_t k = 0; k < keep.size(); k++) { const Clip &c = keep[k]; uint32_t at = add(c.at, c.at + c.size + c.extra); memcpy(&out[0x20 + k * 32], c.entry, 18); put32(0x28 + k * 32, at); }
-    for (size_t k = 0; k < keep.size(); k++) if (uint32_t e = keep[k].end) { uint32_t at = add(e, until(e)); put32(0x38 + k * 32, at); }
+    std::vector<std::vector<uint8_t>> v; const size_t at = u32(d + 0x14) + 16ull; if (u16(d + 8) != 18 || u16(d + 10) != 56 || at + 20 + 18 * 4 > n || u32(d + at) != 18) return v;
+    size_t all = 0; for (int k = 0; k < 18; k++) { size_t o = at + u32(d + at + 20 + k * 4); if (o + 8 > n || o + 8 + d[o + 4] * 8 > n) return {}; std::vector<uint8_t> x; for (int j = 0; j < d[o + 4]; j++) x.push_back(d[o + 8 + j * 8 + 6] & 15); all += x.size(); v.push_back(x); }
+    if (all != 56) return {};
+    for (auto &s : SIDES) if (v[s[0]] != v[s[1]]) return {};
+    return v;
+}
+static bool swap_sides(uint8_t *c, size_t n, const std::vector<std::vector<uint8_t>> &layout)
+{
+    if (layout.size() != 18 || n < 8) return false;
+    const uint32_t frames = u32(c); const size_t flags = 8 + c[5] * 8, heads = flags + 20; if (heads + 56 * 4 > n) return false;
+    auto get = [&](size_t bit, int count) { uint32_t v = 0; for (int i = 0; i < count; i++) v |= (uint32_t)(c[(bit + i) >> 3] >> ((bit + i) & 7) & 1) << i; return v; };
+    auto flip = [&](size_t bit) { c[bit >> 3] ^= 1 << (bit & 7); };
+    std::set<size_t> seen; size_t first[19] = {}; for (int k = 0; k < 18; k++) first[k + 1] = first[k] + layout[k].size();
+    for (int k = 0; k < 18; k++) for (size_t j = 0; j < layout[k].size(); j++) {
+        const size_t head = heads + (first[k] + j) * 4; const uint32_t h = u32(c + head), bits = h & 255; if (!(h >> 8) || !bits) continue;
+        const int kind = layout[k][j]; const bool turn = kind == 0 || kind == 5; if (!turn && kind != 3 && kind != 6) return false;
+        if (turn ? bits != 12 && bits != 13 && bits != 15 : bits != 16 && bits != 32) return false;
+        size_t at = head + (h >> 8), bit = at * 8, wide = turn ? 3 * bits + 3 : 3 * bits; if (!seen.insert(at).second) return false; // used twice
+        for (uint32_t f = 0;;) {
+            if (bit + wide > n * 8) return false;
+            if (!turn) flip(bit + bits - 1); else if (points_a_joint(k, (int)j)) for (uint32_t i = 0; i < bits; i++) flip(bit + i); else { flip(bit + 3 * bits + 1); flip(bit + 3 * bits + 2); }
+            bit += wide; if (c[flags + k] & 4 || f >= frames) break; // 4: it stays the same
+            if (bit + 8 > n * 8) return false;
+            const uint32_t s = get(bit, 8); if (!s) return false;
+            f += s; bit += 8;
+        }
+    }
+    for (auto &s : SIDES) {
+        std::swap(c[flags + s[0]], c[flags + s[1]]);
+        for (size_t j = 0; j < layout[s[0]].size(); j++) { // where it is, is told from here
+            const size_t a = heads + (first[s[0]] + j) * 4, b = heads + (first[s[1]] + j) * 4; const uint32_t x = u32(c + a), y = u32(c + b), away = (uint32_t)(b - a);
+            const uint32_t na = y >> 8 ? y + (away << 8) : y, nb = x >> 8 ? x - (away << 8) : x; if (x >> 8 && x >> 8 < away) return false;
+            memcpy(c + a, &na, 4); memcpy(c + b, &nb, 4);
+        }
+    }
     return true;
 }
-static uint32_t gestures_in(const uint8_t *d, size_t n) // a bit for each that is complete
+
+bool gesture_swap(std::vector<uint8_t> &clip, const std::vector<uint8_t> &mtar) { return swap_sides(clip.data(), clip.size(), layout_of(mtar.data(), mtar.size())); }
+static bool wanted(uint64_t name) { for (auto &g : GESTURES) for (auto h : g.hash) if (h == name) return true; return false; }
+static bool mtar_make(const uint8_t *d, size_t n, bool everything, std::vector<uint8_t> &out) // the same with only the gestures in it, as the game has little room for more, or with everything. And with the ones that have their sides swapped
 {
-    std::vector<Clip> v; uint32_t r = 0; if (!mtar_list(d, n, v)) return 0;
+    std::vector<Clip> all; struct Keep { uint64_t name; Clip c; bool swapped, live; }; std::vector<Keep> keep; if (!mtar_list(d, n, all)) return false;
+    const uint32_t bones = u32(d + 0x14); std::vector<uint32_t> starts = { (uint32_t)n }; auto layout = layout_of(d, n); std::set<uint64_t> had; if (everything && all.size() != u32(d + 4)) return false;
+    for (auto &c : all) { starts.push_back(c.at); if (c.end) starts.push_back(c.end); had.insert(c.name); if (everything || wanted(c.name)) keep.push_back({ c.name, c, false, false }); }
+    if (!layout.empty()) for (auto &g : GESTURES) if (g.of >= 0) for (int i = 0; i < 2; i++) for (auto &c : all) if (c.name == GESTURES[g.of].hash[i] && !had.count(g.hash[i])) { keep.push_back({ g.hash[i], c, true, false }); break; }
+    const auto live = blend_clip(layout); if (!live.empty() && !had.count(GESTURE_LIVE) && !all.empty()) keep.push_back({ GESTURE_LIVE, all[0], false, true });
+    std::sort(starts.begin(), starts.end()); auto until = [&](uint32_t at) { auto i = std::upper_bound(starts.begin(), starts.end(), at); return i == starts.end() ? (uint32_t)n : *i; }; // these don't say how long they are: up to what comes next
+    const uint32_t stop = until(bones); if (keep.empty() || bones >= n || stop - bones > 0x100000) return false;
+    std::sort(keep.begin(), keep.end(), [](const Keep &a, const Keep &b) { return a.name < b.name; }); // it is searched by halves
+    auto pad = [&] { while (out.size() & 15) out.push_back(0); }; auto put32 = [&](size_t at, uint32_t v) { memcpy(&out[at], &v, 4); }; auto add = [&](uint32_t from, uint32_t to) { uint32_t at = (uint32_t)out.size(); out.insert(out.end(), d + from, d + to); pad(); return at; };
+    out.assign(0x20 + keep.size() * 32, 0); memcpy(&out[0], d, 0x14); put32(4, (uint32_t)keep.size()); put32(0x14, add(bones, stop)); // what else the header and the entries have points to other places in the file. The game does without
+    for (size_t k = 0; k < keep.size(); k++) {
+        if (keep[k].live) { const uint32_t at = (uint32_t)out.size(); const uint64_t name = (u64(keep[k].c.entry) & ~PATH) | GESTURE_LIVE; const uint16_t size = (uint16_t)(live.size() / 16); out.insert(out.end(), live.begin(), live.end()); memcpy(&out[0x20 + k * 32], &name, 8); put32(0x28 + k * 32, at); memcpy(&out[0x2c + k * 32], &size, 2); continue; }
+        const Clip &c = keep[k].c; const uint32_t at = add(c.at, c.at + c.size + c.extra); if (keep[k].swapped && !swap_sides(&out[at], c.size, layout)) return false;
+        const uint64_t name = (u64(c.entry) & ~PATH) | keep[k].name; memcpy(&out[0x20 + k * 32], c.entry, 18); memcpy(&out[0x20 + k * 32], &name, 8); put32(0x28 + k * 32, at);
+    }
+    for (size_t k = 0; k < keep.size(); k++) if (uint32_t e = keep[k].live ? 0 : keep[k].c.end) { uint32_t at = add(e, until(e)); put32(0x38 + k * 32, at); }
+    return true;
+}
+static uint64_t gestures_in(const uint8_t *d, size_t n) // a bit for each that is complete, or can be made
+{
+    std::vector<Clip> v; uint64_t r = 0; if (!mtar_list(d, n, v)) return 0;
     std::set<uint64_t> in; for (auto &c : v) in.insert(c.name);
-    for (int i = 0; i < NGESTURES; i++) { bool ok = true; for (auto h : GESTURES[i].hash) ok = ok && in.count(h); if (ok) r |= 1u << i; }
+    const bool can = !layout_of(d, n).empty(); for (int i = 0; i < NGESTURES; i++) { bool ok = GESTURES[i].of < 0 || can; for (int k = 0; k < 3; k++) ok = ok && in.count(GESTURES[i].of >= 0 && k < 2 ? GESTURES[GESTURES[i].of].hash[k] : GESTURES[i].hash[k]); if (ok) r |= 1ull << i; }
     return r;
 }
 static std::vector<uint8_t> make_pack(const char *path, const uint8_t *d, size_t n, bool is_fpkd) // with one file in it
@@ -87,17 +147,17 @@ static std::vector<uint8_t> make_pack(const char *path, const uint8_t *d, size_t
 }
 
 // ---- finding them ----
-struct Best { int seen = 0; uint32_t have = 0; std::vector<uint8_t> mtar; std::string from; };
+struct Best { int seen = 0; uint64_t have = 0; std::vector<uint8_t> mtar; std::string from; };
 static void look_in(void *arg, const char *name, const uint8_t *d, uint32_t n)
 {
     Best &b = *(Best *)arg; size_t l = strlen(name); if (l < 5 || strcmp(name + l - 5, ".mtar")) return;
-    uint32_t h = gestures_in(d, n); if (b.seen++ < 3 || h) { std::vector<Clip> v; bool ok = mtar_list(d, n, v); put("gestures: %s, %u bytes, %s, %d animations, %d gestures (header %08x %x %x %x %x)", name, n, ok ? "readable" : "another kind", (int)v.size(), __builtin_popcount(h), n >= 32 ? u32(d) : 0, n >= 32 ? u32(d + 4) : 0, n >= 32 ? u32(d + 0x14) : 0, n >= 32 ? u32(d + 0x18) : 0, n >= 32 ? u32(d + 0x1c) : 0); }
-    if (__builtin_popcount(h) <= __builtin_popcount(b.have)) return;
-    std::vector<uint8_t> o; if (mtar_cut(d, n, o)) { b.have = h; b.mtar.swap(o); b.from = name; } else put("! gestures: %s is laid out in another way", name);
+    uint64_t h = gestures_in(d, n); if (b.seen++ < 3 || h) { std::vector<Clip> v; bool ok = mtar_list(d, n, v); put("gestures: %s, %u bytes, %s, %d animations, %d gestures (header %08x %x %x %x %x)", name, n, ok ? "readable" : "another kind", (int)v.size(), __builtin_popcountll(h), n >= 32 ? u32(d) : 0, n >= 32 ? u32(d + 4) : 0, n >= 32 ? u32(d + 0x14) : 0, n >= 32 ? u32(d + 0x18) : 0, n >= 32 ? u32(d + 0x1c) : 0); }
+    if (__builtin_popcountll(h) <= __builtin_popcountll(b.have)) return;
+    std::vector<uint8_t> o; if (mtar_make(d, n, false, o)) { b.have = h; b.mtar.swap(o); b.from = name; } else put("! gestures: %s is laid out in another way", name);
 }
 static DWORD WINAPI find_thread(void *)
 {
-    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); DWORD t0 = GetTickCount(); std::wstring dir = g_home.substr(0, g_home.find_last_of(L'\\')) + L"\\mgo\\"; Best best; bool any = false; int looked = 0; const uint32_t all = (1u << NGESTURES) - 1;
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); DWORD t0 = GetTickCount(); std::wstring dir = g_home.substr(0, g_home.find_last_of(L'\\')) + L"\\mgo\\"; Best best; bool any = false; int looked = 0; const uint64_t all = (1ull << NGESTURES) - 1;
     for (int pass = 0; pass < 2 && best.have != all; pass++) { // first the pack it should be in, then every one of them
         if (pass && best.have) break;
         WIN32_FIND_DATAW fd; HANDLE f = FindFirstFileW((dir + L"*.dat").c_str(), &fd); if (f == INVALID_HANDLE_VALUE) break;
@@ -108,10 +168,10 @@ static DWORD WINAPI find_thread(void *)
             any = true; if (!pass) put("gestures: mgo\\%ls has %d files", fd.cFileName, (int)d.list.size());
             for (uint64_t e : d.list) {
                 uint32_t high = (uint32_t)e; uint8_t low = (uint8_t)(e >> 32); if (pass ? high >> 19 != type : (high != (uint32_t)(want >> 32) || low != (uint8_t)want)) continue;
-                uint64_t h = 0; size_t n = 0; uint8_t *p = dat_read(d, e, pass ? 0x4000000 : 0x20000000, &h, &n); looked++; uint32_t had = best.have;
+                uint64_t h = 0; size_t n = 0; uint8_t *p = dat_read(d, e, pass ? 0x4000000 : 0x20000000, &h, &n, !pass); looked++; uint64_t had = best.have;
                 if (p && (pass || h == want)) fpk_list({ p, n }, look_in, &best);
                 if (!pass && h == want && !p) put("! gestures: the pack could not be unpacked");
-                if (best.have != had) put("gestures: %d in %016llx, %s", __builtin_popcount(best.have), (unsigned long long)h, best.from.c_str());
+                if (best.have != had) put("gestures: %d in %016llx, %s", __builtin_popcountll(best.have), (unsigned long long)h, best.from.c_str());
                 free(p); if (best.have == all) break;
             }
         } while (best.have != all && FindNextFileW(f, &fd));
@@ -123,7 +183,7 @@ static DWORD WINAPI find_thread(void *)
     }
     if (best.have) {
         s_pack[0] = make_pack(GESTURE_MTAR, best.mtar.data(), best.mtar.size(), false); s_pack[1] = make_pack(GESTURE_FOX2, GESTURE_DATA, sizeof GESTURE_DATA, true);
-        s_have = best.have; MemoryBarrier(); s_state = GESTURES_MGO; put("gestures: %d ready, %u bytes, %lu ms", __builtin_popcount(best.have), (unsigned)s_pack[0].size(), GetTickCount() - t0);
+        s_have = best.have; blend_source(best.mtar); blend_prepare(); MemoryBarrier(); s_state = GESTURES_MGO; put("gestures: %d ready, %u bytes, %lu ms", __builtin_popcountll(best.have), (unsigned)s_pack[0].size(), GetTickCount() - t0);
     } else { s_state = any ? GESTURES_UNKNOWN : GESTURES_NO_MGO; put("gestures: none found%s (%d packs looked at, %lu ms)", any ? "" : ", Metal Gear Online is not here", looked, GetTickCount() - t0); }
     return 0;
 }
@@ -133,12 +193,19 @@ void gesture_start(uint64_t (*hash)(const char *))
     if (HANDLE t = CreateThread(0, 0, find_thread, 0, 0, 0)) CloseHandle(t);
 }
 int gesture_state() { return s_ih && mods_index()->find(s_ih) >= 0 ? GESTURES_IH : s_state; }
-bool gesture_there(int i) { int s = gesture_state(); return i >= 0 && i < NGESTURES && (s == GESTURES_IH || (s == GESTURES_MGO && s_have >> i & 1)); }
+bool gesture_there(int i) { int s = gesture_state(); return i >= 0 && i < NGESTURES && ((s == GESTURES_IH && (GESTURES[i].of < 0 || (s_mirror && s_have >> i & 1))) || (s == GESTURES_MGO && s_have >> i & 1)); }
 const uint8_t *gesture_pack(uint64_t h, size_t *size)
 {
     if (s_state != GESTURES_MGO) return nullptr;
     for (int i = 0; i < 2; i++) if (h == s_pack_hash[i]) { *size = s_pack[i].size(); return s_pack[i].data(); }
     return nullptr;
+}
+uint8_t *gesture_more(uint64_t h, const uint8_t *pack, size_t *size) // Infinite Heaven's pack, with the swapped ones as well. The game loads that one already, so it needs no other
+{
+    if (!h || h != s_ih) return nullptr;
+    struct Found { std::string name; std::vector<uint8_t> mtar; int files = 0; } f; fpk_list({ pack, *size }, [](void *arg, const char *name, const uint8_t *d, uint32_t n) { Found &f = *(Found *)arg; f.files++; if (gestures_in(d, n) && f.name.empty() && mtar_make(d, n, true, f.mtar)) f.name = name; }, &f);
+    uint8_t *b = nullptr; if (!f.name.empty()) { for (auto &c : f.name) if (c == '\\') c = '/'; if (f.name[0] != '/') f.name = "/" + f.name; auto p = pack_of({ { f.name, { f.mtar.data(), f.mtar.size() } } }, false); Blob m = { p.data(), p.size() }; int rep = 0, add = 0; size_t n = 0; b = fpk_merge({ pack, *size }, &m, 1, 0, &n, &rep, &add); if (b && rep == 1 && !add) *size = n; else { free(b); b = nullptr; } }
+    s_mirror = b != nullptr; put(b ? "gestures: the mirrored ones were added to Infinite Heaven's (%u bytes)" : "! gestures: the mirrored ones could not be added to Infinite Heaven's (%u bytes)", (unsigned)*size); return b;
 }
 int gesture_count() { return NGESTURES; }
 const char *gesture_name(int i) { return i >= 0 && i < NGESTURES ? GESTURES[i].name : ""; }

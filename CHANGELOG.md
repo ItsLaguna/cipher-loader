@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.18.6
+
+- **Gestures are held now**, like in Metal Gear Online: you stay in place until you press **B** (Circle).
+- **New:** while you hold one, the **left stick** moves you smoothly between the others on your wheel, one for each direction, so turning it makes a dance out of the poses. Let go and it goes back to the one you chose.
+- **New:** a **Neutral** gesture in the middle of the wheel, as in Metal Gear Online. Open the wheel and let go without moving the stick.
+- **New:** 14 **mirrored** gestures, as Metal Gear Online has them. With Roll dance, side on the right and the mirrored one on the left, each direction has its own.
+- **New:** **LB** mirrors the gesture you hold. The dances have their own mirrored ones instead.
+- **New:** hold **RT** and push the left stick to play notes, as in Metal Gear Online. **LT** is for the higher ones. Pick melody, guitar or bass and the volume in Tweaks, Gestures.
+- **New:** looks have the **effects of their outfit** (Tweaks, Look): Raiden and the Cyborg Ninja run faster and knock enemies over, the Battle Dress protects you, the Sneaking Suits heal faster, and hiding goes by the camo you see. Turn it off to have looks just for show. Always off in online missions.
+
 ## 0.17.1
 
 - **New: a no-clip camera** (Tweaks). Leaves your character and flies anywhere, through walls too. Start and stop it with **R3 + Y** (Triangle) or **F8**, both can be changed. It can hide the HUD while it flies. Works with controller, or mouse and keyboard, in missions and the Aerial Command Center.
