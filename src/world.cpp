@@ -6,7 +6,7 @@
 #include "scan.h"
 #include <math.h>
 volatile bool g_fov_ok, g_world_ok, g_hide_ok, g_far_ok;
-static std::mutex s_mtx; static WorldState s_state; static DWORD s_looked; static int s_play = -1; static DWORD s_play_at; static bool s_stop; static volatile DWORD s_wheel; // s_looked: when the window last asked
+static std::mutex s_mtx; static WorldState s_state; static DWORD s_looked; static int s_play = -1; static std::string s_radio; static DWORD s_play_at; static bool s_stop; static volatile DWORD s_wheel; // s_looked: when the window last asked
 static struct { int time = -1, weather = -2; float speed = -1, fog = .1f; int fog_kind = 0; bool new_weather = false, new_speed = false; } s_want; // weather: -2 left to the game. speed: below 0 the game's own
 
 // ---- camera ----
@@ -181,6 +181,7 @@ if W.look and how=="ok" and W.state==1 and PI and PS then
   if any{"STAND","SQUAT"} and not any{"CRAWL","PARALLEL_MOVE","ON_HORSE","ON_VEHICLE","ON_HELICOPTER","BINOCLE","SUBJECT","CBOX","CBOX_EVADE","TRASH_BOX","CARRY","CURTAIN","CQC_CONTINUOUS","FALL","DEAD","NEAR_DEATH","CURE","UNCONSCIOUS"} then can=1 end
 end
 if W.play and can==1 then local t={"cipherGesture"} for i,p in ipairs(W.play) do local h=W.hold==true and i==2 t[i+1]={p,h,"","","",h} end Player.RequestToPlayDirectMotion(t) can=2 end
+if W.radio and how=="ok" then local s=get"TppSoundDaemon" if s then pcall(s.PostEvent,W.radio) end end
 if W.stop and how=="ok" and W.state==1 then Player.RequestToStopDirectMotion() end
 -- The selected weapon can still be on the back. These say that it is in use: aiming, shooting, reloading, or the button to aim.
 local use=0
@@ -231,7 +232,7 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
     static bool hud_was; const bool hud = g_cam_on && g_set.cam_clean; std::string w; char b[160]; WorldState st; bool asked_play = false; bool asked_time = false, asked_weather = false, asked_speed = false;
     {
         std::lock_guard<std::mutex> lk(s_mtx); st = s_state; bool looked = now - s_looked < 1000;
-        if (!looked && hud == hud_was && s_want.time < 0 && s_want.weather < 0 && !s_want.new_weather && s_want.speed < 0 && !s_want.new_speed && !g_set.avatar && s_play < 0 && !s_stop && now - s_wheel >= 1000 && s_packs == want_pack && !hide[0] && !hide[1] && seen[0] != 0 && seen[1] != 0) return; // nothing to do
+        if (!looked && hud == hud_was && s_want.time < 0 && s_want.weather < 0 && !s_want.new_weather && s_want.speed < 0 && !s_want.new_speed && !g_set.avatar && s_play < 0 && !s_stop && s_radio.empty() && now - s_wheel >= 1000 && s_packs == want_pack && !hide[0] && !hide[1] && seen[0] != 0 && seen[1] != 0) return; // nothing to do
         last = now; soon = false; if (now - st.at > 1000) st.how = WORLD_WAIT; bool ready = st.how == WORLD_OK || st.how == WORLD_ACC, back = ready && !was_ready; if (st.mission != mission) { back = ready; mission = st.mission; avatar_n = 0; } was_ready = ready; if (back || !ready) ready_at = now; // back: just loaded, so everything has to be said again
         if (ready) {
             if (s_want.time >= 0) { snprintf(b, sizeof b, "time=%d,", s_want.time); w += b; s_want.time = -1; asked_time = true; }
@@ -261,6 +262,7 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
         if (s_play >= 0 || s_stop || now - s_wheel < 1000) { snprintf(b, sizeof b, "look=true,state=%d,", player_state()); w += b; }
         if (s_play >= 0) { w += "play={"; for (int i = 0; i < 3; i++) w += "\"" + gesture_clip(s_play, i) + "\","; w += g_pose_ok ? "},hold=true," : "},"; asked_play = true; if (g_pose_ok) pose_ask(s_play); }
         if (s_stop) { w += "stop=true,"; s_stop = false; }
+        if (!s_radio.empty()) { w += "radio=\"" + s_radio + "\","; put("radio: %s", s_radio.c_str()); s_radio.clear(); }
     }
     static int avatar_was; if (g_set.avatar != avatar_was) { avatar_was = g_set.avatar; avatar_n = 0; }
     static bool who; look_unlock(g_set.avatar != 0); if (g_set.avatar || who) { who = true; w += "who=" + std::to_string(g_set.avatar) + (g_set.acc_direct ? ",direct=true" : "") + sel_text() + ","; }
@@ -290,6 +292,7 @@ WorldState world_state()
 }
 void world_wheel() { if (!s_wheel || GetTickCount() - s_wheel > 200) s_wheel = GetTickCount(); }
 void world_gesture(int i) { std::lock_guard<std::mutex> lk(s_mtx); s_play = gesture_there(i) ? i : -1; s_play_at = GetTickCount(); }
+void world_radio(const std::string &event) { std::lock_guard<std::mutex> lk(s_mtx); s_radio = event; }
 void world_gesture_stop() { std::lock_guard<std::mutex> lk(s_mtx); s_stop = true; }
 void world_time(int seconds) { std::lock_guard<std::mutex> lk(s_mtx); s_want.time = std::max(0, std::min(86399, seconds)); }
 void world_speed(float times) { std::lock_guard<std::mutex> lk(s_mtx); s_want.speed = times; s_want.new_speed = true; }

@@ -9,7 +9,7 @@
 #include <xinput.h>
 #define DIRECTINPUT_VERSION 0x0800
 #include <dinput.h>
-volatile bool g_ui_open, g_pad_hold, g_pad_wheel;
+volatile bool g_ui_open, g_pad_hold, g_pad_wheel; volatile WORD g_radio_hide;
 static bool keys_off() { return (g_ui_open && g_set.block_input) || g_cam_on; }
 static bool pad_off() { return keys_off() || g_pad_hold; }
 static BOOL (WINAPI *o_SetCursorPos)(int, int);
@@ -51,6 +51,7 @@ static DWORD WINAPI h_XInputGetState(DWORD i, XINPUT_STATE *s)
     else if (!r && s && (pose_on() || (g_pad_wheel && pose_asked()))) { hidden[i & 3] = FACE; s->Gamepad.wButtons &= ~FACE; s->Gamepad.bLeftTrigger = s->Gamepad.bRightTrigger = 0; s->Gamepad.wButtons &= ~(XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER); if (g_pad_wheel) wheel_only(s->Gamepad); } // no weapon in the hands
     else if (g_pad_wheel && !r && s) wheel_only(s->Gamepad);
     else if (!r && s && hidden[i & 3]) { if (!pose_ending()) hidden[i & 3] &= s->Gamepad.wButtons; s->Gamepad.wButtons &= ~hidden[i & 3]; } // until they are let go: B ends a gesture here, and is for reloading in the game, which would cut its end short
+    if (!r && s && !pad_off()) s->Gamepad.wButtons &= ~g_radio_hide;
     return r;
 }
 void input_ui_opened() { if (o_GetCursorPos) o_GetCursorPos(&s_cur); }

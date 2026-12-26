@@ -7,8 +7,9 @@
 #include "voices.h"
 #define SNAKE "/Assets/tpp/pack/player/parts/plvoice_snake"
 #define MINE "/Assets/tpp/pack/player/parts/plvoice_cg_"
-static struct Voice { const char *name, *bank; const uint8_t *fox2, *sdf; uint32_t nfox2, nsdf; uint64_t hash[2]; std::vector<uint8_t> pack[2]; int st; } s_voice[2] = {
-    { "ocelot", VOICE_BANK_OCELOT, VOICE_FOX2_OCELOT, VOICE_SDF_OCELOT, sizeof VOICE_FOX2_OCELOT, sizeof VOICE_SDF_OCELOT, {}, {}, 0 }, { "quiet", VOICE_BANK_QUIET, VOICE_FOX2_QUIET, VOICE_SDF_QUIET, sizeof VOICE_FOX2_QUIET, sizeof VOICE_SDF_QUIET, {}, {}, 0 } }; // st: 1 made, -1 could not be
+static struct Voice { const char *name, *bank; const uint8_t *fox2, *sdf; uint32_t nfox2, nsdf; uint64_t hash[2]; std::vector<uint8_t> pack[2]; int st; bool radio; } s_voice[4] = {
+    { "ocelot", VOICE_BANK_OCELOT, VOICE_FOX2_OCELOT, VOICE_SDF_OCELOT, sizeof VOICE_FOX2_OCELOT, sizeof VOICE_SDF_OCELOT, {}, {}, 0 }, { "quiet", VOICE_BANK_QUIET, VOICE_FOX2_QUIET, VOICE_SDF_QUIET, sizeof VOICE_FOX2_QUIET, sizeof VOICE_SDF_QUIET, {}, {}, 0 },
+    { "radio", VOICE_BANK_RADIO, VOICE_FOX2_RADIO, VOICE_SDF_RADIO, sizeof VOICE_FOX2_RADIO, sizeof VOICE_SDF_RADIO, {}, {}, 0 }, { "ocelot_radio", VOICE_BANK_OCELOT, VOICE_FOX2_OCELOT, VOICE_SDF_OCELOT, sizeof VOICE_FOX2_OCELOT, sizeof VOICE_SDF_OCELOT, {}, {}, 0, true } }; // radio: Snake's, that the avatar has too, with the radio lines as well. The last one: Ocelot's with them. // st: 1 made, -1 could not be
 static uint64_t s_snake[2]; static std::mutex s_mtx;
 void voice_start(uint64_t (*hash)(const char *))
 {
@@ -27,15 +28,16 @@ static bool make(Voice &v) // s_mtx held
 {
     if (v.st) return v.st > 0;
     v.st = -1; size_t n = 0; uint8_t *a = game_read(s_snake[0], &n), *b = nullptr, *m = nullptr; if (a && fpk_check(a, n)) v.pack[0].assign(a, a + n);
-    b = game_read(s_snake[1], &n); auto own = pack_of({ { std::string("/Assets/tpp/level_asset/chara/player/game_object/plvoice_cg_") + v.name + ".fox2", { v.fox2, v.nfox2 } }, { std::string("/Assets/tpp/sound/package/") + v.bank + ".sdf", { v.sdf, v.nsdf } } }, true);
-    Blob e = { own.data(), own.size() }; size_t size = 0; int rep = 0, add = 0; if (b && fpk_check(b, n) && (m = fpk_merge({ b, n }, &e, 1, 1, &size, &rep, &add)) && !rep && add == 2) v.pack[1].assign(m, m + size);
+    b = game_read(s_snake[1], &n); std::vector<std::pair<std::string, Blob>> of = { { std::string("/Assets/tpp/level_asset/chara/player/game_object/plvoice_cg_") + v.name + ".fox2", { v.fox2, v.nfox2 } }, { std::string("/Assets/tpp/sound/package/") + v.bank + ".sdf", { v.sdf, v.nsdf } } };
+    if (v.radio) { of.push_back({ "/Assets/tpp/level_asset/chara/player/game_object/plvoice_cg_radio.fox2", { VOICE_FOX2_RADIO, sizeof VOICE_FOX2_RADIO } }); of.push_back({ "/Assets/tpp/sound/package/" VOICE_BANK_RADIO ".sdf", { VOICE_SDF_RADIO, sizeof VOICE_SDF_RADIO } }); } auto own = pack_of(of, true);
+    Blob e = { own.data(), own.size() }; size_t size = 0; int rep = 0, add = 0; if (b && fpk_check(b, n) && (m = fpk_merge({ b, n }, &e, 1, 1, &size, &rep, &add)) && !rep && add == (int)of.size()) v.pack[1].assign(m, m + size);
     free(a); free(b); free(m); if (!v.pack[0].empty() && !v.pack[1].empty()) v.st = 1;
     put(v.st > 0 ? "voice: %s ready (%u and %u bytes)" : "! voice: %s could not be made (%u and %u bytes), it stays Snake's", v.name, (unsigned)v.pack[0].size(), (unsigned)v.pack[1].size()); return v.st > 0;
 }
-uint64_t voice_for(uint32_t type) // 5 Ocelot, 6 Quiet. 0: leave it to the game
+uint64_t voice_for(uint32_t type) // 5 Ocelot, 6 Quiet, and with the radio lines 0 Snake and 3 the avatar. 0: leave it to the game
 {
-    if (type != 5 && type != 6) return 0;
-    std::lock_guard<std::mutex> lk(s_mtx); return s_snake[0] && make(s_voice[type - 5]) ? s_voice[type - 5].hash[0] : 0;
+    const bool radio = g_set.radio && radio_ready() && radio_has((int)type); if (type != 5 && type != 6 && !radio) return 0; const int i = !radio ? type - 5 : type == 5 ? 3 : 2;
+    std::lock_guard<std::mutex> lk(s_mtx); return s_snake[0] && make(s_voice[i]) ? s_voice[i].hash[0] : 0;
 }
 const uint8_t *voice_pack(uint64_t h, size_t *size)
 {

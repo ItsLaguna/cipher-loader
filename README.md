@@ -29,6 +29,7 @@ I've also tried to keep it as compatible as possible with what already existed, 
 - **Field of view, camera distance, time, weather and hidden weapons** in the Tweaks tab, without needing Infinite Heaven.
 - **No-clip camera:** leave your character and fly anywhere, through walls too.
 - **Metal Gear Online's gestures** on a wheel, and playing as your avatar, Ocelot or Quiet.
+- **Metal Gear Online's radio lines** in the game's own command menu, for your avatar, Snake and Ocelot.
 - **Packs are merged:** when several mods change different files in the same `.fpk` or `.fpkd`, all of them work together.
 - **Conflicts:** see which mods change the same file and which one wins. Move a mod up to let it win, or set it to **Always win**.
 - **IHHook, Infinite Heaven and Zeta support:** files they need in the game folder are put there and taken out again for you, and your changed settings are kept.

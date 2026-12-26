@@ -214,6 +214,16 @@ The gestures of Metal Gear Online, for the character you play as. Turn on **Gest
 - It opens while you stand or crouch, not while you aim, ride, carry someone or do something else, and not in the Aerial Command Center or online missions. It needs a controller.
 - The animations are read from the copy of Metal Gear Online in your game folder (`mgo`). Nothing is copied or written. With Infinite Heaven on, its copy of them is used. That is also where they come from if Metal Gear Online doesn't have them, even with Infinite Heaven turned off.
 
+### Radio
+
+The radio lines of Metal Gear Online, for your avatar, Snake and Ocelot. Turn on **Radio of Metal Gear Online** and pick the 8 that are in the menu. Quiet and the soldiers don't have them.
+
+- Hold **LB** for the game's command menu, and press **RB** to change between the commands and the lines. It remembers which one you used last. Choose with the right stick and let go of LB. Knock and the sonar are on both.
+- **Y** (Triangle) changes between calm and loud.
+- **Voice** is for your avatar, which has the eight voices of Metal Gear Online. Snake and Ocelot have their own. Each voice has its own texts, in the language of your game.
+- After you turn it on, the lines come with the next mission or area you go to, and the title and the buttons in the menu after a restart.
+- It needs a controller. The sounds, the texts and the layout are read from the copy of Metal Gear Online in your game folder (`mgo`). Nothing is copied or written.
+
 ### Camera
 
 - **FOV** is how much the camera sees. Higher values show more around you, lower ones are closer.
@@ -397,6 +407,7 @@ IHHook changes some of the same functions. The two are made to work side by side
 | `pose.cpp` | Holding a gesture |
 | `blend.cpp` | Mixing the poses of gestures |
 | `tone.cpp` | The sounds of gestures |
+| `radio.cpp`, `menu.cpp`, `head.cpp` | The radio lines: the sounds and texts, the command menu, and its title and buttons |
 | `voice.cpp` | The voices of Ocelot and Quiet |
 | `extra.cpp` | The looks of Skull Face and Quiet's other outfits |
 | `world.cpp` | Camera, time, weather and hiding weapons |

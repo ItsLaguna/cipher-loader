@@ -183,6 +183,20 @@ static void wheel_draw()
     auto lines = wrap(s_wheel_hint ? "Not loaded yet" : there ? gesture_name(rest) : "Gestures", 100 * s_scale); const size_t names = lines.size(); lines.push_back(s_wheel_hint ? "next mission" : "B: cancel");
     float ty = c.y - ImGui::GetTextLineHeight() * lines.size() / 2; for (size_t i = 0; i < lines.size(); i++) { const ImVec2 s = ImGui::CalcTextSize(lines[i].c_str()); d->AddText(ImVec2((float)(int)(c.x - s.x / 2), (float)(int)ty), on ? IM_COL32_WHITE : col(i >= names ? ImGuiCol_TextDisabled : ImGuiCol_Text, 1), lines[i].c_str()); ty += ImGui::GetTextLineHeight(); }
 }
+static void bottom_text(const char *const *text, int n);
+// The radio of Metal Gear Online, for the avatar, Snake and Ocelot. It is in the game's own menu, see menu.cpp. RB changes between the two while the
+// menu is open, and the one that was used last is there the next time. Y is for calm or loud. s_radio: the menu is open, and can have it
+static bool s_radio;
+static void radio_poll(WORD all, bool busy)
+{
+    enum { LB = XINPUT_GAMEPAD_LEFT_SHOULDER, RB = XINPUT_GAMEPAD_RIGHT_SHOULDER, Y = XINPUT_GAMEPAD_Y }; static WORD was, held; const WORD down = all & ~was; was = all;
+    if (!g_set.radio || !radio_ready() || !menu_ok()) { s_radio = false; menu_radio(false); head_mode(0); g_radio_hide = 0; return; }
+    const bool open = menu_open(); if (g_set.radio_side || open || all & LB) world_wheel(); const int who = world_state().type; const bool me = radio_has(who); if (who >= 0) radio_who(who); menu_radio(me && g_set.radio_side);
+    s_radio = me && open && !busy && !(s_visible && !s_away); const WORD ours = !s_radio ? 0 : g_set.radio_side ? RB | Y : RB;
+    if (s_radio && down & RB) { g_set.radio_side = !g_set.radio_side; menu_radio(g_set.radio_side); settings_save(); }
+    else if (s_radio && g_set.radio_side && down & Y) { g_set.radio_loud = !g_set.radio_loud; settings_save(); }
+    head_mode(!me ? 0 : g_set.radio_side ? 2 : 1); held = (held | (down & ours)) & all; g_radio_hide = ours | held; // until they are let go
+}
 static bool cam_hinted() { return g_cam_on && (int)(g_cam_hint - GetTickCount()) > 0 && !g_ui_open; }
 static bool pose_hinted() { return s_pose_hint && (int)(s_pose_hint - GetTickCount()) > 0 && pose_on() && !g_ui_open && s_wheel != 2; }
 static void bottom_text(const char *const *text, int n) // in a box
@@ -236,7 +250,7 @@ static void pad_poll() // the controller shortcut opens and closes the window
     const bool combo3 = (all & g_set.pad_cam) == g_set.pad_cam; if (g_set.cam_fly && combo3 && !held3 && !release && (!s_visible || s_away)) { cam_toggle(false); release = true; }
     held = combo; held2 = combo2; held3 = combo3; if (!all) release = false;
     if (cam_poll(s_pad, release ? 0 : all)) release = all != 0;
-    pose_poll(all, release || g_cam_on); wheel_poll(all, release || g_cam_on);
+    pose_poll(all, release || g_cam_on); wheel_poll(all, release || g_cam_on); radio_poll(all, release || g_cam_on);
     if (release) s_pad = {}; // and do nothing in the window that just opened
     g_pad_hold = release; // the shortcut's own buttons don't reach the game
 }
@@ -1161,6 +1175,32 @@ static void draw_gestures(bool &save)
     if (!g_world_ok) note("Not available with this version of the game."); else if (from == GESTURES_READING) note("Reading Metal Gear Online's files..."); else if (from == GESTURES_NO_MGO) note("These come from Metal Gear Online, which isn't installed. Infinite Heaven has them too: with it in your list, even turned off, they work after a restart."); else if (from == GESTURES_UNKNOWN) note("They were not found in your copy of Metal Gear Online. Infinite Heaven has them too: with it in your list, even turned off, they work after a restart.");
     else if (g_set.gestures) { WorldState w = world_state(); if (!w.gestures && w.how != WORLD_ONLINE) ImGui::TextColored(C_INFO, "Not loaded yet, they come with the next mission or area you go to."); else if (g_set.pad_wheel & (g_set.pad_wheel - 1)) note("Press %s, keep one of them held, choose with the right stick and let go. B cancels. A gesture is held until you press B, and the left stick changes it.", pad_combo_name(g_set.pad_wheel).c_str()); else note("Hold %s, choose with the right stick and let go. B cancels. A gesture is held until you press B, and the left stick changes it.", pad_combo_name(g_set.pad_wheel).c_str()); }
 }
+static std::string radio_shown(int line) // in the game's language, if the letters are in the font of this window
+{
+    std::string t = radio_text(line, g_set.radio_loud, true); for (const char *p = t.c_str(); *p;) { unsigned c; p += std::max(1, ImTextCharFromUtf8(&c, p, nullptr)); if (!ImGui::GetFont()->FindGlyphNoFallback((ImWchar)c)) return radio_text(line, g_set.radio_loud); } return t;
+}
+static void draw_radio(bool &save)
+{
+    if (!section("Radio")) return;
+    ImGui::BeginDisabled(!g_world_ok && !g_set.radio); if (check("Radio of Metal Gear Online", &g_set.radio)) { save = true; if (g_set.radio) radio_read(); } ImGui::EndDisabled(); tip("Its radio lines, for your avatar, Snake and Ocelot. Quiet and the soldiers don't have them.");
+    if (g_set.radio && radio_ready()) {
+        static const char *const WHO[] = { "Male A", "Male B", "Male C", "Male D", "Female A", "Female B", "Female C", "Female D" }; static const char *const AT[] = { "Left 1", "Left 2", "Left 3", "Left 4", "Right 1", "Right 2", "Right 3", "Right 4" };
+        ImGui::Spacing(); const float in = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x; ImGui::Indent(in);
+        if (ImGui::BeginTable("radio", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) {
+            for (int c = 0; c < 2; c++) { ImGui::TableSetupColumn(c ? "b" : "a"); ImGui::TableSetupColumn(c ? "d" : "c", 0, 200 * s_scale); }
+            auto name = [](const char *t, bool second) { ImGui::TableNextColumn(); if (second) { ImGui::Dummy(ImVec2(8 * s_scale, 0)); ImGui::SameLine(); } ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(t); ImGui::SameLine(0, 10 * s_scale); ImGui::Dummy(ImVec2(0, 0)); ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1); };
+            ImGui::TableNextRow(); name("Voice", false); if (begin_combo("##voice", WHO[g_set.radio_voice])) { for (int i = 0; i < 8; i++) if (ImGui::Selectable(WHO[i], i == g_set.radio_voice)) { g_set.radio_voice = i; save = true; } ImGui::EndCombo(); } else tip("The voice of your avatar. Snake and Ocelot have their own.");
+            for (int k = 0; k < 8; k++) {
+                const int i = k / 2 + (k & 1) * 4; int &l = g_set.radio_line[i]; ImGui::PushID(i); if (!(k & 1)) ImGui::TableNextRow(); name(AT[i], k & 1);
+                if (begin_combo("##l", l < 0 ? "(empty)" : radio_shown(l).c_str(), ImGuiComboFlags_HeightLarge)) { if (ImGui::Selectable("(empty)", l < 0)) { l = -1; save = true; } for (int n = 0; n < 32; n++) { ImGui::PushID(n); if (ImGui::Selectable(radio_shown(n).c_str(), n == l)) { l = n; save = true; } ImGui::PopID(); } ImGui::EndCombo(); }
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Unindent(in);
+    }
+    ImGui::Spacing(); if (g_set.radio && !menu_ok()) note("Not available with this version of the game."); else if (g_set.radio && !radio_ready()) note("Not ready. The lines are read from Metal Gear Online, which has to be installed."); else if (g_set.radio) note("As your avatar, Snake or Ocelot, hold LB and press RB: the game's menu then has these lines instead of the commands. Choose with the right stick and let go of LB. Y is for calm or loud. They come with the next mission or area you go to."); if (g_set.radio && radio_ready() && menu_ok() && !head_there()) note("The title and the buttons in that menu come after a restart.");
+}
 static void draw_tweaks()
 {
     bool save = false; ImGui::BeginChild("tweaks", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
@@ -1215,7 +1255,7 @@ static void draw_tweaks()
         else if (me >= 0 && me < 3 && look_armless(g_set.look[me])) note("This look has its own left arm, so the bionic arm's gadgets are off while you wear it.");
         else note("With your own avatar, a look that has its own head can take a moment longer after loading: the game prepares your face first.");
     }
-    draw_gestures(save); draw_world(save); ImGui::EndChild(); if (save) settings_save();
+    draw_gestures(save); draw_radio(save); draw_world(save); ImGui::EndChild(); if (save) settings_save();
 }
 static void draw_settings()
 {

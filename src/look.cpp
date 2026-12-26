@@ -166,7 +166,7 @@ typedef uint64_t (*PathFn)(void *, uint32_t, uint32_t, uint32_t, uint64_t); stat
 template <int N> static uint64_t via(void *out, uint32_t type, uint32_t parts, uint32_t x, uint64_t y)
 {
     const int k = FNS[N].kind; Dress *d;
-    if (k == VOICE) { uint32_t f = 0; if ((type == 5 || type == 6) && !(s_me && get(s_me + 0x224, &f) && f >> 18 & 1)) if (uint64_t h = voice_for(type)) { s_path(out, h); return (uint64_t)(uintptr_t)out; } return s_fn[N](out, type, parts, x, y); } // a FOB brings their sounds itself
+    if (k == VOICE) { uint32_t f = 0; if ((type == 0 || type == 3 || type == 5 || type == 6) && !(s_me && get(s_me + 0x224, &f) && f >> 18 & 1)) if (uint64_t h = voice_for(type)) { s_path(out, h); return (uint64_t)(uintptr_t)out; } return s_fn[N](out, type, parts, x, y); } // a FOB brings their sounds itself
     if (k == HEAD || k == HEAD_ME) { // (outfit) -> does it take a separate head? For soldiers, and for an avatar
         uint32_t p = (uint32_t)(uintptr_t)out; uintptr_t b = k == HEAD ? (uintptr_t)TlsGetValue(s_tls) & 0xff : 1; d = &s_dress[b ? (b - 1) & 15 : 0]; // HEAD_ME: asked from elsewhere, about the player
         if (d->set && d->parts == p && d->as_parts != p) { p = d->as_parts; if (HEADLESS(p)) return 0; }

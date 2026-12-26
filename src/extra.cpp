@@ -51,7 +51,7 @@ static bool swap_str(Fox &x, const std::string &end, const Str &to) // every men
     x.str.erase(was); x.str[to.first] = to.second; return true;
 }
 static Str find_str(const Fox &x, const std::string &end) { for (auto &s : x.str) if (ends(s.second, end)) return s; return { 0, "" }; }
-struct Item { uint64_t key; uint32_t addr; };
+namespace { struct Item { uint64_t key; uint32_t addr; }; }
 static bool items(Fox &x, std::vector<Item> *v, const std::vector<Item> *to) // the list of what is in the file, kept by the first entity
 {
     Ent &e = x.ents[0]; uint8_t *p = prop(x, e, "dataList"); if (!p || p[9] != 2) return false;
@@ -125,6 +125,7 @@ static const char *const HEADS[] = { "chara/qui/Pictures/qui0_face0_def_bsm", "c
 // Skull Face's hat is a model of its own that hangs from a point on his head. The player's own models have nothing like that, and on a player it
 // does not show. So the hat is put into the model of the body here: its points move to where the head is, and all of them follow the bone of the head.
 #define SKL_HEAD 0x1566c3a88a1bull
+namespace {
 struct Model { // where everything is
     const uint8_t *d = nullptr; uint32_t size = 0, desc = 0, n = 0, n1 = 0, base = 0, len = 0, shapes = 0, info = 0, info_len = 0, buf_at = 0; bool ok = false;
     struct List { uint32_t at = 0, n = 0; bool is = false; } l[32]; uint32_t bufs[3][3] = {}; // type, size, where
@@ -142,6 +143,7 @@ struct Model { // where everything is
     }
     const uint8_t *at(int t, uint32_t i, uint32_t z) const { return d + l[t].at + i * z; }
 };
+}
 static bool point_at(Blob f, const char *name, float *to) // one of the points things hang from: its place, seen from its bone
 {
     for (uint32_t at = 32; (uint64_t)at + 96 <= f.size; ) { const uint8_t *q = f.data + at; uint32_t s = u32(q + 4), next = u32(q + 32); if ((uint64_t)at + s + strlen(name) < f.size && !strcmp((const char *)q + s, name)) { memcpy(to, q + 48, 12); return true; } if (!next || next > f.size) break; at += next; }

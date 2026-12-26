@@ -19,6 +19,8 @@ void settings_load()
         if (sscanf(l, " %63[a-z_] = %159[^\r\n]", k, v) != 2) continue;
         float fv = (float)atof(v); int iv = atoi(v), a[3] = { 0, 0, 0 }; std::string s = k;
         if (s == "update_check") g_set.update_check = iv != 0; else if (s == "theme") g_set.theme = iv; else if (s == "pad_combo") g_set.pad_combo = iv; else if (s == "pad_back") g_set.pad_back = iv; else if (s == "pad_wheel") g_set.pad_wheel = iv; else if (s == "block_input") g_set.block_input = iv != 0; else if (s == "trace_log") g_set.trace_log = iv != 0; else if (s == "toast_seconds") g_set.toast_seconds = fv;
+        else if (s == "radio") { int r = 0, x = 0, side = 0, loud = 0; if (sscanf(v, "%d %d %d %d", &r, &x, &side, &loud) >= 2) g_set.radio = r != 0, g_set.radio_voice = std::max(0, std::min(7, x)), g_set.radio_side = side != 0, g_set.radio_loud = loud != 0; }
+        else if (s == "radio_lines") { int l[8]; if (sscanf(v, "%d %d %d %d %d %d %d %d", l, l + 1, l + 2, l + 3, l + 4, l + 5, l + 6, l + 7) == 8) for (int i = 0; i < 8; i++) g_set.radio_line[i] = std::max(-1, std::min(31, l[i])); }
         else if (s == "ui_scale") g_set.ui_scale = fv; else if (s == "font") g_set.font = iv;
         else if (s == "opacity") g_set.opacity = fv; else if (s == "rounding") g_set.rounding = fv;
         else if (s == "custom_accent") g_set.custom_accent = iv != 0;
@@ -71,6 +73,7 @@ void settings_save()
         g_set.toggle_key, g_set.pad_toggle, g_set.live_textures, g_set.hide_swaps, g_set.toast, g_set.new_mods_enabled, g_set.show_activity, g_set.feed_height, g_set.detail_width);
     fprintf(f, "theme = %d\npad_combo = %d\npad_back = %d\npad_wheel = %d\nblock_input = %d\ntrace_log = %d\ntoast_seconds = %g\n", g_set.theme, g_set.pad_combo, g_set.pad_back, g_set.pad_wheel, g_set.block_input, g_set.trace_log, g_set.toast_seconds);
     fprintf(f, "look_effects = %d\ngesture_neutral = %s\n", g_set.look_fx, g_set.neutral.empty() ? "-" : g_set.neutral.c_str());
+    fprintf(f, "radio = %d %d %d %d\nradio_lines =", g_set.radio, g_set.radio_voice, g_set.radio_side, g_set.radio_loud); for (int l : g_set.radio_line) fprintf(f, " %d", l); fprintf(f, "\n");
     fprintf(f, "gesture_sound = %d %g\n", g_set.tone, g_set.tone_volume);
     fprintf(f, "cam_fly = %d %d %g %d %d %d\n", g_set.cam_fly, g_set.cam_invert, g_set.cam_speed, g_set.cam_key, g_set.pad_cam, g_set.cam_clean);
     fprintf(f, "update_check = %d\nlive_models = %d\n", g_set.update_check, g_set.live_models);

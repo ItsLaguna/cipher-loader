@@ -63,10 +63,11 @@ static Stream *new_stream(uint8_t *data, uint64_t size) {
 typedef uint8_t (*FindFn)(uint64_t, void *, uint64_t *, uint64_t *, void *, void **, uint32_t);
 static FindFn s_find; static __thread DWORD s_reading; // this thread, while it is in game_read
 static INIT_ONCE s_once = INIT_ONCE_STATIC_INIT;
-static BOOL CALLBACK setup(PINIT_ONCE, void *, void **) { mods_start(s_game_hash); gesture_start(s_game_hash); voice_start(s_game_hash); extra_start(s_game_hash); return TRUE; } // at the first file request, when the game's functions can be used
+static BOOL CALLBACK setup(PINIT_ONCE, void *, void **) { mods_start(s_game_hash); gesture_start(s_game_hash); voice_start(s_game_hash); radio_start(s_game_hash); head_files(s_game_hash); extra_start(s_game_hash); return TRUE; } // at the first file request, when the game's functions can be used
 static uint8_t h_first(uint64_t h, void *name, uint64_t *off, uint64_t *size, void *mount, void **st)
 {
     InitOnceExecuteOnce(&s_once, setup, 0, 0);
+    radio_first(h);
     uint64_t *want = (uint64_t *)TlsGetValue(s_tls); if (want && !*want) *want = h; // tells h_open which file this is
     auto now = mods_index(), x = now; if (st && GetCurrentThreadId() != s_reading) x = tex_index(h, now);
     if (st && g_set.trace_log && GetCurrentThreadId() != s_reading) { int r = x->find(h); put("file %016llx  %s", h, r < 0 ? "" : x->file(r).rel.c_str()); }
@@ -74,6 +75,7 @@ static uint8_t h_first(uint64_t h, void *name, uint64_t *off, uint64_t *size, vo
     int r = x->find(h);
     if (r >= 0 && !st) { if (off) *off = 0; if (size) *size = x->file(r).size; return 1; } // only asked if it exists
     if (size_t n = 0; r < 0 && !st && (gesture_pack(h, &n) || voice_pack(h, &n) || extra_pack(h, &n))) { if (off) *off = 0; if (size) *size = n; return 1; }
+    if (r < 0 && !st && radio_file(h, nullptr)) { if (off) *off = 0; if (size) *size = radio_size(); return 1; }
     if (mods_is_pack(h)) return o_first(h, name, off, size, mount, st); // packs are merged in h_open, once the original is open
     if (r >= 0) {
         const Mod &m = *x->refs[r].mod; const ModFile &f = x->file(r); size_t n = 0; uint8_t *b = mods_read(m, f, &n); Stream *s = b ? new_stream(b, n) : nullptr;
@@ -139,8 +141,10 @@ static int32_t *h_open(Request *q, int32_t *res, void *path, void *params, uint3
     if (h && mods_is_pack(h)) { auto x = mods_index(); int f = x->find(h); bool ok = f >= 0 && merge(q, r, h, *x, f); loaded_set(h, f < 0 ? "" : ok ? x->source(h) : "!" + x->source(h)); }
     if (size_t n = 0; h && *r < 0) if (const uint8_t *g = gesture_pack(h, &n)) if (uint8_t *b = (uint8_t *)malloc(n)) { memcpy(b, g, n); if (Stream *s = new_stream(b, n)) { q->type = 2; q->stream = s; *r = 0; put("gestures: the game loads their pack (%u bytes)", (unsigned)n); } }
     if (size_t n = 0; h && *r < 0) if (const uint8_t *g = voice_pack(h, &n)) if (uint8_t *b = (uint8_t *)malloc(n)) { memcpy(b, g, n); if (Stream *s = new_stream(b, n)) { q->type = 2; q->stream = s; *r = 0; } }
+    if (std::vector<uint8_t> v; h && *r < 0 && radio_file(h, &v)) if (uint8_t *b = (uint8_t *)malloc(v.size())) { memcpy(b, v.data(), v.size()); if (Stream *s = new_stream(b, v.size())) { q->type = 2; q->stream = s; *r = 0; } }
     if (size_t n = 0; h && *r < 0) if (const uint8_t *g = extra_pack(h, &n)) if (uint8_t *b = (uint8_t *)malloc(n)) { memcpy(b, g, n); if (Stream *s = new_stream(b, n)) { q->type = 2; q->stream = s; *r = 0; put("look: the game loads %016llx (%u bytes)", h, (unsigned)n); } }
     if (h && *r >= 0 && q->type == 2 && look_uses(h)) add_points(q, h);
+    if (h && *r >= 0 && q->type == 2 && head_uses(h)) if (size_t n = 0; uint8_t *orig = read_original(q->stream, &n)) { if (uint8_t *b = head_add(orig, &n)) { if (Stream *s = new_stream(b, n)) { s_release(q->stream); q->stream = s; } else free(b); } free(orig); }
     return r;
 }
 
@@ -176,7 +180,7 @@ static void start()
     s_find = (FindFn)fd.find; s_game_hash = (HashFn)fd.hash; s_release = (ReleaseFn)fd.release;
     o_first = (FirstFn)copy_start(fd.first, 14); o_open = (OpenFn)copy_start(fd.open, 18);
     int a = hook(fd.first, (void *)h_first), b = a && hook(fd.open, (void *)h_open); put(a && b ? "# ready" : "# FAILED: could not hook (%d %d)", a, b);
-    crash_start(base); live_start(base); player_start(base); world_start(base); effect_start(base, hook_both); pose_start(base, hook_both); blend_start(base, hook_both); overlay_start(base);
+    crash_start(base); live_start(base); player_start(base); world_start(base); menu_start(base); head_start(base, hook_both); effect_start(base, hook_both); pose_start(base, hook_both); blend_start(base, hook_both); overlay_start(base);
 }
 
 // ---- passing the real msacm32 functions through ----

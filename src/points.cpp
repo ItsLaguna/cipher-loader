@@ -54,7 +54,9 @@ static std::vector<uint8_t> with_points(Blob f, uint32_t last, const std::vector
     }
     o.resize((o.size() + 15) & ~(size_t)15); w32(o.data() + last + 32, first - last); w32(o.data() + 8, (uint32_t)o.size()); return o;
 }
+namespace {
 struct Model { std::string file; std::vector<Point> points; std::vector<Bone> bones; Blob fcnp = {}; uint32_t last = 0; };
+}
 static void look_in(void *arg, const char *name, const uint8_t *d, uint32_t n) { std::string s = name; size_t e = s.rfind('.'); if (e != std::string::npos && (s.substr(e) == ".fcnp" || s.substr(e) == ".fmdl")) (*(std::map<std::string, Blob> *)arg)[s] = { d, n }; }
 static Model model_of(Blob pack) // the main model in a pack: the one with the most points
 {

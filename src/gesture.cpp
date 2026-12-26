@@ -56,6 +56,16 @@ static uint8_t *dat_read(const Dat &d, uint64_t entry, uint32_t most, uint64_t *
     return nullptr;
 }
 
+uint8_t *mgo_read(uint64_t hash, size_t *size)
+{
+    const std::wstring dir = g_home.substr(0, g_home.find_last_of(L'\\')) + L"\\mgo\\"; uint8_t *r = nullptr; WIN32_FIND_DATAW fd; HANDLE f = FindFirstFileW((dir + L"*.dat").c_str(), &fd); if (f == INVALID_HANDLE_VALUE) return nullptr;
+    do {
+        Dat d; if (!wcsncmp(fd.cFileName, L"texture", 7) || !dat_open(d, dir + fd.cFileName)) continue;
+        for (uint64_t e : d.list) if ((uint32_t)e == (uint32_t)(hash >> 32) && (uint8_t)(e >> 32) == (uint8_t)hash) { uint64_t h = 0; uint8_t *p = dat_read(d, e, 0x10000000, &h, size); if (p && h == hash) { r = p; break; } free(p); }
+    } while (!r && FindNextFileW(f, &fd));
+    FindClose(f); return r;
+}
+
 // ---- a set of animations (.mtar) ----
 // A header, 32 bytes for each animation, how the bones are laid out, the animations, and what goes with some of them.
 struct Clip { uint64_t name; uint32_t at, size, extra, end; const uint8_t *entry; }; // extra: right after it. end: one more part, near the end of the file

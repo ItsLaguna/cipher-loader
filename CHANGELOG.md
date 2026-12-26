@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.19.0
+
+- **New:** the **radio lines of Metal Gear Online** (Tweaks, Radio). Your avatar has one of its eight voices, and **Snake** and **Ocelot** their own. They are in the game's own menu: hold **LB** and press **RB** to change between the commands and the lines. Knock and the sonar stay where they are. **Y** is for calm or loud. The title and the buttons are Metal Gear Online's own. You can change the voice of your avatar at any time, and each has its own texts, in the language of your game. They are read from your own copy of Metal Gear Online.
+
 ## 0.18.10
 
 - **Fixed:** with a Neutral gesture set, letting go of the left stick goes back to it, also after you chose another one on the wheel.
