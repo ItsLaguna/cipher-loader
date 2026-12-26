@@ -1,3 +1,4 @@
+#include <math.h>
 #include "fpk.h"
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +28,21 @@ static int rank_of(const char *k, int d) {
     const char *x = strrchr(k, '.'); const char *const *o = d ? FPKD_ORDER : FPK_ORDER; int i = 0;
     for (; o[i]; i++) if (x && !strcmp(x + 1, o[i])) return i;
     return i;
+}
+int fpk_rank(const char *name, int d) { return rank_of(name, d); }
+void fpk_name_sum(const char *name, uint32_t n, uint8_t *out) { // MD5, for names up to 1000 letters
+    static const uint8_t S[16] = { 7,12,17,22, 5,9,14,20, 4,11,16,23, 6,10,15,21 }; uint8_t m[1088] = {0}; uint32_t s[4] = { 0x67452301, 0xefcdab89, 0x98badcfe, 0x10325476 };
+    if (n > 1000) n = 1000;
+    memcpy(m, name, n); m[n] = 0x80; uint32_t all = (n + 9 + 63) / 64 * 64, bits = n * 8; memcpy(m + all - 8, &bits, 4);
+    for (uint32_t at = 0; at < all; at += 64) {
+        uint32_t a = s[0], b = s[1], c = s[2], e = s[3];
+        for (uint32_t i = 0; i < 64; i++) {
+            uint32_t f, g; if (i < 16) { f = (b & c) | (~b & e); g = i; } else if (i < 32) { f = (e & b) | (~e & c); g = (5 * i + 1) % 16; } else if (i < 48) { f = b ^ c ^ e; g = (3 * i + 5) % 16; } else { f = c ^ (b | ~e); g = (7 * i) % 16; }
+            f += a + (uint32_t)floor(fabs(sin(i + 1.0)) * 4294967296.0) + u32(m + at + g * 4); a = e; e = c; c = b; uint32_t r = S[i / 16 * 4 + i % 4]; b += f << r | f >> (32 - r);
+        }
+        s[0] += a; s[1] += b; s[2] += c; s[3] += e;
+    }
+    memcpy(out, s, 16);
 }
 static int cmp_a(const void *a, const void *b) { const Ent *x = a, *y = b; return x->rank != y->rank ? x->rank - y->rank : strcmp(x->key, y->key); }
 static int cmp_d(const void *a, const void *b) { const Ent *x = a, *y = b; return x->rank != y->rank ? x->rank - y->rank : strcmp(y->key, x->key); }

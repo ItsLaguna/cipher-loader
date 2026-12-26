@@ -186,15 +186,16 @@ Shows another outfit on your character while the one you selected in the game st
   - **The one you selected** is who you pick when you prepare a mission. Choose this to play as one of your soldiers.
   - **Snake** is always Snake, whoever you picked there.
   - **Your avatar** has the face you made at the start of the game.
-  - **Ocelot** and **Quiet** are the ones from FOBs, with their own voice. The looks below don't show on them. Ocelot uses the TORNADO-6 with both hands, like in FOBs.
+  - **Ocelot** and **Quiet** are the ones from FOBs, with their own voice. The looks below don't show on them, except Quiet's own three outfits, which have a line of their own while you play as her. Ocelot uses the TORNADO-6 with both hands, like in FOBs.
   - It changes right away, also in the Aerial Command Center. If the game ever closes while it loads with Ocelot or Quiet, they come in a moment after loading from then on, until you choose them again.
   - While you prepare a mission, in online missions, and where the story decides who you are, you are who you selected in the game.
-- Outfits the game doesn't let you wear are there as well: the hospital patient, Ocelot and Quiet. Where a model lacks the points that weapons and gear hang from, Cipher adds them from an outfit that has them.
+- Outfits the game doesn't let you wear are there as well: the hospital patient and Skull Face. Ocelot and Quiet are under **Play as**, and Quiet has three more outfits there: from the hospital, Gray XOF and Sniper Wolf. Where a model lacks the points that weapons and gear hang from, Cipher adds them from an outfit that has them.
+- For Skull Face and Quiet's three outfits the game has no version for the player, so Cipher makes one in memory, from the files of the characters in the game. **Hat** next to Skull Face takes his hat off or puts it back on. If he doesn't load, Cipher tries him without the hat, and then with a stiff coat (`skull_moves = 0` in the settings file). These models are sorted into body, arms and head as well, because the game hides parts of you in first person, behind binoculars and with the iDroid.
 
 **Good to know**
 
 - Some looks have their own left arm. The bionic arm's gadgets are off while you wear one. If the bionic arm is out when you pick it, put it away first.
-- Looks with their own head go back to your selected outfit in the Aerial Command Center (ACC), and return in the next mission. Your avatar is there with you and borrows its body from the same files.
+- Looks with their own head show in the Aerial Command Center (ACC) too. Your avatar is there with you and borrows its body from the same files, so it wears the same look. If it ever doesn't load, Cipher goes back to your selected outfit there until the next mission.
 - If a look doesn't load, Cipher goes back to the selected outfit by itself. If the game closes while a look is loading, that look is off at the next start.
 
 ### Gestures
@@ -368,6 +369,7 @@ IHHook changes some of the same functions. The two are made to work side by side
 | `player.cpp` | Loading the player's character again when its files change |
 | `gesture.cpp` | Finding the gestures in Metal Gear Online's files |
 | `voice.cpp` | The voices of Ocelot and Quiet |
+| `extra.cpp` | The looks of Skull Face and Quiet's other outfits |
 | `world.cpp` | Camera, time, weather and hiding weapons |
 | `look.cpp` | Looks |
 | `points.cpp` | Adding the points that weapons and gear hang from to models without them |

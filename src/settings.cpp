@@ -25,11 +25,12 @@ void settings_load()
         else if (s == "own_colours") { int a[4] = {}; sscanf(v, "%d %d %d %d", &a[0], &a[1], &a[2], &a[3]); for (int i = 0; i < 4; i++) g_set.custom_part[i] = a[i] != 0; }
         else if (s == "tick_colour" || s == "slider_colour" || s == "background_colour" || s == "field_colour") { float *p = g_set.part[s[0] == 't' ? 0 : s[0] == 's' ? 1 : s[0] == 'b' ? 2 : 3]; sscanf(v, "%f %f %f", &p[0], &p[1], &p[2]); }
         else if (s == "accent") sscanf(v, "%f %f %f %f", &g_set.accent[0], &g_set.accent[1], &g_set.accent[2], &g_set.accent[3]);
-        else if (s == "toggle_key") g_set.toggle_key = iv; else if (s == "look") sscanf(v, "%d %d %d", &g_set.look[0], &g_set.look[1], &g_set.look[2]); else if (s == "look_camo") sscanf(v, "%d %d %d", &g_set.look_camo[0], &g_set.look_camo[1], &g_set.look_camo[2]); else if (s == "live_models") g_set.live_models = iv != 0; else if (s == "live_textures") g_set.live_textures = iv != 0; else if (s == "hide_swaps") g_set.hide_swaps = iv != 0; else if (s == "pad_toggle") g_set.pad_toggle = iv != 0;
+        else if (s == "toggle_key") g_set.toggle_key = iv; else if (s == "look") sscanf(v, "%d %d %d %d", &g_set.look[0], &g_set.look[1], &g_set.look[2], &g_set.look[3]); else if (s == "look_camo") sscanf(v, "%d %d %d", &g_set.look_camo[0], &g_set.look_camo[1], &g_set.look_camo[2]); else if (s == "live_models") g_set.live_models = iv != 0; else if (s == "live_textures") g_set.live_textures = iv != 0; else if (s == "hide_swaps") g_set.hide_swaps = iv != 0; else if (s == "pad_toggle") g_set.pad_toggle = iv != 0;
         else if (s == "gestures") g_set.gestures = atoi(v) != 0;
         else if (s == "gesture_wheel") { char w[8][40] = {}; int n = sscanf(v, "%39s %39s %39s %39s %39s %39s %39s %39s", w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]); for (int i = 0; i < n; i++) g_set.wheel[i] = w[i]; }
         else if (s == "avatar") g_set.avatar = std::max(-1, std::min(4, atoi(v)));
         else if (s == "selected") g_set.selected = std::string(v).substr(0, strspn(v, "0123456789,;-"));
+        else if (s == "skull_moves") g_set.skull = atoi(v) != 0; else if (s == "skull_hat") g_set.hat = atoi(v) != 0;
         else if (s == "acc_together") g_set.acc_direct = atoi(v) != 0;
         else if (s == "fov") sscanf(v, "%f %f", &g_set.fov[0], &g_set.fov[1]); else if (s == "camera_distance") sscanf(v, "%f %f", &g_set.cam_far[0], &g_set.cam_far[1]); else if (s == "hide_weapons") { int a = 0, b = 0, c = 1; sscanf(v, "%d %d %d", &a, &b, &c); g_set.hide_back = a != 0; g_set.hide_hip = b != 0; g_set.hide_quick = c != 0; }
         else if (s == "toast") g_set.toast = iv != 0; else if (s == "new_mods_enabled") g_set.new_mods_enabled = iv != 0;
@@ -38,7 +39,7 @@ void settings_load()
     }
     fclose(f);
     // Keep values sane if the file was edited by hand.
-    for (int i = 0; i < 3; i++) look_check(i, &g_set.look[i], &g_set.look_camo[i]);
+    for (int i = 0; i < 4; i++) look_check(i, &g_set.look[i], &g_set.look_camo[i]);
     if (!(g_set.ui_scale >= 0.5f && g_set.ui_scale <= 3)) g_set.ui_scale = 1;
     if (!(g_set.opacity >= 0.2f && g_set.opacity <= 1)) g_set.opacity = 0.94f;
     if (!(g_set.rounding >= 0 && g_set.rounding <= 12)) g_set.rounding = 6;
@@ -70,7 +71,7 @@ void settings_save()
     fprintf(f, "camera_distance = %g %g\n", g_set.cam_far[0], g_set.cam_far[1]);
     if (!g_set.selected.empty()) fprintf(f, "selected = %s\n", g_set.selected.c_str());
     fprintf(f, "avatar = %d\nacc_together = %d\ngestures = %d\ngesture_wheel =", g_set.avatar, g_set.acc_direct, g_set.gestures); for (auto &w : g_set.wheel) fprintf(f, " %s", w.empty() ? "-" : w.c_str()); fprintf(f, "\n"); fprintf(f, "fov = %g %g\nhide_weapons = %d %d %d\n", g_set.fov[0], g_set.fov[1], g_set.hide_back, g_set.hide_hip, g_set.hide_quick);
-    fprintf(f, "look = %d %d %d\nlook_camo = %d %d %d\n", g_set.look[0], g_set.look[1], g_set.look[2], g_set.look_camo[0], g_set.look_camo[1], g_set.look_camo[2]);
+    fprintf(f, "look = %d %d %d %d\nskull_moves = %d\nskull_hat = %d\nlook_camo = %d %d %d\n", g_set.look[0], g_set.look[1], g_set.look[2], g_set.look[3], g_set.skull, g_set.hat, g_set.look_camo[0], g_set.look_camo[1], g_set.look_camo[2]);
     for (auto &o : g_set.ignored) fprintf(f, "ignore:%s = %s\n", o.first.c_str(), o.second.c_str());
     { std::lock_guard<std::mutex> lk(s_mtx); for (auto &o : s_pages) fprintf(f, "page:%s = %s\n", o.first.c_str(), o.second.c_str()); }
     for (auto &o : g_set.open) fprintf(f, "open:%s = %d\n", o.first.c_str(), o.second);

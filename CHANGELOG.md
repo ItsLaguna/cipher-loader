@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.16.7
+
+- **New looks** (Tweaks, Look): **Skull Face**, with or without his hat, and three outfits for **Quiet** while you play as her: from the **hospital** in the prologue, **Gray XOF** and **Sniper Wolf**. She keeps her voice and abilities. Cipher puts them together from the game's own files.
+- **Changed:** Ocelot and Quiet are no longer looks for Snake and your soldiers, because you can play as them.
+- Looks with their own head (Raiden, Cyborg Ninja, Solid Snake, Parasite Suit and the experimental ones) show in the **Aerial Command Center** too.
+
 ## 0.15.6
 
 - **New:** play as **Ocelot** or **Quiet** in any mission (Tweaks, Look, **Play as**), and see them in the Aerial Command Center. These are the real characters from FOBs, with their own voice, not just their look on Snake. The pause menu keeps working.

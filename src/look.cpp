@@ -12,12 +12,14 @@ volatile bool g_look_ok; static uint8_t *s_me, **s_wrap; // s_wrap -> what holds
 #define ARMLESS(p) (((p) >= 3 && (p) <= 6) || (p) == 14 || ((p) >= 19 && (p) <= 22)) // and these their own left arm
 #define OWN_ARM(p) (ARMLESS(p) || (p) >= OCELOT) // no bionic arm on these
 #define ALL 7
-static const LookOutfit OUTFITS[] = { // who: 1 Snake, 2 male soldiers, 4 female soldiers
+static int base_of(int p) { return p == LOOK_SKULL || p == LOOK_SKHAT ? OCELOT : p >= LOOK_XOF ? QUIET : p; } // which outfit of the game it is, in everything but its files
+static const LookOutfit OUTFITS[] = { // who: 1 Snake, 2 male soldiers, 4 female soldiers, 8 Quiet
     { 0, ALL, "Standard fatigues" }, { 1, 1, "Fatigues with scarf" }, { 7, 1, "Naked fatigues" }, { 8, ALL, "Sneaking Suit" }, { 2, 1, "SV-Sneaking Suit" }, { 9, ALL, "Battle Dress" }, { 10, ALL, "Parasite Suit" },
     { 11, 1, "Leather Jacket" }, { 12, 1, "Naked Gold" }, { 13, 1, "Naked Silver" }, { 4, ALL, "Solid Snake (MGS1)" }, { 5, ALL, "Cyborg Ninja" }, { 6, ALL, "Raiden" },
     { 15, 3, "Fatigues (Naked Snake)" }, { 16, 3, "Fatigues, naked (Naked Snake)" }, { 17, 3, "Sneaking Suit (Naked Snake)" }, { 18, 3, "Tuxedo" }, { 19, 4, "Jumpsuit (EVA)" }, { 20, 4, "Jumpsuit, open (EVA)" },
     { 21, 4, "Sneaking Suit (The Boss)" }, { 22, 4, "Sneaking Suit, open (The Boss)" }, { 23, 6, "Swimsuit" }, { 24, 6, "Goblin Swimsuit" }, { 25, 6, "Megalodon Swimsuit" },
-    { 3, ALL, "Hospital (prologue)" }, { OCELOT, ALL, "Ocelot" }, { QUIET, ALL, "Quiet" } }; // the special ones are last
+    { 3, ALL, "Hospital (prologue)" }, { LOOK_SKULL, ALL, "Skull Face" }, // the special ones are last
+    { LOOK_HOSP, 8, "Quiet, hospital" }, { LOOK_XOF, 8, "Quiet, Gray XOF" }, { LOOK_WOLF, 8, "Quiet, Sniper Wolf" } }; // she and Ocelot can be played as, so they are no looks for others
 static const struct { uint8_t id; const char *name; } CAMOS[] = {
     { 0, "Olive Drab" }, { 1, "Splitter" }, { 2, "Square" }, { 3, "Tiger Stripe" }, { 4, "Gold Tiger" }, { 5, "Desert Fox" }, { 6, "Woodland" }, { 7, "Wetwork" }, { 8, "Gray Urban" }, { 9, "Blue Urban" }, { 10, "APD" }, { 13, "Black Ocelot" }, { 26, "Animals" },
     { 36, "Woodland Fleck" }, { 37, "Ambush" }, { 38, "Solum" }, { 39, "Dead Leaf" }, { 40, "Lichen" }, { 41, "Stone" }, { 42, "Parasite Mist" }, { 43, "Old Rose" }, { 44, "Brick Red" }, { 45, "Iron Blue" }, { 46, "Steel Grey" }, { 47, "Tselinoyarsk" },
@@ -37,7 +39,7 @@ void look_check(int who, int *outfit, int *camo) // drops what does not exist
     if (!ok) *outfit = -1;
     if (!camo_fits(*camo, *outfit)) *camo = -1;
 }
-static int group(uint32_t type) { return type == 0 || type == 3 ? 0 : type == 1 ? 1 : type == 2 ? 2 : -1; }
+static int group(uint32_t type) { return type == 6 ? 3 : type == 0 || type == 3 ? 0 : type == 1 ? 1 : type == 2 ? 2 : -1; }
 template <class T> static bool get(const void *p, T *to) { if ((uintptr_t)p < 0x10000 || IsBadReadPtr(p, sizeof(T))) return false; memcpy(to, p, sizeof(T)); return true; }
 static uint8_t *control() { uint8_t *w, *c; return s_wrap && get(s_wrap, &w) && w && get(w + 0x10, &c) ? c : nullptr; }
 int look_slot(uint32_t i) // where character i has its packs: the player's own come first
@@ -51,19 +53,22 @@ static bool face_done(int k) { uint8_t *c = control(), a = 0, b = 1; return c &&
 // In the Aerial Command Center the avatar is there as a second character. It brings only its head and
 // takes the body out of the packs of the player, as both wear the same selected outfit. Those packs then
 // have to hold it: with a look that has a head of its own the avatar's body is missing, and the game waits
-// for it for ever. So these looks pause as long as there is a second character.
+// for it for ever. So the avatar wears the same look, and both change at the same time. That is how it is for an
+// outfit with its own head that was selected in the game: it needs no face then. If it does not load, these looks pause there.
 static bool company() { uint32_t n = 0; return s_me && get(s_me + 0x228, &n) && n > 1 && n < 16; }
-bool look_paused(int who) { return who == 0 && g_set.look[0] >= 0 && HEADLESS(g_set.look[0]) && company(); }
+static int s_never = -1; // the look that was tried there, and did not load
+bool look_paused(int who) { return who == 0 && g_set.look[0] >= 0 && HEADLESS(g_set.look[0]) && company() && s_never == g_set.look[0]; }
 struct Dress { bool set; uint8_t type, parts, camo, as_type, as_parts, as_camo; }; // what was selected, and what is shown for it
 static void choose(int k, Dress *d) // from type and parts
 {
-    d->as_type = d->type; d->as_parts = d->parts; int g = group(d->type), p = d->parts; if (g < 0 || p == 3 || p == 14 || p >= OCELOT) return; // the prologue, the avatar editor, Ocelot, Quiet
-    int l = g_set.look[g]; if (l < 0 || (l != p && look_paused(g)) || (d->type == 3 && HEADLESS(l) && !face_done(k))) return;
-    d->as_parts = l; if (l == OCELOT) d->as_type = 5; else if (l == QUIET) d->as_type = 6; // to the game they are characters, not outfits
+    d->as_type = d->type; d->as_parts = d->parts; int g = group(d->type), p = d->parts; if (g == 3 && p == QUIET && base_of(g_set.look[3]) == QUIET) { d->as_parts = g_set.look[3]; return; }
+    if (g < 0 || g == 3 || p == 3 || p == 14 || p >= OCELOT) return; // the prologue, the avatar editor, Ocelot, Quiet
+    int l = g_set.look[g]; if (l < 0 || (l != p && look_paused(g)) || (d->type == 3 && HEADLESS(l) && !(k > 0 && company()) && !face_done(k))) return;
+    d->as_parts = l == LOOK_SKULL && g_set.hat ? LOOK_SKHAT : l; if (base_of(l) == OCELOT) d->as_type = 5; else if (base_of(l) == QUIET) d->as_type = 6; // to the game they are characters, not outfits
 }
 static uint8_t choose_camo(const Dress &d, uint8_t camo) // no choice made: the one that is worn, if this outfit comes in it
 {
-    int g = group(d.type), l = d.as_parts, p = d.parts, c = g < 0 ? -1 : g_set.look_camo[g]; if (g < 0 || p == 3 || p == 14 || p >= OCELOT || g_set.look[g] != l) return camo;
+    int g = group(d.type), l = d.as_parts, p = d.parts, c = g < 0 ? -1 : g_set.look_camo[g]; if (g < 0 || g == 3 || p == 3 || p == 14 || p >= OCELOT || g_set.look[g] != l) return camo;
     if (c >= 0 && camo_fits(c, l)) return c;
     if (l == p || (fatigues(l) && fatigues(p))) return camo;
     if (swim(l) && swim(p) && camo >= OWN[p] && camo < OWN[p] + 12) return OWN[l] + (camo - OWN[p]);
@@ -87,9 +92,14 @@ bool look_uses(uint64_t pack)
 volatile bool g_look_waiting, g_look_arm; const char *volatile g_look_note;
 bool look_shown(uint32_t i) { int k = look_slot(i); return k >= 0 && s_dress[k].set && (s_dress[k].as_parts != s_dress[k].parts || s_dress[k].as_type != s_dress[k].type); }
 bool look_is_played(uint32_t i) { int k = look_slot(i); return k >= 0 && s_dress[k].set && (k ? s_dress[k].type >= 5 : s_dress[k].type >= 3); }
-bool look_give_up(uint32_t i)
+int look_give_up(uint32_t i)
 {
+    if (int s = look_slot(i); s >= 0 && s_dress[s].set && base_of(s_dress[s].as_parts) == OCELOT && s_dress[s].as_parts != OCELOT) { // with less on him, until it works
+        static DWORD last; static int any; DWORD now = GetTickCount(); if (any && now - last < 3000) return any; // two characters, one problem
+        if (s_dress[s].as_parts == LOOK_SKHAT || g_set.skull) { last = now; if (s_dress[s].as_parts == LOOK_SKHAT) any = 3, g_set.hat = false; else any = 2, g_set.skull = 0; settings_save(); extra_again(); put("! look: Skull Face did not load, now %s", extra_how()); return any; }
+    }
     int k = look_slot(i), g = k < 0 || !s_dress[k].set ? -1 : group(s_dress[k].type); if (g < 0 || (g_set.look[g] < 0 && !look_shown(i))) return false;
+    if (int l = s_dress[k].as_parts == LOOK_SKHAT ? LOOK_SKULL : s_dress[k].as_parts; g == 0 && s_never != l && HEADLESS(l) && company()) { s_never = l; put("! look: outfit %d as %d did not load next to the avatar, it waits for the next mission", s_dress[k].parts, s_dress[k].as_parts); return true; }
     put("! look: outfit %d as %d did not load, look turned off", s_dress[k].parts, s_dress[k].as_parts); g_set.look[g] = g_set.look_camo[g] = -1; settings_save();
     g_look_note = "That look didn't load, so Cipher went back to the outfit you selected."; return true;
 }
@@ -153,6 +163,7 @@ template <int N> static uint64_t via(void *out, uint32_t type, uint32_t parts, u
         if (k == HAND && !x && d->as_parts != d->parts && ARMLESS(d->parts)) x = 1; // the selected outfit has its own arm, so there is none chosen: the usual one
         if (k != AVATAR) type = d->as_type;
         parts = d->as_parts;
+        if (parts >= LOOK_SKULL) { if (N < 2) if (uint64_t h = extra_file(parts, N)) { s_path(out, h); return (uint64_t)(uintptr_t)out; } parts = base_of(parts); }
     }
     return s_fn[N](out, type, parts, x, y);
 }
@@ -172,7 +183,7 @@ static uint64_t c_load(uint8_t *w, uint64_t i, uint64_t c, uint64_t d, uint64_t 
 // The outfit the model is built as. It decides if the face moves, which needs the bones of a separate
 // head, and how the cloth looks. Characters of their own are built the way Raiden is.
 #define RAIDEN 6
-static uint32_t built(const Dress &d) { return d.as_type != d.type || (d.type == 3 && d.as_parts == 3) ? RAIDEN : d.as_parts; }
+static uint32_t built(const Dress &d) { return d.as_type != d.type || (d.type == 3 && d.as_parts == 3) ? RAIDEN : base_of(d.as_parts); }
 typedef uint64_t (*BuildFn)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 // The game asks each frame if the character has the bionic arm, going by the selected outfit. The arm's
 // gadgets are only there if so. On a model without it they would start and wait for ever for an arm that
@@ -209,6 +220,22 @@ static void guns_start(uint8_t *b, uint8_t *t) // eax: the flags of the mission.
     uint8_t j[5] = { 0xe9 }; int32_t d = (int32_t)(t - (at + 5)); memcpy(j + 1, &d, 4); DWORD old, tmp; if (!VirtualProtect(at, 5, PAGE_EXECUTE_READWRITE, &old)) return;
     memcpy(at, j, 5); VirtualProtect(at, 5, old, &tmp);
 }
+// Quiet's own camo makes parts of her body glow and fade. The game notes where these parts are in her model, but skips the ones that a model
+// doesn't have, so the note of the model before stays, which is gone by then. It writes there right after, and crashes. So the notes are
+// cleared first: everything that uses them copes with empty ones. Her other outfits don't have all of the parts.
+#define NOTES_AT 0x22e5898 // in the table of functions of what does that: the first one
+typedef void (*NotesFn)(uint8_t *, uint32_t, void *); static NotesFn s_notes;
+static void c_notes(uint8_t *o, uint32_t i, void *model)
+{
+    uint8_t **list; uint32_t n; uint8_t who; if (get(o + 0x30, &list) && list && get(o + 0x40, &n) && n <= 64 && get(o + 0x54, &who) && i < who && !IsBadWritePtr(list + n * i, n * 8)) memset(list + n * i, 0, n * 8);
+    s_notes(o, i, model);
+}
+static void notes_start(uint8_t *b)
+{
+    static const uint8_t SET[9] = { 0x4c,0x8b,0xdc,0x41,0x54,0x41,0x57,0x48,0x81 }; void **at = (void **)(b + NOTES_AT); DWORD old, tmp;
+    if (IsBadReadPtr(at, 8) || *at != b + 0xaef620 || memcmp(b + 0xaef620, SET, sizeof SET)) { put("! Quiet's other outfits: the notes about her body are not where they should be"); return; }
+    s_notes = (NotesFn)*at; void *to = (void *)c_notes; if (VirtualProtect(at, 8, PAGE_READWRITE, &old)) { memcpy(at, &to, 8); VirtualProtect(at, 8, old, &tmp); }
+}
 volatile bool g_play_ok; void look_unlock(bool on) { if (s_lock) *s_lock = on; if (s_guns && g_set.avatar == 2) *s_guns = 1; }
 static void lock_start(uint8_t *b, uint8_t *t)
 {
@@ -234,7 +261,9 @@ static uint64_t c_model(uint8_t *w, uint64_t i, uint64_t c, uint64_t d, uint64_t
 {
     int k = look_slot((uint32_t)i); if (k >= 0 && look_shown((uint32_t)i) && s_dress[k].type == (uint8_t)c && (uint32_t)d == built(s_dress[k])) d = s_dress[k].parts; // asked by c_build's
     { Busy b(k, 0); if (uint64_t r = s_ctx[1](w, i, c, d, e)) return r; }
+    if (static int said; k > 0 && said < 20) { said++; put("look: character %u has no body in its packs yet (type %d, outfit %d as %d, asked for %d)", (uint32_t)i, s_dress[k].type, s_dress[k].parts, s_dress[k].as_parts, (int)d); }
     if (!look_shown((uint32_t)i)) return 0;
+    if (s_dress[k].as_parts >= LOOK_SKULL) put("! look: the setup of outfit %d is not in the packs that were loaded", s_dress[k].as_parts);
     Busy b(-1, 0); uint64_t r = s_ctx[1](w, i, c, d, e); // not in its packs: do they hold the selected outfit after all?
     if (r) { Dress &x = s_dress[k]; put("look: the packs hold outfit %d itself", x.parts); x.as_type = x.type; x.as_parts = x.parts; x.as_camo = x.camo; }
     return r;
@@ -250,9 +279,12 @@ void look_start(uint8_t *anchor, uint8_t **wrap) // anchor: 0x9cd05f into the ex
 {
     uint8_t *b = anchor - ANCHOR; s_wrap = wrap;
     if (DeleteFileW(mark_file().c_str())) {
-        bool any = false; for (int i = 0; i < 3; i++) { any |= g_set.look[i] >= 0; g_set.look[i] = g_set.look_camo[i] = -1; }
+        bool any = false, skull = false; for (int l : g_set.look) skull |= l == LOOK_SKULL;
+        if (skull && (g_set.hat || g_set.skull)) { if (g_set.hat) g_set.hat = false; else g_set.skull = 0; settings_save(); put("look: closed while loading Skull Face, from now on %s", extra_how()); }
+        else { for (int i = 0; i < 4; i++) { any |= g_set.look[i] >= 0; g_set.look[i] = g_set.look_camo[i] = -1; }
         if (!any && g_set.acc_direct && (g_set.avatar == 2 || g_set.avatar == 3)) { g_set.acc_direct = false; settings_save(); put("look: closed while loading, from now on they come into the Aerial Command Center after it has loaded"); }
         else if (g_set.avatar > 0) { g_set.avatar = -1; any = true; }
+        }
         if (any) { settings_save(); g_look_note = "The game closed while it was loading your last look, so Cipher turned it off."; feed("! The game closed while loading your last look, so it is off now"); }
     }
     auto target = [](int f) { return f < NFN ? FNS[f].at : CTX[f - NFN]; };
@@ -268,5 +300,5 @@ void look_start(uint8_t *anchor, uint8_t **wrap) // anchor: 0x9cd05f into the ex
     }
     for (auto &s : SITES) { DWORD old, tmp; int32_t d = (int32_t)(t + s.fn * 16 - (b + s.at + 5)); if (!VirtualProtect(b + s.at, 5, PAGE_EXECUTE_READWRITE, &old)) continue; memcpy(b + s.at + 1, &d, 4); VirtualProtect(b + s.at, 5, old, &tmp); }
     { uint8_t c[6] = { 0xe8, 0, 0, 0, 0, 0x90 }; DWORD old, tmp; int32_t d = (int32_t)(t + (NFN + NCTX) * 16 - (b + ARM_SITE + 5)); memcpy(c + 1, &d, 4); if (VirtualProtect(b + ARM_SITE, 6, PAGE_EXECUTE_READWRITE, &old)) { memcpy(b + ARM_SITE, c, 6); VirtualProtect(b + ARM_SITE, 6, old, &tmp); } }
-    lock_start(b, t + 2048); FlushInstructionCache(GetCurrentProcess(), b + 0x9b0000, 0x20000); FlushInstructionCache(GetCurrentProcess(), b + GUNS_SITE, 5); g_look_ok = true; put("character looks ready");
+    notes_start(b); lock_start(b, t + 2048); FlushInstructionCache(GetCurrentProcess(), b + 0x9b0000, 0x20000); FlushInstructionCache(GetCurrentProcess(), b + GUNS_SITE, 5); g_look_ok = true; put("character looks ready");
 }

@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.15.6"
+#define CIPHER_VERSION "0.16.7"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -41,7 +41,8 @@ struct Settings {
     float fov[2] = { 0, 0 }; // degrees, walking around and aiming. 0: the game's own
     float cam_far[2] = { 1, 1 }; // the camera's distance, times this. The same two
     bool hide_back = false, hide_hip = false, hide_quick = true; // the weapon there, while it isn't in use. hide_quick: without waiting until it is put away
-    int look[3] = { -1, -1, -1 }, look_camo[3] = { -1, -1, -1 }; // the outfit to show on Snake, male and female soldiers. -1: the selected one
+    int look[4] = { -1, -1, -1, -1 }, look_camo[4] = { -1, -1, -1, -1 }; // the outfit to show on Snake, male and female soldiers, and on Quiet if you play as her. -1: the selected one
+    int skull = 1; bool hat = true; // Skull Face: 1 with a moving coat, 0 with a stiff one, because he did not load. With his hat
     int avatar = 0;                // who to play as. 0: the selected one, 1: the avatar, 2: Ocelot, 3: Quiet, 4: Snake. -1: the selected one again, but the game still has to be told
     std::string selected;          // who was selected before Cipher put somebody else there, for world.cpp
     bool acc_direct = true;        // Ocelot and Quiet are there when the Aerial Command Center loads. Turned off if the game ever hangs with it: they come in right after, then
@@ -211,20 +212,22 @@ void crash_start(uint8_t *base); // crash.cpp: writes where a crash was to the l
 
 // ---- look.cpp: another outfit's model on the character ----
 struct LookOutfit { int id, who; const char *name; };
-extern volatile bool g_look_ok;
+extern volatile bool g_look_ok; void extra_again(); const char *extra_how(); // extra.cpp: puts it together again. How Skull Face is made now
 void look_start(uint8_t *anchor, uint8_t **wrap);
 int look_slot(uint32_t i);
-std::vector<LookOutfit> look_outfits(int who);                  // who: 0 Snake, 1 male soldiers, 2 female soldiers
+std::vector<LookOutfit> look_outfits(int who);                  // who: 0 Snake, 1 male soldiers, 2 female soldiers, 3 Quiet
 std::vector<std::pair<int, const char *>> look_camos(int outfit); // empty if it has just one
 void look_check(int who, int *outfit, int *camo);
 bool look_paused(int who);                                      // its look waits while the avatar is around, in the Aerial Command Center
 int look_who();                                                 // who is played now, or -1
 bool look_differs(uint32_t i, const uint8_t *info), look_waiting(); extern volatile bool g_look_waiting;
+enum { LOOK_SKULL = 28, LOOK_XOF, LOOK_WOLF, LOOK_HOSP, LOOK_SKHAT };                   // looks that Cipher puts together itself: extra.cpp
+void extra_start(uint64_t (*hash)(const char *)); uint64_t extra_file(int id, int what); const uint8_t *extra_pack(uint64_t hash, size_t *size); // what: 0 its pack, 1 the setup file in it. 0: it could not be made
 bool look_uses(uint64_t pack);                                  // is this the pack of a look that can lack attachment points?
 #define PACK_FATIGUES 0x5229fe7cc36ee2b2ull                      // the pack of an outfit that has them all
 void look_me(uint8_t *me);
 bool look_shown(uint32_t i);                                    // was this character loaded as something else than the selected outfit?
-bool look_give_up(uint32_t i);                                  // its look did not load: back to the selected outfit. False if it had none
+int look_give_up(uint32_t i);                                   // its look did not load: back to the selected outfit. 0 if it had none, 2 or 3 if Skull Face is tried again, without the moving coat or the hat
 bool look_loaded(uint32_t i);                                   // are all of its packs in?
 void look_mark(bool on);                                        // a look is being loaded. If the game never gets past it, the next start does without
 bool look_is_played(uint32_t i);                                 // is it the player, being loaded as the avatar, Ocelot or Quiet?

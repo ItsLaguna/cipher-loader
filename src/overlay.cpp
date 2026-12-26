@@ -1091,7 +1091,7 @@ static void draw_tweaks()
     bool save = false; ImGui::BeginChild("tweaks", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
     if (section("Look")) {
         note("Shows another outfit on your character. The one you selected in the game stays selected, with its stats. Mods for the outfit you pick here show up too."); ImGui::Spacing(); ImGui::Spacing();
-        static const char *const WHO[] = { "Snake", "Male soldiers", "Female soldiers" }; int me = look_who(); WorldState w = world_state();
+        static const char *const WHO[] = { "Snake", "Male soldiers", "Female soldiers", "Quiet" }; int me = look_who(); WorldState w = world_state();
         static const struct { int id, type; const char *name; } PLAY[] = { { 0, -1, "The one you selected" }, { 4, 0, "Snake" }, { 1, 3, "Your avatar" }, { 2, 5, "Ocelot" }, { 3, 6, "Quiet" } }; const int who = std::max(0, g_set.avatar); int at = 0; for (int i = 0; i < 5; i++) if (PLAY[i].id == who) at = i;
         ImGui::BeginDisabled(!g_world_ok || !g_player_ok); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Play as"); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(290 * s_scale);
         if (begin_combo("##who", PLAY[at].name)) {
@@ -1106,7 +1106,8 @@ static void draw_tweaks()
         ImGui::BeginDisabled(!g_look_ok);
         if (ImGui::BeginTable("look", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX, ImVec2(0, 0))) {
             ImGui::TableSetupColumn("w"); ImGui::TableSetupColumn("o", 0, 290 * s_scale); ImGui::TableSetupColumn("c", 0, 250 * s_scale);
-            for (int i = 0; i < 3; i++) {
+            for (int i = 0; i < 4; i++) {
+                if (i == 3 && who != 3 && me != 3) continue; // only if you play as her
                 int &o = g_set.look[i], &c = g_set.look_camo[i]; auto all = look_outfits(i); const char *now = "Same as selected"; for (auto &a : all) if (a.id == o) now = a.name;
                 ImGui::PushID(i); ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); if (i == me) ImGui::TextColored(C_OK, "%s", WHO[i]); else ImGui::TextUnformatted(WHO[i]);
                 tip(i == me ? "You are playing as this one now." : "Used when you play as this one."); ImGui::SameLine(0, 14 * s_scale); ImGui::Dummy(ImVec2(0, 0));
@@ -1116,7 +1117,8 @@ static void draw_tweaks()
                     for (auto &a : all) if ((a.id == 3 ? (ImGui::Spacing(), ImGui::SeparatorText("Experimental")) : (void)0), ImGui::Selectable(a.name, a.id == o)) { o = a.id; look_check(i, &o, &c); save = true; g_look_note = nullptr; }
                     ImGui::EndCombo();
                 }
-                ImGui::TableNextColumn(); auto camos = look_camos(o); if (!camos.empty()) {
+                ImGui::TableNextColumn(); if (o == LOOK_SKULL) { if (check("Hat", &g_set.hat)) { save = true; g_look_note = nullptr; } tip("With his hat or without."); }
+                auto camos = look_camos(o); if (!camos.empty()) {
                     const char *cn = "Camo: automatic"; for (auto &k : camos) if (k.first == c) cn = k.second;
                     ImGui::SetNextItemWidth(-1); bool open = begin_combo("##camo", cn, ImGuiComboFlags_HeightLarge); if (!open) tip("Only for show: hiding still goes by the camo you selected in the game.\nAutomatic: the one you wear if this outfit comes in it, otherwise Olive Drab.");
                     if (open) { if (ImGui::Selectable("Automatic", c < 0)) { c = -1; save = true; } for (auto &k : camos) if (ImGui::Selectable(k.second, k.first == c)) { c = k.first; save = true; } ImGui::EndCombo(); }
@@ -1129,11 +1131,11 @@ static void draw_tweaks()
         if (!g_look_ok) note("Not available with this version of the game.");
         else if (const char *why = g_look_note) ImGui::TextColored(C_WARN, "%s", why);
         else if (g_set.avatar && w.type >= 0 && w.type != PLAY[at].type) { if (player_state() == 3) ImGui::TextColored(C_WARN, "Put the bionic arm away in the game, then the character changes."); else ImGui::TextColored(C_INFO, w.how == WORLD_ONLINE ? "Not in online missions." : w.how == WORLD_OK || w.how == WORLD_ACC ? "Changing... go back to the game if it takes long" : "This changes once you are in a mission."); }
-        else if (who == 2 || who == 3) note("The looks are for Snake and your soldiers, so they don't show on %s.", PLAY[at].name);
+        else if (who == 2) note("The looks are for Snake and your soldiers, so they don't show on %s.", PLAY[at].name);
         else if (g_look_arm) ImGui::TextColored(C_WARN, "Put the bionic arm away in the game, then the look changes.");
-        else if (me >= 0 && look_paused(me)) { ImGui::PushTextWrapPos(0); ImGui::TextColored(C_INFO, "This look comes back in the next mission. In the Aerial Command Center you see your selected outfit, because your avatar borrows its body."); ImGui::PopTextWrapPos(); }
+        else if (me >= 0 && look_paused(me)) { ImGui::PushTextWrapPos(0); ImGui::TextColored(C_INFO, "This look comes back in the next mission. It did not load next to your avatar, who is in the Aerial Command Center too."); ImGui::PopTextWrapPos(); }
         else if (look_waiting() && me >= 0) ImGui::TextColored(C_INFO, "Changing... go back to the game if it takes long");
-        else if (me >= 0 && look_armless(g_set.look[me])) note("This look has its own left arm, so the bionic arm's gadgets are off while you wear it.");
+        else if (me >= 0 && me < 3 && look_armless(g_set.look[me])) note("This look has its own left arm, so the bionic arm's gadgets are off while you wear it.");
         else note("With your own avatar, a look that has its own head can take a moment longer after loading: the game prepares your face first.");
     }
     draw_gestures(save); draw_world(save); ImGui::EndChild(); if (save) settings_save();

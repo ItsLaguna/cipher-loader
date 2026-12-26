@@ -39,11 +39,13 @@ static void look(uint8_t *me)
     last = now; uint8_t *wrap = *s_blocks, *state = nullptr, *vars = nullptr; uint32_t n = 0;
     if (!wrap || !get(me + 0x228, &n) || !get(me + 0xb0, &state) || !get(me + 0x80, &vars) || !state || !vars) return;
     auto x = mods_index(); std::set<uint64_t> pending; uint32_t *flags = (uint32_t *)(vars + 0x184);
-    static DWORD picked; static int want_was[6]; int w[6]; for (int i = 0; i < 3; i++) { w[i] = g_set.look[i]; w[i + 3] = g_set.look_camo[i]; }
+    static DWORD picked; static int want_was[9]; int w[9] = {}; w[8] = g_set.hat; for (int i = 0; i < 4; i++) { w[i] = g_set.look[i]; w[i + 4] = g_set.look_camo[i]; }
     if (memcmp(w, want_was, sizeof w)) { memcpy(want_was, w, sizeof w); picked = now; for (auto &c : s_char) c.tries = 0; } // let the choice settle
     bool waiting = false, held_arm = false, marked = false, loading = false; static DWORD calm; static uint8_t *before;
     if (before != me) { before = me; for (auto &c : s_char) c.st = -1; } // a new player, for example in another mission
     for (uint32_t i = 0; i < n && i < MAX; i++) { uint8_t st; if (get(state + i, &st)) { loading |= st == 1 || st == LEAVING; marked |= (st == 1 || st == LEAVING) && (look_shown(i) || s_char[i].dress || (g_set.avatar > 0 && look_is_played(i))); } }
+    bool all = true, arm = false; // two characters change together, or one of them waits for ever for a body that the other had
+    for (uint32_t i = 0; n > 1 && i < n && i < MAX; i++) { uint8_t st = 0; all &= get(state + i, &st) && (!st || (st == READY && s_char[i].st == st && now - s_char[i].since >= 500 && !s_char[i].asked)); arm |= look_arm_held(vars, i); }
     if (loading || !calm) calm = now;
     if (marked) look_mark(true); else if (now - calm > 2000) look_mark(false);
     for (uint32_t i = 0; i < n && i < MAX; i++) {
@@ -59,7 +61,7 @@ static void look(uint8_t *me)
             if (!look_loaded(i)) c.full = 0; else if (!c.full) c.full = now;
             if (((c.full && now - c.full > 5000) || now - c.since > 25000) && !IsBadWritePtr(flags, 4)) {
                 put("! player: character %u is stuck (%s), loading it again", i, c.full ? "its packs are in" : "its packs do not come in"); c.rescued++;
-                if (look_give_up(by >= 0 ? by : i)) feed("! That look didn't load, going back to the selected outfit"); else feed("! The character didn't load, trying again");
+                if (int r = look_give_up(by >= 0 ? by : i)) { if (r >= 2) { c.rescued--; feed(r == 3 ? "! Skull Face didn't load, trying him without his hat" : "! Skull Face didn't load, trying him with a stiff coat"); } else feed("! That look didn't load, going back to the selected outfit"); } else feed("! The character didn't load, trying again");
                 for (uint32_t k = 0; k < n && k < MAX; k++) { uint8_t ks = 0; if (k != i && look_shown(k) && get(state + k, &ks) && ks == READY) { Char &o = s_char[k]; o.asked = now; o.dress = true; o.want.clear(); InterlockedOr((volatile LONG *)flags, 1l << k); } } // they can share packs
                 state[i] = READY; c.st = -1; c.asked = now; c.dress = true; c.want.clear(); InterlockedOr((volatile LONG *)flags, 1l << i); continue;
             }
@@ -86,8 +88,8 @@ static void look(uint8_t *me)
         }
         if (!look_differs(i, p + 0xf0)) { c.tries = 0; c.arm = false; }
         else if (c.tries < 3) { // another look was chosen, or could not be shown before
-            waiting = true; if (now - picked < 250 || now - c.since < 500 || (loading && now - picked < 10000) || IsBadWritePtr(flags, 4)) continue; // one at a time
-            if (look_arm_held(vars, i)) { if (!c.arm) feed("Put the bionic arm away, then the look changes"); c.arm = held_arm = true; continue; } // its move would never end on another model
+            waiting = true; if (now - picked < 250 || now - c.since < 500 || (loading && now - picked < 10000) || !all || IsBadWritePtr(flags, 4)) continue; // one at a time
+            if (arm || look_arm_held(vars, i)) { if (!c.arm) feed("Put the bionic arm away, then the look changes"); c.arm = held_arm = true; continue; } // its move would never end on another model
             c.arm = false;
             c.tries++; c.asked = now; c.dress = true; c.want.clear(); put("player: character %u gets another look (%d)", i, c.tries); feed("Changing the character's look"); InterlockedOr((volatile LONG *)flags, 1l << i); continue;
         }
