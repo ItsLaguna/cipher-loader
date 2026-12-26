@@ -71,6 +71,62 @@ if W.pack and pl and pl.MakeMissionPackList then
   end
   pl.cipherPack=W.pack~="" and W.pack or nil
 end
+-- At the start of each mission outside of FOBs, a function of the game turns Ocelot and Quiet back into who was selected. That is the
+-- moment to say who it should be instead, before the character is loaded. Not where the story decides who you are.
+local pp do local ok,x=pcall(function() return TppPlayer end) if ok then pp=x end end
+if W.who and pp and pp.ForceChangePlayerFromOcelot then
+  if not pp.cipherPut then
+    pp.cipherFree=function(acc)
+      local m=vars.missionCode
+      if type(m)~="number" or m<=10010 or m==10280 or TppMission.IsFOBMission(m) or not acc and TppMission.IsHelicopterSpace(m) then return false end
+      return not (gvars and gvars.ply_isUsingTempPlayerType) and not (mvars and mvars.ply_isExistTempPlayerType)
+    end
+    -- Who was selected, kept for as long as somebody else is there. The game has sortiePrepPlayer... for this, but often doesn't update it,
+    -- so it can be about a soldier of long ago. cipherIs: the type that was put there. Anything else means that the game changed it since.
+    local function suit(l) if l and l>=0 then pcall(function() Player.SetItemLevel(TppEquip.EQP_SUIT,l) end) end end
+    local function snap() local l=-1 pcall(function() l=Player.GetItemLevel(TppEquip.EQP_SUIT) end) return {vars.playerType,vars.playerPartsType,vars.playerCamoType,vars.playerFaceId,vars.playerFaceEquipId,tonumber(l) or -1} end
+    local function wear(o) vars.playerPartsType=o[2] vars.playerCamoType=o[3] vars.playerFaceEquipId=o[5] suit(o[6]) end
+    local function text(o) return o and string.format("%d,%d,%d,%d,%d,%d",o[1],o[2],o[3],o[4],o[5],o[6]) or "" end
+    local function list(t) local o={} for x in string.gmatch(t or "","-?%d+") do o[#o+1]=tonumber(x) end return #o==6 and o or nil end
+    if W.sel then
+      local i,s,k=string.match(W.sel,"^(-?%d*);([^;]*);([^;]*)$") pp.cipherIs,pp.cipherSel,pp.cipherSnake=tonumber(i),list(s),list(k)
+      if not pp.cipherSel then pp.cipherIs=nil end
+    end
+    pp.cipherText=function() return (pp.cipherSel and pp.cipherIs or "")..";"..text(pp.cipherSel)..";"..text(pp.cipherSnake) end
+    pp.cipherMine=function() return pp.cipherSel and pp.cipherIs==vars.playerType end
+    pp.cipherSee=function() local t=vars.playerType if t==0 or t==3 then pp.cipherSnake=snap() end end -- Snake's own outfit, for coming from a soldier
+    pp.cipherPut=function(who)
+      local was=vars.playerType
+      if not pp.cipherMine() then pp.cipherSel=nil if was<5 then pp.cipherSel=snap() pp.cipherSee() end end
+      if who==2 then vars.playerType=5 elseif who==3 then vars.playerType=6
+      elseif who==4 or vars.avatarSaveIsValid~=0 then
+        if was~=0 and was~=3 then
+          if pp.cipherSnake then wear(pp.cipherSnake)
+          else wear{0,vars.sortiePrepPlayerSnakePartsType,vars.sortiePrepPlayerSnakeCamoType,0,vars.sortiePrepPlayerSnakeFaceEquipId,vars.sortiePrepPlayerSnakeSuitLevel} end
+        end
+        local to=who==1 and 3 or 0 if was~=to then vars.playerType=to end
+      end
+      pp.cipherIs=vars.playerType
+    end
+    pp.cipherOld=pp.ForceChangePlayerFromOcelot
+    pp.cipherBack=function() -- to who was selected
+      local was,o=vars.playerType,pp.cipherSel
+      if pp.cipherMine() then
+        if (was==0 or was==3) and (o[1]==0 or o[1]==3) then if was~=o[1] then vars.playerType=o[1] end -- the outfit may have been changed since
+        else wear(o) vars.playerFaceId=o[4] vars.playerType=o[1] pcall(function() Player.ResetDirtyEffect() end) end
+      elseif was==5 or was==6 then -- nothing is known. A soldier that the game remembers may be out of date, without a face even, so rather Snake
+        local t=vars.sortiePrepPlayerType if t==1 or t==2 then pp.cipherPut(4) else pp.cipherOld() end
+      end
+      pp.cipherSel,pp.cipherIs=nil,nil
+    end
+    pp.ForceChangePlayerFromOcelot=function(...)
+      local ok,put=pcall(function() local w=pp.cipherWho or 0 return w>0 and pp.cipherFree(w==1 or w==4 or pp.cipherDirect) end) put=ok and put
+      if not pp.cipherMine() then pp.cipherOld(...) elseif not put then pcall(pp.cipherBack) end
+      if put then pcall(pp.cipherPut,pp.cipherWho) end
+    end
+  end
+  pp.cipherWho=W.who pp.cipherDirect=W.direct
+end
 )LUA";
 static const char SCRIPT[] = R"LUA(
 local function get(k) local ok,x=pcall(function() return _G[k] end) if ok then return x end end
@@ -94,17 +150,21 @@ if how=="ok" or how=="acc" then
     tw.ForceRequestWeather(W.weather,W.soon,fog)
   end
 end
--- The avatar is a type of character of its own, that the game loads by itself once it is asked for. Not where the
--- story decides who you are. While there is no character yet it can be told right away.
+-- Who is played: the avatar, Ocelot and Quiet are types of character of their own, that the game loads by itself once it is asked for them.
 local new,has=0,vars.avatarSaveIsValid
-if W.avatar and not acc and mission>10010 and mission~=10280 and (how=="ok" and W.state==1 or how=="wait" and W.state==0 and W.avatar>0) and not demo then
-  local g=get"gvars"
-  if not (g and g.ply_isUsingTempPlayerType) and not (mvars and mvars.ply_isExistTempPlayerType) then
-    if W.avatar>0 then if vars.playerType==0 and has~=0 then vars.playerType=3 new=1 end
-    else if vars.playerType==3 and vars.sortiePrepPlayerType~=3 then vars.playerType=0 end new=2 end
+local seq if acc then pcall(function() seq=TppSequence.GetCurrentSequenceName() end) end
+if how=="acc" and W.who and W.who>0 and pp and pp.cipherPut and seq=="Seq_Game_MainGameToMissionPreparationTop" then -- preparing a mission is about who was selected. Only on the way there: for a FOB, Ocelot can be selected in it
+  local was=vars.playerType pp.cipherBack() if vars.playerType~=was then new=3 end
+end
+if W.avatar and pp and pp.cipherPut and (how=="ok" and W.state==1 or how=="acc" and W.calm and type(seq)=="string" and not string.find(seq,"MissionPrep") and not string.find(seq,"Customize") and not string.find(seq,"AvatarEdit") or how=="wait" and W.state==0 and W.avatar>0) and not demo then
+  local ok,free=pcall(pp.cipherFree,how=="acc") local was=vars.playerType
+  if ok and free then
+    if W.avatar>0 then pp.cipherPut(W.avatar) if vars.playerType~=was then new=1 end
+    else pp.cipherBack() new=2 end
   end
 end
-)LUA", SCRIPT_END[] = R"LUA(if pl and pl.cipherHas==mission then loaded=1 end
+if pp and pp.cipherSee and how=="ok" and not demo then pcall(function() if pp.cipherFree() then pp.cipherSee() end end) end
+if pl and pl.cipherHas==mission then loaded=1 end
 local can,PI,PS=0,get"PlayerInfo",get"PlayerStatus"
 if W.look and how=="ok" and W.state==1 and PI and PS then
   local function any(l) local t={} for _,n in ipairs(l) do local ok,x=pcall(function() return PS[n] end) if ok and x then t[#t+1]=x end end if #t==0 then return false end local ok,x=pcall(PI.OrCheckStatus,t) return ok and x end
@@ -120,7 +180,7 @@ if W.hands then
   local ok,x=pcall(function() return bit.band(PlayerVars.scannedButtonsDirect,PlayerPad.HOLD)~=0 end) if ok and x then use=use+32 end
   if is(10) then use=use+64 end -- only for the log
 end
-return string.format("%s %d %d %d %d %d %d %d %d %d %d",how,tonumber(vars.clock) or -1,tonumber(vars.weather) or -1,tonumber(vars.currentInventorySlot) or -1,mission,use,tonumber(vars.playerType) or -1,tonumber(has) or 1,new,can,loaded)
+return string.format("%s %d %d %d %d %d %d %d %d %d %d %s",how,tonumber(vars.clock) or -1,tonumber(vars.weather) or -1,tonumber(vars.currentInventorySlot) or -1,mission,use,tonumber(vars.playerType) or -1,tonumber(has) or 1,new,can,loaded,pp and pp.cipherText and pp.cipherText() or "-")
 )LUA";
 typedef const char *(*Reader)(void *, void *, size_t *);
 static int (*s_load)(void *, Reader, void *, const char *); static const char *(*s_text)(void *, int, size_t *); static void (*s_top)(void *, int); static int (*s_room)(void *, int);
@@ -140,14 +200,15 @@ static bool run(void *L, int (*call)(void *, int, int, int), const std::string &
     int r = s_load(L, read_text, &t, "=Cipher"); if (!r) r = call(L, 0, 1, 0);
     size_t n = 0; const char *s = s_text(L, -1, &n); out->assign(s ? s : "nothing", s ? n : 7); s_top(L, top); return !r;
 }
+static std::string sel_text() { return g_set.selected.empty() ? "" : ",sel=\"" + g_set.selected + "\""; }
 // Before it is known which thread runs the game's scripts, which takes 10 seconds. A mission can be loaded sooner than
-// that, and the gestures have to be in its list by then. This only touches the scripts that are about to run here anyway.
+// that, and the gestures and who to play as have to be known by then. This only touches the scripts that are about to run here anyway.
 void world_early(void *L, int (*call)(void *, int, int, int))
 {
-    static volatile LONG busy; static DWORD last; static bool done; if (done || !g_world_ok || gesture_state() != GESTURES_MGO || InterlockedExchange(&busy, 1)) return;
+    static volatile LONG busy; static DWORD last; static bool done; const bool pack = gesture_state() == GESTURES_MGO; if (done || !g_world_ok || (!pack && g_set.avatar <= 0) || InterlockedExchange(&busy, 1)) return;
     DWORD now = GetTickCount(); if (now - last >= 50) {
-        last = now; std::string say; bool ok = run(L, call, "local W={pack=\"" + std::string(gesture_pack_path()) + "\"} " + PACKS + " return pl and pl.cipherMake and 'yes' or 'no'", &say);
-        if (ok && say == "yes") { done = true; put("gestures: in the list of what a mission loads"); }
+        last = now; std::string say; bool ok = run(L, call, "local W={" + (pack ? "pack=\"" + std::string(gesture_pack_path()) + "\"," : "") + (g_set.avatar > 0 ? "who=" + std::to_string(g_set.avatar) + (g_set.acc_direct ? ",direct=true" : "") + sel_text() : "") + "} " + PACKS + " return (not W.pack or pl and pl.cipherMake) and (not W.who or pp and pp.cipherPut) and 'yes' or 'no'", &say);
+        if (ok && say == "yes" && gesture_state() != GESTURES_READING) { done = true; put("world: ready before the first mission%s%s", pack ? ", with the gestures" : "", g_set.avatar > 0 ? ", with who to play as" : ""); }
     }
     InterlockedExchange(&busy, 0);
 }
@@ -191,20 +252,23 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
         if (s_stop) { w += "stop=true,"; s_stop = false; }
     }
     static int avatar_was; if (g_set.avatar != avatar_was) { avatar_was = g_set.avatar; avatar_n = 0; }
-    if (int a = g_set.avatar) if (a < 0 || !avatar_n || (avatar_n < 5 && now - avatar_at > 5000)) { snprintf(b, sizeof b, "avatar=%d,state=%d,", a, player_state()); w += b; } // not over and over, should the game keep changing it back
-    std::string say; bool ok = run(L, call, "local W={" + w + "}" + SCRIPT + PACKS + SCRIPT_END, &say);
+    static bool who; look_unlock(g_set.avatar != 0); if (g_set.avatar || who) { who = true; w += "who=" + std::to_string(g_set.avatar) + (g_set.acc_direct ? ",direct=true" : "") + sel_text() + ","; }
+    if (int a = g_set.avatar) if (a < 0 || !avatar_n || (avatar_n < 5 && now - avatar_at > 5000)) { snprintf(b, sizeof b, "avatar=%d,state=%d,%s", a, player_state(), player_settled() ? "calm=true," : ""); w += b; } // not over and over, should the game keep changing it back
+    std::string say; bool ok = run(L, call, "local W={" + w + "}" + PACKS + SCRIPT, &say);
     if (!ok) { if (bad++ < 5) put("! world: %s", say.c_str()); if (bad == 50) { put("! world: turned off"); g_world_ok = false; } return; }
-    char how[16] = ""; int clock = -1, weather = -1, slot = -1, code = 0, use = 0, type = -1, has = 1, now_is = 0, can = 0, loaded = 0; if (say == "?") { if (game && ++tries > 50) { game = nullptr; tries = 0; } return; } // not the game's main scripts
+    char how[16] = ""; int clock = -1, weather = -1, slot = -1, code = 0, use = 0, type = -1, has = 1, now_is = 0, can = 0, loaded = 0; char sel[160] = "-"; if (say == "?") { if (game && ++tries > 50) { game = nullptr; tries = 0; } return; } // not the game's main scripts
     bad = tries = 0; if (!game) { game = G; put("world: found the game's scripts"); }
-    int n = sscanf(say.c_str(), "%15s %d %d %d %d %d %d %d %d %d %d", how, &clock, &weather, &slot, &code, &use, &type, &has, &now_is, &can, &loaded); s_packs = want_pack;
-    if (now_is == 1) { avatar_at = now; avatar_n++; put("world: the player is the avatar now (mission %d, %s, %d)", code, how, avatar_n); }
-    if (now_is == 2 && g_set.avatar < 0) { put("world: the avatar is off (type %d)", type); g_set.avatar = 0; settings_save(); }
-    { static int was = -1, lines; int k = slot * 256 + use; if ((hide[0] || hide[1]) && k != was) { soon = n == 11; was = k; if (lines++ < 400) put("world: weapon slot %d, in use %02x", slot, use); } }
+    int n = sscanf(say.c_str(), "%15s %d %d %d %d %d %d %d %d %d %d %159s", how, &clock, &weather, &slot, &code, &use, &type, &has, &now_is, &can, &loaded, sel); s_packs = want_pack;
+    if (now_is == 1) { avatar_at = now; avatar_n++; put("world: the player is %s now (mission %d, %s, %d)", type == 0 ? "Snake" : type == 3 ? "the avatar" : type == 5 ? "Ocelot" : type == 6 ? "Quiet" : "somebody else", code, how, avatar_n); }
+    if (now_is == 3) { avatar_n = 0; put("world: the player is the selected one while a mission is prepared (type %d)", type); }
+    if (now_is == 2 && g_set.avatar < 0) { put("world: the player is the selected one again (type %d)", type); g_set.avatar = 0; settings_save(); }
+    if (sel[0] != '-' && g_set.selected != sel) { const std::string old = g_set.selected; g_set.selected = sel; settings_save(); if (old.substr(0, old.rfind(';')) != g_set.selected.substr(0, g_set.selected.rfind(';'))) put("world: who was selected: %s", sel); } // also for after the game is closed
+    { static int was = -1, lines; int k = slot * 256 + use; if ((hide[0] || hide[1]) && k != was) { soon = n >= 11; was = k; if (lines++ < 400) put("world: weapon slot %d, in use %02x", slot, use); } }
     static DWORD noted; if ((asked_time || asked_speed || asked_weather) && now - noted > 1000) noted = now, put("world: asked for %s now %s", w.c_str(), say.c_str());
     std::lock_guard<std::mutex> lk(s_mtx); s_state.how = !strcmp(how, "ok") ? WORLD_OK : !strcmp(how, "acc") ? WORLD_ACC : !strcmp(how, "online") ? WORLD_ONLINE : WORLD_WAIT; s_state.at = now;
     if (s_state.how != WORLD_OK) { s_want.new_speed |= asked_speed; if (s_state.how != WORLD_ACC) s_want.new_weather |= asked_weather; } // it was not the moment for it
     if (asked_play && can == 2) { put("world: gesture %s", gesture_id(s_play)); s_play = -1; }
-    if (n == 11) { s_state.can = can != 0; s_state.gestures = from == GESTURES_IH || loaded; s_state.type = type; s_state.has_avatar = has; s_state.clock = clock; s_state.weather = weather; s_state.slot = slot; s_state.mission = code; s_state.use = use; }
+    if (n >= 11) { s_state.can = can != 0; s_state.gestures = from == GESTURES_IH || loaded; s_state.type = type; s_state.has_avatar = has; s_state.clock = clock; s_state.weather = weather; s_state.slot = slot; s_state.mission = code; s_state.use = use; }
 }
 WorldState world_state()
 {

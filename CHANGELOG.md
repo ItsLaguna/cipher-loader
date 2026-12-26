@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.15.6
+
+- **New:** play as **Ocelot** or **Quiet** in any mission (Tweaks, Look, **Play as**), and see them in the Aerial Command Center. These are the real characters from FOBs, with their own voice, not just their look on Snake. The pause menu keeps working.
+- Ocelot can use the **TORNADO-6** outside of FOBs, one in each hand, and his bullets ricochet onto marked enemies.
+- **Snake** and your avatar are in the same list. To play as one of your soldiers, choose **The one you selected** and pick the soldier when you prepare a mission.
+- Whoever you choose is there as soon as the Aerial Command Center loads.
+- The gesture wheel opens with **L3 + Y** (Triangle) now, because holding Y is also for extracting. You can change the buttons (Tweaks, Gestures). One of them is enough to keep the wheel open.
+
 ## 0.14.3
 
 - **New:** the gestures of Metal Gear Online, on a wheel (Tweaks, Gestures). Hold **Y** (Triangle), choose one of 8 with the right stick and let go. You pick which 8, out of 27.

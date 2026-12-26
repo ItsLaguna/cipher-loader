@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.14.3"
+#define CIPHER_VERSION "0.15.6"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -42,13 +42,16 @@ struct Settings {
     float cam_far[2] = { 1, 1 }; // the camera's distance, times this. The same two
     bool hide_back = false, hide_hip = false, hide_quick = true; // the weapon there, while it isn't in use. hide_quick: without waiting until it is put away
     int look[3] = { -1, -1, -1 }, look_camo[3] = { -1, -1, -1 }; // the outfit to show on Snake, male and female soldiers. -1: the selected one
-    int avatar = 0;                // 1: play as the avatar instead of Snake. -1: off, but the game still has to be told
+    int avatar = 0;                // who to play as. 0: the selected one, 1: the avatar, 2: Ocelot, 3: Quiet, 4: Snake. -1: the selected one again, but the game still has to be told
+    std::string selected;          // who was selected before Cipher put somebody else there, for world.cpp
+    bool acc_direct = true;        // Ocelot and Quiet are there when the Aerial Command Center loads. Turned off if the game ever hangs with it: they come in right after, then
     bool gestures = false; std::string wheel[8] = { "Salute", "VenomSnake", "QuietThumbsUpGood", "Pointing", "Disappointed", "StandAttention", "GutsPose", "Ocelot" }; // from the top, clockwise
     bool live_textures = true;     // swap textures the game has already loaded
     bool hide_swaps = true;        // hold the picture still while textures swap
     bool pad_toggle = true;        // a controller shortcut opens and closes the window
     int pad_combo = 0x30;          // its buttons, Back + Start
     int pad_back = 0xc0;           // switches between the game and the window while that stays open, L3 + R3
+    int pad_wheel = 0x8040;        // opens the gesture wheel, L3 + Y
     bool block_input = true;       // the game gets no input while the window is open
     bool trace_log = false;        // every file the game opens goes in cipher.log
     float toast_seconds = 8;
@@ -224,10 +227,11 @@ bool look_shown(uint32_t i);                                    // was this char
 bool look_give_up(uint32_t i);                                  // its look did not load: back to the selected outfit. False if it had none
 bool look_loaded(uint32_t i);                                   // are all of its packs in?
 void look_mark(bool on);                                        // a look is being loaded. If the game never gets past it, the next start does without
-bool look_is_avatar(uint32_t i);                                 // is it being loaded as the avatar?
+bool look_is_played(uint32_t i);                                 // is it the player, being loaded as the avatar, Ocelot or Quiet?
 bool look_arm_held(const uint8_t *vars, uint32_t i);              // is this character using the bionic arm right now?
+extern volatile bool g_play_ok; void look_unlock(bool on);        // can Ocelot and Quiet be played as, and may they now?
 bool look_armless(int outfit);                                   // a look with its own left arm, so without the bionic one
-bool player_updated(); int player_state(); // 0 there is none, 1 it is there, 2 it is being loaded, 3 its bionic arm is in use
+bool player_updated(); bool player_settled(); int player_state(); // settled: in the Aerial Command Center everybody is there, and the game is done with preparing the avatar's face, for which it makes you the avatar for a moment. state: 0 there is none, 1 it is there, 2 it is being loaded, 3 its bionic arm is in use
 void player_pulse(); extern volatile LONG g_opens;
 extern volatile bool g_look_arm;                                 // a new look waits until the bionic arm is put away
 extern const char *volatile g_look_note;                        // what went wrong, for the window
@@ -239,9 +243,14 @@ bool gesture_there(int i); int gesture_count(), gesture_find(const std::string &
 std::string gesture_clip(int i, int part);                       // part: 0 its start, 1 the pose, 2 its end
 const uint8_t *gesture_pack(uint64_t hash, size_t *size);        // null if this is not the pack they are in
 
+// ---- voice.cpp: the voices of Ocelot and Quiet ----
+void voice_start(uint64_t (*hash)(const char *)); uint64_t voice_for(uint32_t type); const uint8_t *voice_pack(uint64_t hash, size_t *size);
+
 // ---- overlay.cpp and input.cpp ----
 void overlay_start(uint8_t *base);
 extern HWND g_game_hwnd;
+#define PAD_LT 0x0400 // the triggers, as buttons that XInput has no names for
+#define PAD_RT 0x0800
 extern volatile bool g_ui_open, g_pad_hold, g_pad_wheel; // g_pad_wheel: the gesture wheel is open, so its buttons are not for the game
 void input_install();
 void input_ui_opened();

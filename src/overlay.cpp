@@ -56,8 +56,6 @@ static void toggle() { show(!s_visible); }
 static void leave() { s_away = s_leaving = true; s_capture_key = false; g_ui_open = false; ImGui::GetIO().MouseDrawCursor = false; } // back to the game, the window stays open
 
 // The triggers are analog: counted as buttons (bits XInput leaves unused) when pressed past half.
-#define PAD_LT 0x0400
-#define PAD_RT 0x0800
 // ImGui opens and closes headers and folders with left and right on the controller. That gets in the way of moving
 // between the list and the details, so while one of these exists only the button does it.
 struct Steady {
@@ -98,32 +96,40 @@ static bool header(const char *name, ImGuiTreeNodeFlags flags = 0) { Steady s(na
 template <class... A> static bool node(const char *id, ImGuiTreeNodeFlags flags, const char *fmt, A... a) { Steady s(id); return ImGui::TreeNodeEx(id, flags, fmt, a...); }
 
 static int s_pad_capture;  // setting the shortcut: 0 off, 3 waiting for all buttons to be let go (the press on Change), 1 waiting for buttons, 2 holding
-static int s_pad_which;    // which one: 0 opens and closes, 1 switches between the game and the window
+static int s_pad_which;    // which one: 0 opens and closes, 1 switches between the game and the window, 2 opens the gesture wheel
+static int &pad_of(int which) { return which == 2 ? g_set.pad_wheel : which ? g_set.pad_back : g_set.pad_combo; }
+static int pad_clash(int which, int c) // another shortcut that is in this one, or the other way round: that would always do both
+{
+    for (int i = 0; i < 3; i++) { int o = pad_of(i); if (i != which && ((c & o) == o || (c & o) == c)) return o; }
+    return 0;
+}
 static WORD s_pad_held; static std::string s_pad_msg; // the buttons held so far, and what setting it said last
 static std::string pad_combo_name(int c)
 {
-    static const struct { int bit; const char *name; } n[] = { { 0x20, "Back" }, { 0x10, "Start" }, { 0x1000, "A" }, { 0x2000, "B" }, { 0x4000, "X" }, { 0x8000, "Y" }, { 0x100, "LB" }, { 0x200, "RB" }, { 0x40, "L3" }, { 0x80, "R3" },
+    static const struct { int bit; const char *name; } n[] = { { 0x20, "Back" }, { 0x10, "Start" }, { 0x40, "L3" }, { 0x80, "R3" }, { 0x1000, "A" }, { 0x2000, "B" }, { 0x4000, "X" }, { 0x8000, "Y" }, { 0x100, "LB" }, { 0x200, "RB" },
         { PAD_LT, "LT" }, { PAD_RT, "RT" }, { 1, "Up" }, { 2, "Down" }, { 4, "Left" }, { 8, "Right" } };
     std::string s; for (auto &x : n) if (c & x.bit) s += (s.empty() ? "" : " + ") + std::string(x.name);
     return s.empty() ? "(none)" : s;
 }
 static XINPUT_GAMEPAD s_pad; static int s_pads; // all controllers taken together, and how many there are
-// The gesture wheel: hold Y to open it, choose with the right stick, let go to play. The game sees Y being let go
-// when it opens. s_wheel: 0 closed, 1 Y is held, 2 open, 3 closed again but the stick is not back in the middle.
+// The gesture wheel: its buttons open it, the right stick chooses, letting go plays. One of the buttons is enough to keep
+// it open, or the thumb would be missing for the stick. The game sees them being let go when it opens. A single button has to be held for a moment.
+// s_wheel: 0 closed, 1 Y is held, 2 open, 3 closed again but the stick is not back in the middle.
 static int s_wheel, s_wheel_at = -1; static bool s_wheel_hint; static DWORD s_wheel_since;
 static void wheel_poll(WORD all, bool busy)
 {
-    static DWORD played, length; DWORD now = GetTickCount(); const WORD Y = XINPUT_GAMEPAD_Y, B = XINPUT_GAMEPAD_B; const float x = s_pad.sThumbRX / 32767.f, y = s_pad.sThumbRY / 32767.f, far2 = x * x + y * y;
+    static DWORD played, length; DWORD now = GetTickCount(); const WORD Y = (WORD)g_set.pad_wheel, B = XINPUT_GAMEPAD_B; const bool one = !(Y & (Y - 1)); const float x = s_pad.sThumbRX / 32767.f, y = s_pad.sThumbRY / 32767.f, far2 = x * x + y * y;
     if (played && now - played > length) played = 0;
     if (played && now - played > 700 && s_pad.sThumbLX * (float)s_pad.sThumbLX + s_pad.sThumbLY * (float)s_pad.sThumbLY > 20000.f * 20000) { played = 0; world_gesture_stop(); } // walking away ends it
     if (!g_set.gestures || busy || (s_visible && !s_away) || !s_pads) { s_wheel = 0; g_pad_wheel = false; return; }
+    if (!s_wheel && all & Y && !one) world_wheel(); // so that it is known by then if it can open
     if (!s_wheel && all == Y) { s_wheel = 1; s_wheel_since = now; }
     if (s_wheel == 1) {
         world_wheel(); if (all != Y || now - s_wheel_since > 1000) { s_wheel = all & Y ? 4 : 0; return; } // 4: too late, or something else was pressed too
-        if (now - s_wheel_since >= 350 && world_state().can) { WorldState w = world_state(); s_wheel = 2; s_wheel_at = -1; s_wheel_hint = !w.gestures; g_pad_wheel = true; }
+        if ((!one || now - s_wheel_since >= 350) && world_state().can) { WorldState w = world_state(); s_wheel = 2; s_wheel_at = -1; s_wheel_hint = !w.gestures; g_pad_wheel = true; }
     } else if (s_wheel == 2) {
         world_wheel(); if (far2 > .3f) s_wheel_at = (int)(atan2f(x, y) / 6.2831853f * 8 + 8.5f) % 8; // from the top, clockwise
-        if (all & B) { s_wheel = 3; s_wheel_since = now; }
+        if (all & B & ~Y) { s_wheel = 3; s_wheel_since = now; }
         else if (!(all & Y)) {
             int g = s_wheel_at >= 0 && !s_wheel_hint ? gesture_find(g_set.wheel[s_wheel_at]) : -1; if (gesture_there(g)) { world_gesture(g); played = now; length = 4200; }
             s_wheel = 3; s_wheel_since = now;
@@ -166,9 +172,9 @@ static void pad_poll() // the controller shortcut opens and closes the window
         else if (all) { s_pad_held |= all; s_pad_capture = 2; }
         else if (s_pad_capture == 2) {
             int n = 0; for (WORD b = s_pad_held; b; b &= b - 1) n++;
-            WORD other = (WORD)(s_pad_which ? g_set.pad_combo : g_set.pad_back); // one inside the other would always do both
-            if (n >= 2 && ((s_pad_held & other) == other || (s_pad_held & other) == s_pad_held)) s_pad_msg = "Too close to the other shortcut, " + pad_combo_name(other) + ".";
-            else if (n >= 2) { (s_pad_which ? g_set.pad_back : g_set.pad_combo) = s_pad_held; settings_save(); s_pad_msg = "Saved."; } else s_pad_msg = "Use at least two buttons.";
+            const int least = s_pad_which == 2 ? 1 : 2, other = pad_clash(s_pad_which, s_pad_held);
+            if (n >= least && other) s_pad_msg = "Too close to the other shortcut, " + pad_combo_name(other) + ".";
+            else if (n >= least) { pad_of(s_pad_which) = s_pad_held; settings_save(); s_pad_msg = "Saved."; } else s_pad_msg = "Use at least two buttons.";
             s_pad_held = 0; s_pad_capture = 0;
         }
         held = held2 = true; return;
@@ -1030,6 +1036,26 @@ static void draw_world(bool &save) // the parts of the Tweaks tab that world.cpp
         ImGui::Spacing(); if (!g_world_ok || !g_hide_ok) note("Not available with this version of the game."); else note("You still carry it, and it shows while you aim, shoot or reload with it.");
     }
 }
+static void pad_shortcut(int which, int standard, float button, const char *about, bool &save) // its name, and at button what changes it
+{
+    const float gap = 12 * s_scale; int &combo = pad_of(which); static int was = -1; // the one that was being set
+    ImGui::PushID(which);
+    if (s_pad_capture && s_pad_which == which) {
+        was = which; if (s_pad_capture == 2) ImGui::TextColored(C_INFO, "%s (let go to save)", pad_combo_name(s_pad_held).c_str()); else ImGui::TextColored(C_INFO, "Hold the buttons you want, then let go");
+        ImGui::SameLine(0, gap); if (ImGui::Button("Cancel")) { s_pad_capture = 0; s_pad_held = 0; }
+    } else {
+        ImGui::TextDisabled("%s", pad_combo_name(combo).c_str()); tip(about); ImGui::SameLine(button);
+        if (ImGui::Button("Change")) { s_pad_held = 0; s_pad_msg.clear(); s_pad_which = which; s_pad_capture = 3; }
+        if (was == which) { was = -1; ImGui::FocusItem(); ImGui::SetNavCursorVisible(true); } // back to where it was, the button was gone meanwhile
+        tip(which == 2 ? "Then hold the button or buttons you want on the controller and let go." : "Then hold two or more buttons on the controller together and let go.");
+        if (combo != standard) {
+            ImGui::SameLine(); if (ImGui::Button("Default")) { if (pad_clash(which, standard)) { s_pad_which = which; s_pad_msg = "Too close to the other shortcut."; } else { combo = standard; save = true; s_pad_msg.clear(); } }
+            tip(pad_combo_name(standard).c_str());
+        }
+        if (!s_pad_msg.empty() && s_pad_which == which) { ImGui::SameLine(0, gap); ImGui::TextDisabled("%s", s_pad_msg.c_str()); }
+    }
+    ImGui::PopID();
+}
 static void draw_gestures(bool &save)
 {
     if (!section("Gestures")) return;
@@ -1052,11 +1078,13 @@ static void draw_gestures(bool &save)
             }
             ImGui::EndTable();
         }
+        ImGui::Spacing(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Buttons"); ImGui::SameLine(110 * s_scale); const char *about = "Opens the wheel. One of them is enough to keep it open.";
+        pad_shortcut(2, 0x8040, 110 * s_scale + ImGui::CalcTextSize(pad_combo_name(g_set.pad_wheel).c_str()).x + 16 * s_scale, about, save);
         ImGui::Unindent(in);
     }
     ImGui::Spacing();
     if (!g_world_ok) note("Not available with this version of the game."); else if (from == GESTURES_READING) note("Reading Metal Gear Online's files..."); else if (from == GESTURES_NO_MGO) note("These come from Metal Gear Online, which isn't installed. Infinite Heaven has them too: with it in your list, even turned off, they work after a restart."); else if (from == GESTURES_UNKNOWN) note("They were not found in your copy of Metal Gear Online. Infinite Heaven has them too: with it in your list, even turned off, they work after a restart.");
-    else if (g_set.gestures) { WorldState w = world_state(); if (!w.gestures && w.how != WORLD_ONLINE) ImGui::TextColored(C_INFO, "Not loaded yet, they come with the next mission or area you go to."); else note("Hold Y (Triangle), choose with the right stick and let go. B (Circle) cancels, and walking away ends a gesture."); }
+    else if (g_set.gestures) { WorldState w = world_state(); if (!w.gestures && w.how != WORLD_ONLINE) ImGui::TextColored(C_INFO, "Not loaded yet, they come with the next mission or area you go to."); else if (g_set.pad_wheel & (g_set.pad_wheel - 1)) note("Press %s, keep one of them held, choose with the right stick and let go. B cancels, and walking away ends a gesture.", pad_combo_name(g_set.pad_wheel).c_str()); else note("Hold %s, choose with the right stick and let go. B cancels, and walking away ends a gesture.", pad_combo_name(g_set.pad_wheel).c_str()); }
 }
 static void draw_tweaks()
 {
@@ -1064,9 +1092,17 @@ static void draw_tweaks()
     if (section("Look")) {
         note("Shows another outfit on your character. The one you selected in the game stays selected, with its stats. Mods for the outfit you pick here show up too."); ImGui::Spacing(); ImGui::Spacing();
         static const char *const WHO[] = { "Snake", "Male soldiers", "Female soldiers" }; int me = look_who(); WorldState w = world_state();
-        bool avatar = g_set.avatar > 0; ImGui::BeginDisabled(!g_world_ok || !g_player_ok || (!w.has_avatar && !avatar));
-        if (check("Play as your avatar", &avatar)) { g_set.avatar = avatar ? 1 : -1; save = true; g_look_note = nullptr; }
-        if (!w.has_avatar) tip("You haven't made an avatar yet."); else tip("The face you made at the start of the game, instead of Snake's.\nThe looks below work with it too."); ImGui::EndDisabled(); ImGui::Spacing(); ImGui::Spacing();
+        static const struct { int id, type; const char *name; } PLAY[] = { { 0, -1, "The one you selected" }, { 4, 0, "Snake" }, { 1, 3, "Your avatar" }, { 2, 5, "Ocelot" }, { 3, 6, "Quiet" } }; const int who = std::max(0, g_set.avatar); int at = 0; for (int i = 0; i < 5; i++) if (PLAY[i].id == who) at = i;
+        ImGui::BeginDisabled(!g_world_ok || !g_player_ok); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Play as"); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(290 * s_scale);
+        if (begin_combo("##who", PLAY[at].name)) {
+            for (auto &x : PLAY) {
+                const int i = x.id; const bool can = i == 1 ? w.has_avatar != 0 : i == 0 || i == 4 || g_play_ok; ImGui::BeginDisabled(!can && i != who);
+                if (ImGui::Selectable(x.name, i == who) && i != who) { g_set.avatar = i ? i : -1; g_set.acc_direct = true; save = true; g_look_note = nullptr; }
+                if (i == 1 && !w.has_avatar) tip("You haven't made an avatar yet."); ImGui::EndDisabled();
+            }
+            ImGui::EndCombo();
+        } else tip("The one you selected: who you pick when you prepare a mission. Choose this to play as one of your soldiers.\nThe others are who you are in every mission, whoever you pick there.\nOcelot and Quiet are the real ones from FOBs, with their own voice and abilities, not just a look.");
+        ImGui::EndDisabled(); ImGui::Spacing(); ImGui::Spacing();
         ImGui::BeginDisabled(!g_look_ok);
         if (ImGui::BeginTable("look", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX, ImVec2(0, 0))) {
             ImGui::TableSetupColumn("w"); ImGui::TableSetupColumn("o", 0, 290 * s_scale); ImGui::TableSetupColumn("c", 0, 250 * s_scale);
@@ -1092,8 +1128,8 @@ static void draw_tweaks()
         ImGui::EndDisabled(); ImGui::Spacing();
         if (!g_look_ok) note("Not available with this version of the game.");
         else if (const char *why = g_look_note) ImGui::TextColored(C_WARN, "%s", why);
-        else if (g_set.avatar && w.at && w.type >= 0 && w.type != 0 && w.type != 3) note("Your avatar takes the place of Snake, so not of the soldier you are playing as.");
-        else if (g_set.avatar && w.type == (g_set.avatar > 0 ? 0 : 3)) { if (player_state() == 3) ImGui::TextColored(C_WARN, "Put the bionic arm away in the game, then the character changes."); else ImGui::TextColored(C_INFO, w.how == WORLD_ACC ? "This changes when you start a mission." : w.how == WORLD_ONLINE ? "Not in online missions." : w.how == WORLD_OK ? "Changing... go back to the game if it takes long" : "This changes once you are in a mission."); }
+        else if (g_set.avatar && w.type >= 0 && w.type != PLAY[at].type) { if (player_state() == 3) ImGui::TextColored(C_WARN, "Put the bionic arm away in the game, then the character changes."); else ImGui::TextColored(C_INFO, w.how == WORLD_ONLINE ? "Not in online missions." : w.how == WORLD_OK || w.how == WORLD_ACC ? "Changing... go back to the game if it takes long" : "This changes once you are in a mission."); }
+        else if (who == 2 || who == 3) note("The looks are for Snake and your soldiers, so they don't show on %s.", PLAY[at].name);
         else if (g_look_arm) ImGui::TextColored(C_WARN, "Put the bionic arm away in the game, then the look changes.");
         else if (me >= 0 && look_paused(me)) { ImGui::PushTextWrapPos(0); ImGui::TextColored(C_INFO, "This look comes back in the next mission. In the Aerial Command Center you see your selected outfit, because your avatar borrows its body."); ImGui::PopTextWrapPos(); }
         else if (look_waiting() && me >= 0) ImGui::TextColored(C_INFO, "Changing... go back to the game if it takes long");
@@ -1141,27 +1177,10 @@ static void draw_settings()
         tip("Opens and closes Cipher. Click in the game to go back to it while this window stays open,\nthen press the key to use this window again.");
         save |= check("Controller shortcut", &g_set.pad_toggle); tip("Press these controller buttons together to open or close Cipher.\nWhile it's open: D-pad or left stick to move, A to press, B to go back,\nL1 and R1 to change tabs.");
         const float col = 210 * s_scale, wide = std::max(ImGui::CalcTextSize(pad_combo_name(g_set.pad_combo).c_str()).x, ImGui::CalcTextSize(pad_combo_name(g_set.pad_back).c_str()).x); ImGui::SameLine(col); // both rows in the same columns
-        auto shortcut = [&](int which, int &combo, int standard, const char *about) {
-            ImGui::PushID(which);
-            if (s_pad_capture && s_pad_which == which) {
-                if (s_pad_capture == 2) ImGui::TextColored(C_INFO, "%s (let go to save)", pad_combo_name(s_pad_held).c_str()); else ImGui::TextColored(C_INFO, "Hold the buttons you want, then let go");
-                ImGui::SameLine(0, gap); if (ImGui::Button("Cancel")) { s_pad_capture = 0; s_pad_held = 0; }
-            } else {
-                ImGui::TextDisabled("%s", pad_combo_name(combo).c_str()); tip(about); ImGui::SameLine(col + wide + gap);
-                if (ImGui::Button("Change")) { s_pad_held = 0; s_pad_msg.clear(); s_pad_which = which; s_pad_capture = 3; }
-                tip("Then hold two or more buttons on the controller together and let go.");
-                if (combo != standard) {
-                    ImGui::SameLine(); if (ImGui::Button("Default")) { int other = which ? g_set.pad_combo : g_set.pad_back; if ((standard & other) == other || (standard & other) == standard) { s_pad_which = which; s_pad_msg = "Too close to the other shortcut."; } else { combo = standard; save = true; s_pad_msg.clear(); } }
-                    tip(pad_combo_name(standard).c_str());
-                }
-                if (!s_pad_msg.empty() && s_pad_which == which) { ImGui::SameLine(0, gap); ImGui::TextDisabled("%s", s_pad_msg.c_str()); }
-            }
-            ImGui::PopID();
-        };
-        shortcut(0, g_set.pad_combo, 0x30, "Opens and closes Cipher.");
+        pad_shortcut(0, 0x30, col + wide + gap, "Opens and closes Cipher.", save);
         if (g_set.pad_toggle) {
             const char *about = "While Cipher is open: goes back to the game without closing this window,\nand from the game back to this window.";
-            const float in = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x; ImGui::Indent(in); ImGui::AlignTextToFramePadding(); ImGui::Text("Switch to game and back"); tip(about); ImGui::SameLine(col); shortcut(1, g_set.pad_back, 0xc0, about); ImGui::Unindent(in);
+            const float in = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x; ImGui::Indent(in); ImGui::AlignTextToFramePadding(); ImGui::Text("Switch to game and back"); tip(about); ImGui::SameLine(col); pad_shortcut(1, 0xc0, col + wide + gap, about, save); ImGui::Unindent(in);
         }
         save |= check("Block game input while using Cipher", &g_set.block_input); tip("While this window is highlighted, keyboard, mouse and controller\nreach only Cipher, not the game.");
     }

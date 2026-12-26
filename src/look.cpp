@@ -80,12 +80,13 @@ bool look_differs(uint32_t i, const uint8_t *info) // would this character look 
 bool look_uses(uint64_t pack)
 {
     int o = pack == 0x522b03b70b9d0885 ? 3 : pack == 0x522bccff1af25b27 ? OCELOT : pack == 0x522862b4ee0a7498 ? QUIET : -1; if (o < 0 || !g_look_ok) return false;
+    if (g_set.avatar == (o == OCELOT ? 2 : o == QUIET ? 3 : 9)) return true;
     for (int l : g_set.look) if (l == o) return true;
     return false;
 }
 volatile bool g_look_waiting, g_look_arm; const char *volatile g_look_note;
 bool look_shown(uint32_t i) { int k = look_slot(i); return k >= 0 && s_dress[k].set && (s_dress[k].as_parts != s_dress[k].parts || s_dress[k].as_type != s_dress[k].type); }
-bool look_is_avatar(uint32_t i) { int k = look_slot(i); return k == 0 && s_dress[k].set && s_dress[k].type == 3; } // only the player's own
+bool look_is_played(uint32_t i) { int k = look_slot(i); return k >= 0 && s_dress[k].set && (k ? s_dress[k].type >= 5 : s_dress[k].type >= 3); }
 bool look_give_up(uint32_t i)
 {
     int k = look_slot(i), g = k < 0 || !s_dress[k].set ? -1 : group(s_dress[k].type); if (g < 0 || (g_set.look[g] < 0 && !look_shown(i))) return false;
@@ -124,11 +125,11 @@ static Dress *dress(uint32_t type, uint32_t parts) // null: leave it as it is
     return d.set && d.type == type && d.parts == parts ? &d : nullptr;
 }
 
-enum { PLAIN, CAMO, HAND, AVATAR, HEAD, HEAD_ME };
+enum { PLAIN, CAMO, HAND, AVATAR, HEAD, HEAD_ME, VOICE };
 struct Fn { uint32_t at; int kind; }; // what each one makes: a pack, or the file in it
 static const uint32_t ANCHOR = 0x9cd05f;
 static const Fn FNS[] = { { 0xae9a20, PLAIN }, { 0xae9980, PLAIN }, { 0xae9080, CAMO }, { 0xae8fb0, CAMO }, { 0xae98d0, HAND }, { 0xae9820, HAND }, { 0xae95d0, PLAIN }, { 0xae94c0, PLAIN }, { 0xae8d40, PLAIN },
-    { 0xae9280, PLAIN }, { 0xae9140, PLAIN }, { 0xae9320, PLAIN }, { 0xae91e0, PLAIN }, { 0xae9440, PLAIN }, { 0xae93c0, PLAIN }, { 0xae7ed0, AVATAR }, { 0xae7e70, AVATAR }, { 0xae8c90, HEAD }, { 0xae8ce0, HEAD }, { 0xae8c90, HEAD_ME } };
+    { 0xae9280, PLAIN }, { 0xae9140, PLAIN }, { 0xae9320, PLAIN }, { 0xae91e0, PLAIN }, { 0xae9440, PLAIN }, { 0xae93c0, PLAIN }, { 0xae7ed0, AVATAR }, { 0xae7e70, AVATAR }, { 0xae8c90, HEAD }, { 0xae8ce0, HEAD }, { 0xae8c90, HEAD_ME }, { 0xae9ac0, VOICE } };
 enum { NFN = sizeof FNS / sizeof *FNS, NCTX = 5 }; // The face's movements stay the character's own: the game has a list of them for each character, which has to fit the file they are in
 static const uint32_t CTX[NCTX] = { 0x9b47d0, 0x9b3360, 0x9cb200, 0x9b2750, 0x9b3170 }; // these are told, or say, which character it is about
 struct Site { uint32_t at; int fn; };
@@ -136,11 +137,12 @@ static const Site SITES[] = { { 0x9b438e, 0 }, { 0x9b33c4, 1 }, { 0x9b43c0, 2 },
     { 0x9b2ca2, 9 }, { 0x9b38e3, 9 }, { 0x9b2cb8, 10 }, { 0x9b3904, 10 }, { 0x9b46ab, 11 }, { 0x9b46c3, 12 }, { 0x9b46f8, 13 }, { 0x9b2d24, 14 }, { 0x9b44ff, 15 }, { 0x9b2923, 16 },
     { 0x9b29ac, 17 }, { 0x9b3989, 17 }, { 0x9b3a42, 17 }, { 0x9b458c, 17 }, { 0x9cdc5f, 19 }, { 0x9c179e, 19 }, { 0x9c17b2, 19 },
     { 0x9b4450, 18 }, { 0x9b2871, 18 }, { 0x9b3895, 18 }, { 0x9b3941, 18 }, { 0x9b39d9, 18 },
-    { 0x9cda62, NFN }, { 0x9cb257, NFN + 1 }, { 0x9c79c3, NFN + 1 }, { 0x9cd49b, NFN + 2 }, { 0x9b2e06, NFN + 3 }, { 0x9b2e21, NFN + 3 }, { 0x9b37ba, NFN + 4 } };
-typedef uint64_t (*PathFn)(void *, uint32_t, uint32_t, uint32_t, uint64_t); static PathFn s_fn[NFN];
+    { 0x9b4755, 20 }, { 0x9cda62, NFN }, { 0x9cb257, NFN + 1 }, { 0x9c79c3, NFN + 1 }, { 0x9cd49b, NFN + 2 }, { 0x9b2e06, NFN + 3 }, { 0x9b2e21, NFN + 3 }, { 0x9b37ba, NFN + 4 } };
+typedef uint64_t (*PathFn)(void *, uint32_t, uint32_t, uint32_t, uint64_t); static PathFn s_fn[NFN]; static uint64_t (*s_path)(void *, uint64_t);
 template <int N> static uint64_t via(void *out, uint32_t type, uint32_t parts, uint32_t x, uint64_t y)
 {
     const int k = FNS[N].kind; Dress *d;
+    if (k == VOICE) { uint32_t f = 0; if ((type == 5 || type == 6) && !(s_me && get(s_me + 0x224, &f) && f >> 18 & 1)) if (uint64_t h = voice_for(type)) { s_path(out, h); return (uint64_t)(uintptr_t)out; } return s_fn[N](out, type, parts, x, y); } // a FOB brings their sounds itself
     if (k == HEAD || k == HEAD_ME) { // (outfit) -> does it take a separate head? For soldiers, and for an avatar
         uint32_t p = (uint32_t)(uintptr_t)out; uintptr_t b = k == HEAD ? (uintptr_t)TlsGetValue(s_tls) & 0xff : 1; d = &s_dress[b ? (b - 1) & 15 : 0]; // HEAD_ME: asked from elsewhere, about the player
         if (d->set && d->parts == p && d->as_parts != p) { p = d->as_parts; if (HEADLESS(p)) return 0; }
@@ -176,6 +178,48 @@ typedef uint64_t (*BuildFn)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint
 // gadgets are only there if so. On a model without it they would start and wait for ever for an arm that
 // never comes, so for those looks the answer is no, as it is for Raiden.
 typedef uint64_t (*ArmFn)(void *, uint32_t, uint8_t);
+// Ocelot and Quiet as characters of their own are for FOBs: each frame, the game turns them back into Snake if this is
+// not one. That goes through a small check here, which lets them be if Cipher asked for them. g_lock[0]: 1 for that.
+#define LOCK_SITE 0x9cd364
+static const uint8_t LOCK[18] = { 0x8b,0x8e,0x24,0x02,0,0, 0xc1,0xe9,0x12, 0xf6,0xc1,0x01, 0x0f,0x85,0x9c,0x07,0,0 }, PATH_HEAD[] = { 0x40,0x53,0x48,0x83,0xec,0x20,0x4c,0x8b,0xca,0x4c,0x8b,0xd2 }; static volatile uint8_t *s_lock;
+// The Aerial Command Center loads one more pack for the player, by type of character, and waits for it before it shows anybody. Ocelot and
+// Quiet have none, so it would wait forever, unless Snake's was there already: that is so right after starting the game, when it makes the
+// avatar's face, but not after a mission. So they get Snake's.
+#define ACC_PACK 0x9b412e // lea rdi, [the list]
+static void acc_pack_start(uint8_t *b)
+{
+    uint8_t *at = b + ACC_PACK; int32_t d; memcpy(&d, at + 3, 4); uint64_t *list = (uint64_t *)(at + 7 + d); DWORD old, tmp;
+    static const uint8_t LEA[] = { 0x48,0x8d,0x3d }, USE[] = { 0x48,0x8b,0x3c,0xd7,0x48,0x3b,0xbb,0x20,0x02,0,0 };
+    if (memcmp(at, LEA, 3) || memcmp(at + 7, USE, sizeof USE) || IsBadReadPtr(list, 56) || !list[0] || list[0] != list[3] || list[5] || list[6]) { g_set.acc_direct = false; put("! Ocelot and Quiet come into the Aerial Command Center after it has loaded: no list of packs"); return; }
+    if (VirtualProtect(list, 56, PAGE_READWRITE, &old)) { list[5] = list[6] = list[0]; VirtualProtect(list, 56, old, &tmp); }
+}
+// Ocelot's second TORNADO-6 is a weapon of its own, in a slot that nothing else uses. The game hands it out in online missions only. Anywhere
+// else he waits for it, and can't aim. The function that does it checks who the player is and with which weapon, so it can always run, and it
+// has to go on after Ocelot too, to take the second one away again.
+#define GUNS_SITE 0x12cc769
+static const uint8_t GUNS[23] = { 0xc1,0xe8,0x12, 0xa8,0x01, 0x74,0x10, 0x48,0x8b,0x89,0xc8,0,0,0, 0x48,0x8b,0x01, 0xff,0x90,0x18,0x02,0,0 }; static volatile uint8_t *s_guns;
+static void guns_start(uint8_t *b, uint8_t *t) // eax: the flags of the mission. 0x40000: online, 0x2000: the Aerial Command Center
+{
+    uint8_t *at = b + GUNS_SITE; if (memcmp(at, GUNS, sizeof GUNS)) { put("! Ocelot's second revolver is not possible in this version"); return; }
+    uint8_t *p = t; auto w = [&](std::initializer_list<int> l) { for (int x : l) *p++ = (uint8_t)x; }; auto rel = [&](uint8_t *to) { int32_t d = (int32_t)(to - (p + 4)); memcpy(p, &d, 4); p += 4; };
+    s_guns = t + 64; *s_guns = g_set.avatar == 2;
+    w({ 0xa9, 0, 0, 4, 0 }); w({ 0x0f, 0x85 }); rel(at + 5);        // online: Z is off, so it goes on
+    w({ 0x35, 0, 0x20, 0, 0, 0xa9, 0, 0x20, 0, 0 }); w({ 0x0f, 0x84 }); rel(at + 5); // in the Aerial Command Center: Z is on, so it doesn't
+    w({ 0x80, 0x3d }); { int32_t d = (int32_t)(t + 64 - (p + 5)); memcpy(p, &d, 4); p += 4; } w({ 0 }); w({ 0xe9 }); rel(at + 5); // elsewhere: once Ocelot was played
+    uint8_t j[5] = { 0xe9 }; int32_t d = (int32_t)(t - (at + 5)); memcpy(j + 1, &d, 4); DWORD old, tmp; if (!VirtualProtect(at, 5, PAGE_EXECUTE_READWRITE, &old)) return;
+    memcpy(at, j, 5); VirtualProtect(at, 5, old, &tmp);
+}
+volatile bool g_play_ok; void look_unlock(bool on) { if (s_lock) *s_lock = on; if (s_guns && g_set.avatar == 2) *s_guns = 1; }
+static void lock_start(uint8_t *b, uint8_t *t)
+{
+    uint8_t *at = b + LOCK_SITE, *yes = at + 18 + 0x79c, *no = at + 18; if (memcmp(at, LOCK, sizeof LOCK) || memcmp(b + 0x85700, PATH_HEAD, sizeof PATH_HEAD)) { put("! playing as Ocelot and Quiet is not possible in this version"); return; }
+    auto rel = [](uint8_t *p, uint8_t *to) { int32_t d = (int32_t)(to - (p + 4)); memcpy(p, &d, 4); };
+    memcpy(t, LOCK, 12); t[12] = 0x0f; t[13] = 0x85; rel(t + 14, yes);                       // online: fine
+    t[18] = 0x80; t[19] = 0x3d; { int32_t d = (int32_t)(t + 64 - (t + 25)); memcpy(t + 20, &d, 4); } t[24] = 0; // cmp byte [the lock], 0
+    t[25] = 0x0f; t[26] = 0x85; rel(t + 27, yes); t[31] = 0xe9; rel(t + 32, no); s_lock = t + 64; *s_lock = g_set.avatar != 0;
+    uint8_t c[18]; memset(c, 0x90, sizeof c); c[0] = 0xe9; { int32_t d = (int32_t)(t - (at + 5)); memcpy(c + 1, &d, 4); } DWORD old, tmp; if (!VirtualProtect(at, sizeof c, PAGE_EXECUTE_READWRITE, &old)) return;
+    memcpy(at, c, sizeof c); VirtualProtect(at, sizeof c, old, &tmp); g_play_ok = true; acc_pack_start(b); guns_start(b, t + 128);
+}
 #define ARM_SITE 0x9cdd3e // call qword ptr [rax + 0x1f8]
 bool look_armless(int o) { return o >= 0 && OWN_ARM(o); }
 static bool armless(uint32_t i) { int k = look_slot(i); return k >= 0 && look_shown(i) && OWN_ARM(s_dress[k].as_parts); }
@@ -207,7 +251,8 @@ void look_start(uint8_t *anchor, uint8_t **wrap) // anchor: 0x9cd05f into the ex
     uint8_t *b = anchor - ANCHOR; s_wrap = wrap;
     if (DeleteFileW(mark_file().c_str())) {
         bool any = false; for (int i = 0; i < 3; i++) { any |= g_set.look[i] >= 0; g_set.look[i] = g_set.look_camo[i] = -1; }
-        if (g_set.avatar > 0) { g_set.avatar = -1; any = true; }
+        if (!any && g_set.acc_direct && (g_set.avatar == 2 || g_set.avatar == 3)) { g_set.acc_direct = false; settings_save(); put("look: closed while loading, from now on they come into the Aerial Command Center after it has loaded"); }
+        else if (g_set.avatar > 0) { g_set.avatar = -1; any = true; }
         if (any) { settings_save(); g_look_note = "The game closed while it was loading your last look, so Cipher turned it off."; feed("! The game closed while loading your last look, so it is off now"); }
     }
     auto target = [](int f) { return f < NFN ? FNS[f].at : CTX[f - NFN]; };
@@ -215,6 +260,7 @@ void look_start(uint8_t *anchor, uint8_t **wrap) // anchor: 0x9cd05f into the ex
     if (memcmp(b + ARM_SITE, "\xff\x90\xf8\x01\0\0", 6)) { put("! the look of the character can't be changed in this version (arm)"); return; }
     uint8_t *t = nullptr; for (uint64_t at = ((uint64_t)b + 0x10000000) & ~0xffffull; !t && at < (uint64_t)b + 0x70000000; at += 0x100000) t = (uint8_t *)VirtualAlloc((void *)at, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
     if (!t || (s_tls = TlsAlloc()) == TLS_OUT_OF_INDEXES) { put("! the look of the character can't be changed: no memory near the game"); return; }
+    s_path = (decltype(s_path))(void *)(b + 0x85700);
     for (int i = 0; i < NFN + NCTX + 1; i++) {
         static const uint8_t j[6] = { 0xff, 0x25, 0, 0, 0, 0 }; void *f;
         if (i < NFN) { s_fn[i] = (PathFn)(b + FNS[i].at); f = (void *)pick(i, std::make_integer_sequence<int, NFN>()); } else if (i == NFN + NCTX) f = (void *)c_arm; else { s_ctx[i - NFN] = (CtxFn)(b + CTX[i - NFN]); f = (void *)CTX_TO[i - NFN]; }
@@ -222,5 +268,5 @@ void look_start(uint8_t *anchor, uint8_t **wrap) // anchor: 0x9cd05f into the ex
     }
     for (auto &s : SITES) { DWORD old, tmp; int32_t d = (int32_t)(t + s.fn * 16 - (b + s.at + 5)); if (!VirtualProtect(b + s.at, 5, PAGE_EXECUTE_READWRITE, &old)) continue; memcpy(b + s.at + 1, &d, 4); VirtualProtect(b + s.at, 5, old, &tmp); }
     { uint8_t c[6] = { 0xe8, 0, 0, 0, 0, 0x90 }; DWORD old, tmp; int32_t d = (int32_t)(t + (NFN + NCTX) * 16 - (b + ARM_SITE + 5)); memcpy(c + 1, &d, 4); if (VirtualProtect(b + ARM_SITE, 6, PAGE_EXECUTE_READWRITE, &old)) { memcpy(b + ARM_SITE, c, 6); VirtualProtect(b + ARM_SITE, 6, old, &tmp); } }
-    FlushInstructionCache(GetCurrentProcess(), b + 0x9b0000, 0x20000); g_look_ok = true; put("character looks ready");
+    lock_start(b, t + 2048); FlushInstructionCache(GetCurrentProcess(), b + 0x9b0000, 0x20000); FlushInstructionCache(GetCurrentProcess(), b + GUNS_SITE, 5); g_look_ok = true; put("character looks ready");
 }
