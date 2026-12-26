@@ -49,7 +49,8 @@ static uint8_t *dat_read(const Dat &d, uint64_t entry, uint32_t most, uint64_t *
         const uint32_t n = way & 1 ? b : a, full = way & 1 ? a : b; if (((way & 1) && a == b) || n < 16 || n > most || full > 0x20000000) continue;
         uint64_t seed = 0; if (way & 2) memcpy(&seed, (const uint8_t *)m5 + low % 2 * 8, 8);
         uint8_t *p = (uint8_t *)malloc(n + 8), sum[16]; if (!p || !read_at(d.h, at + 32, p, n)) { free(p); continue; }
-        unlock(p, n, low, seed); md5_of(p, n, sum); if (!memcmp(sum, m5, 16)) { uint8_t *o = unpack_game(p, n, full, size); if (!o && say) put("gestures: %u and %u bytes, starts %08x %08x %08x %08x", a, b, u32(p), u32(p + 4), u32(p + 8), u32(p + 12)); free(p); return o; }
+        unlock(p, n, low, seed); if (!(way & 2) && a != b && p[0] == 0x78) if (uint8_t *o = unpack_game(p, n, full, size)) { free(p); return o; } // packed, and it comes with a sum of its own. The other one does not fit for these
+        md5_of(p, n, sum); if (!memcmp(sum, m5, 16)) { uint8_t *o = unpack_game(p, n, full, size); if (!o && say) put("gestures: %u and %u bytes, starts %08x %08x %08x %08x", a, b, u32(p), u32(p + 4), u32(p + 8), u32(p + 12)); free(p); return o; }
         if (say) put("gestures: %u and %u bytes, starts %08x %08x, sum %d", a, b, u32(p), u32(p + 4), memcmp(sum, m5, 16)); free(p);
     }
     return nullptr;
@@ -177,9 +178,10 @@ static DWORD WINAPI find_thread(void *)
         } while (best.have != all && FindNextFileW(f, &fd));
         FindClose(f);
     }
-    if (!best.have) { // Infinite Heaven's, also when it is off
+    if (best.have) put("gestures: %d can be read from Metal Gear Online", __builtin_popcountll(best.have));
+    { // Infinite Heaven's first, also when it is off. It is what is loaded if it is on
         ModP m; ModFile file; { std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &x : g_mods) for (auto &f : x->files) if (!m && f.hash == s_ih) { m = x; file = f; } }
-        size_t n = 0; if (uint8_t *p = m ? mods_read(*m, file, &n) : nullptr) { fpk_list({ p, n }, look_in, &best); free(p); if (best.have) put("gestures: taken from %s", m->name.c_str()); }
+        size_t n = 0; if (uint8_t *p = m ? mods_read(*m, file, &n) : nullptr) { Best ih; fpk_list({ p, n }, look_in, &ih); free(p); if (ih.have && __builtin_popcountll(ih.have) >= __builtin_popcountll(best.have)) { best = ih; put("gestures: taken from %s", m->name.c_str()); } }
     }
     if (best.have) {
         s_pack[0] = make_pack(GESTURE_MTAR, best.mtar.data(), best.mtar.size(), false); s_pack[1] = make_pack(GESTURE_FOX2, GESTURE_DATA, sizeof GESTURE_DATA, true);

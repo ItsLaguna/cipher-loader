@@ -68,7 +68,7 @@ static DWORD WINAPI worker(void *)
 std::shared_ptr<const IhState> ih_state() { std::lock_guard<std::mutex> lk(s_mtx); return s_state; }
 void ih_look(const std::vector<std::string> &menus)
 {
-    std::lock_guard<std::mutex> lk(s_mtx); s_menus = menus; s_shown = GetTickCount() | 1;
+    std::lock_guard<std::mutex> lk(s_mtx); s_menus = menus; s_shown = mark(GetTickCount());
     if (!s_running) { s_running = true; if (HANDLE t = CreateThread(0, 0, worker, 0, 0, 0)) CloseHandle(t); }
 }
 void ih_do(const std::string &what, const std::string &ref, double v)

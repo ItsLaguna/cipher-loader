@@ -45,10 +45,12 @@ static UINT WINAPI h_GetRawInputData(HRAWINPUT h, UINT cmd, void *data, UINT *si
 static void wheel_only(XINPUT_GAMEPAD &g) { const int w = g_set.pad_wheel; g.wButtons &= ~((w & ~(PAD_LT | PAD_RT)) | XINPUT_GAMEPAD_B); if (w & PAD_LT) g.bLeftTrigger = 0; if (w & PAD_RT) g.bRightTrigger = 0; g.sThumbRX = g.sThumbRY = 0; }
 static DWORD WINAPI h_XInputGetState(DWORD i, XINPUT_STATE *s)
 {
+    enum { FACE = XINPUT_GAMEPAD_A | XINPUT_GAMEPAD_B | XINPUT_GAMEPAD_X | XINPUT_GAMEPAD_Y }; static WORD hidden[4];
     DWORD r = o_XInputGetState(i, s);
     if (pad_off() && !r && s) s->Gamepad = {};
-    else if (!r && s && pose_on()) { s->Gamepad.bLeftTrigger = s->Gamepad.bRightTrigger = 0; s->Gamepad.wButtons &= ~(XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER); if (g_pad_wheel) wheel_only(s->Gamepad); } // no weapon in the hands
+    else if (!r && s && (pose_on() || (g_pad_wheel && pose_asked()))) { hidden[i & 3] = FACE; s->Gamepad.wButtons &= ~FACE; s->Gamepad.bLeftTrigger = s->Gamepad.bRightTrigger = 0; s->Gamepad.wButtons &= ~(XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER); if (g_pad_wheel) wheel_only(s->Gamepad); } // no weapon in the hands
     else if (g_pad_wheel && !r && s) wheel_only(s->Gamepad);
+    else if (!r && s && hidden[i & 3]) { if (!pose_ending()) hidden[i & 3] &= s->Gamepad.wButtons; s->Gamepad.wButtons &= ~hidden[i & 3]; } // until they are let go: B ends a gesture here, and is for reloading in the game, which would cut its end short
     return r;
 }
 void input_ui_opened() { if (o_GetCursorPos) o_GetCursorPos(&s_cur); }

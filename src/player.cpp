@@ -125,7 +125,7 @@ static void status(uint8_t *me)
 static volatile int s_self; static volatile DWORD s_calm;
 static void self(uint8_t *me) { uint8_t *vars = nullptr, *state = nullptr, st = 0; uint32_t i = 0; int r = 0; if (get(me + 0x80, &vars) && vars && get(me + 0xb0, &state) && state && get(me + 0x234, &i) && i < 16 && get(state + i, &st)) r = st != READY ? 2 : look_arm_held(vars, i) ? 3 : 1; s_self = r;
     uint32_t n = 0, d = 0, step = 1; bool calm = r == 1 && get(me + 0x228, &n) && get(me + 0x284, &d) && d & 1 && get(me + 0x278, &step) && !step; for (uint32_t k = 0; calm && k < n && k < MAX; k++) calm = get(state + k, &st) && st == READY;
-    if (!calm) s_calm = 0; else if (!s_calm) s_calm = GetTickCount() | 1; }
+    if (!calm) s_calm = 0; else if (!s_calm) s_calm = mark(GetTickCount()); }
 bool player_settled() { DWORD c = s_calm; return player_state() == 1 && c && GetTickCount() - c > 100; }
 int player_state() { return !s_beat || GetTickCount() - s_beat > 500 ? 0 : s_self; }
 bool player_updated() { return !g_player_ok || (s_beat && GetTickCount() - s_beat < 500); } // is there a character that the game works on?

@@ -12,6 +12,7 @@ enum { PATHS = 0x38, HOW = 0xb8, AT = 0x1a0, DO = 0x248, WAIT = 1, REPEAT = 4, D
 static const uint64_t PATH = (1ull << 50) - 1; // without its type
 static volatile int s_asked = -1, s_start = -1, s_first = -1, s_shown = -1, s_want = -1; static volatile DWORD s_seen; static volatile bool s_on, s_over, s_mixed; // s_mixed: the pose is the one of blend.cpp
 
+static bool s_ending; // the end is next
 static void step(uint8_t *me, uint32_t who)
 {
     uint8_t *list = *(uint8_t **)(me + 0x38), *all = *(uint8_t **)(me + 0x68); if (!list || !all || who != *(uint32_t *)(list + 0x24)) return; // only the first one, which is you
@@ -22,15 +23,30 @@ static void step(uint8_t *me, uint32_t who)
     if (*at > POSE || !is(START, GESTURES[s_start].hash[0]) || !is(POSE, s_mixed ? blend_name() : GESTURES[s_shown].hash[1])) { s_over = true; return; }
     if (s_mixed) { if (blend_ready(s_start)) blend_step(*at == POSE); else { put("! gestures: the pose to mix is gone"); s_want = END_IT; } }
     s_seen = GetTickCount(); if (*todo & (DO_PLAY | DO_JUMP)) return; // it is just about to
-    if (const int w = s_want; w == END_IT) { put_path(END, s_mixed && blend_swapped(s_first) ? GESTURES[NGESTURES - 1].hash[2] : GESTURES[s_mixed ? s_first : s_shown].hash[2]); *at = END; *todo |= DO_PLAY; s_over = true; }
+    if (const int w = s_want; w == END_IT) { if (*at == START) return; // it is finished first
+         put_path(END, s_mixed && blend_swapped(s_first) ? GESTURES[NGESTURES - 1].hash[2] : GESTURES[s_mixed ? s_first : s_shown].hash[2]); s_ending = true; }
     else if (!s_mixed && *at == POSE && w >= 0 && w != s_shown) { put_path(POSE, GESTURES[w].hash[1]); *todo |= DO_PLAY; s_shown = w; } // it goes over softly by itself
 }
-static uint64_t h_step(uint8_t *me, uint32_t who, uint32_t what, void *with) { if (what == 10 && (s_asked >= 0 || s_on)) step(me, who); return o_step(me, who, what, with); }
+// The pose goes on underneath while the end fades in, and tells that it is over each time it starts again, which is every second. The game would
+// take that for the end of the end, and leave it out. So the end counts as one that waits for a while. All of them are longer than that.
+enum { FADE = 550 };
+static uint64_t h_step(uint8_t *me, uint32_t who, uint32_t what, void *with)
+{
+    static DWORD since; if (what != 10 || (s_asked < 0 && !s_on)) return o_step(me, who, what, with);
+    s_ending = false; step(me, who); uint8_t *list = *(uint8_t **)(me + 0x38), *c = *(uint8_t **)(me + 0x68); if (!list || !c || who != *(uint32_t *)(list + 0x24)) return o_step(me, who, what, with);
+    if (since && (c[AT] != END || !s_over || GetTickCount() - since > FADE)) since = 0;
+    const bool wait = since && !(c[HOW + END] & WAIT); if (wait) c[HOW + END] |= WAIT;
+    const uint64_t r = o_step(me, who, what, with); if (wait) c[HOW + END] &= ~WAIT;
+    if (since && c[AT] != END) { put("! gestures: the end was cut short after %lu ms", GetTickCount() - since); since = 0; }
+    if (s_ending) { c[AT] = END; c[DO] |= DO_PLAY; s_over = true; since = mark(GetTickCount()); } // after it, or it would be asked at once if it is over
+    return r;
+}
 
 void pose_ask(int g) { s_on = false; s_asked = g; }
 bool pose_asked() { return s_asked >= 0; }
 bool pose_on() { return s_on && !s_over && GetTickCount() - s_seen < 500; }
 bool pose_mixed() { return s_mixed; }
+bool pose_ending() { return s_on && s_over && GetTickCount() - s_seen < FADE; } // its end has just begun
 int pose_first() { return s_first; }
 void pose_want(int g, bool first) { if (g < 0 || g >= NGESTURES || !pose_on() || s_want == END_IT) return; if (first) s_first = g; s_want = g; } // first: also what it goes back to
 void pose_end() { s_want = END_IT; }

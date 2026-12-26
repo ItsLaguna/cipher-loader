@@ -129,12 +129,13 @@ static void pose_tone(float x, float y) // RT plays a note while the stick is pu
 static void pose_poll(WORD all, bool busy)
 {
     static bool on, still, swapped; static WORD was; static int at = -1, next = -1; static DWORD since, asked, ended; const DWORD now = GetTickCount(); const WORD down = all & ~was, wheel = (WORD)g_set.pad_wheel; was = all;
-    if (!pose_asked()) asked = 0; else if (!asked) asked = now | 1; else if (now - asked > 3000) { asked = 0; pose_ask(-1); world_gesture_stop(); g_pose_ok = false; put("! gestures: the one that was asked for was not found, they are not held any more"); } // or it would never end
-    const bool now_on = pose_on(); if (now_on != on) { on = now_on; still = swapped = false; at = next = -1; ended = 0; s_pose_hint = on ? now + 6000 : 0; if (!on) tone_off(); } if (!on) return;
-    if (!s_pads || !g_set.gestures || (!busy && !s_wheel && down & (wheel & XINPUT_GAMEPAD_B ? XINPUT_GAMEPAD_A : XINPUT_GAMEPAD_B))) pose_end(), ended = ended ? ended : now | 1;
-    if (ended && now - ended > 1000) { ended = now | 1; world_gesture_stop(); }
+    if (!pose_asked()) asked = 0; else if (!asked) asked = mark(now); else if (now - asked > 3000) { asked = 0; pose_ask(-1); world_gesture_stop(); g_pose_ok = false; put("! gestures: the one that was asked for was not found, they are not held any more"); } // or it would never end
+    const bool now_on = pose_on(); if (now_on != on) { on = now_on; still = swapped = false; at = next = -1; ended = 0; if (!on && !pose_ending()) put("! gestures: the game left it before its end"); s_pose_hint = on ? now + 6000 : 0; if (!on) tone_off(); } if (!on) return;
+    if (!s_pads || !g_set.gestures || (!busy && !s_wheel && down & (wheel & XINPUT_GAMEPAD_B ? XINPUT_GAMEPAD_A : XINPUT_GAMEPAD_B))) pose_end(), ended = ended ? ended : mark(now);
+    if (ended && now - ended > 3000) { ended = mark(now); world_gesture_stop(); }
     if (busy || ended || (s_visible && !s_away)) { tone_off(); if (pose_mixed()) { int none[8]; for (int &i : none) i = -1; blend_input(0, 0, pose_first(), none, swapped); } return; }
     const float x = s_pad.sThumbLX / 32767.f, y = s_pad.sThumbLY / 32767.f, far2 = x * x + y * y; if (far2 < .09f) still = true; // it may still be pushed from walking
+    if (still && !s_wheel && far2 > .12f) if (const int rest = gesture_find(g_set.neutral); gesture_there(rest) && rest != pose_first()) pose_want(rest, true); // another one that was chosen stays until the stick moves
     if (!s_wheel && down & XINPUT_GAMEPAD_LEFT_SHOULDER & ~wheel) swapped = !swapped;
     pose_tone(still && !s_wheel ? x : 0, still && !s_wheel ? y : 0);
     if (pose_mixed()) { int slot[8]; for (int i = 0; i < 8; i++) { slot[i] = gesture_find(g_set.wheel[i]); if (!gesture_there(slot[i])) slot[i] = -1; } blend_input(still ? x : 0, still ? y : 0, pose_first(), slot, swapped); return; }
@@ -1143,7 +1144,7 @@ static void draw_gestures(bool &save)
                 } else if (about) tip(about);
                 ImGui::PopID();
             };
-            cell(8, "Neutral", g_set.neutral, false, "The one in the middle: open the wheel and let go without moving the stick.\nYou stay in it, and the left stick mixes it with the others.\nEmpty: letting go in the middle does nothing.");
+            cell(8, "Neutral", g_set.neutral, false, "The one in the middle: open the wheel and let go without moving the stick.\nYou stay in it, and the left stick mixes it with the others.\nLetting go of the stick always comes back to it.\nEmpty: letting go in the middle does nothing.");
             for (int k = 0; k < 8; k++) { const int i = k / 2 + (k & 1) * 4; cell(i, AT[i], g_set.wheel[i], k & 1, nullptr); }
             ImGui::EndTable();
         }

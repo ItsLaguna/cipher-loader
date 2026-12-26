@@ -48,7 +48,7 @@ void cam_toggle(bool with_key)
     g_cam_keys = with_key;
     if (g_cam_on) { stop(); return; }
     if (!g_fov_ok || !g_world_ok) { feed("! The no-clip camera doesn't work with this version of the game"); return; }
-    s_asked = GetTickCount() | 1; world_state(); // it starts once it is known that this is no online mission
+    s_asked = mark(GetTickCount()); world_state(); // it starts once it is known that this is no online mission
 }
 bool cam_poll(const XINPUT_GAMEPAD &p, WORD all) // between two pictures. True: the buttons that are held stay away from the game until they are let go
 {
@@ -61,7 +61,7 @@ bool cam_poll(const XINPUT_GAMEPAD &p, WORD all) // between two pictures. True: 
         return false;
     }
     if (now - s_seen > 1000 || w.how == WORLD_ONLINE) { stop(); put("no-clip camera: off, the game's camera is gone"); return true; } // a cutscene or a loading screen
-    if (can) lost = 0; else if (!lost) lost = now | 1; else if (now - lost > 1500) { stop(); put("no-clip camera: off, not in a mission any more"); return true; }
+    if (can) lost = 0; else if (!lost) lost = mark(now); else if (now - lost > 1500) { stop(); put("no-clip camera: off, not in a mission any more"); return true; }
     decltype(s_in) in; if (!g_ui_open) { // while the window is used, it waits where it is
         if (all & XINPUT_GAMEPAD_B) { stop(); put("no-clip camera: off"); return true; }
         auto stick = [](int x, int y, float *a, float *b, float curve) { float u = x / 32767.f, v = y / 32767.f, r = sqrtf(u * u + v * v); if (r < .2f) { *a = *b = 0; return; } float k = powf(limit((r - .2f) / .75f, 0, 1), curve) / r; *a = u * k; *b = v * k; };

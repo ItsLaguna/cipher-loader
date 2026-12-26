@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.18.6"
+#define CIPHER_VERSION "0.18.10"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -266,13 +266,14 @@ void blend_input(float x, float y, int first, const int *slots, bool swapped); /
 // ---- tone.cpp: the sounds of gestures ----
 void tone_set(bool down, float note), tone_off(); // note: in semitones
 // ---- pose.cpp: holding a gesture ----
+inline DWORD mark(DWORD t) { return t ? t : 1; } // a time to remember, where 0 is for none. Never one that is still to come: it would count as long ago
 extern bool g_pose_ok;
 typedef void *(*HookBoth)(uint8_t *, int, const void *);
 extern volatile bool g_effect_ok;                               // looks can have the effects of their outfit
 void effect_start(uint8_t *base, HookBoth hook);
 void effect_frame(uint8_t *me);
 void pose_start(uint8_t *base, HookBoth hook);
-void pose_ask(int g), pose_want(int g, bool first), pose_end(); bool pose_asked(), pose_on(), pose_mixed(); int pose_first(); // ask: it is about to be played. on: it is held now, until pose_end
+void pose_ask(int g), pose_want(int g, bool first), pose_end(); bool pose_asked(), pose_on(), pose_mixed(), pose_ending(); int pose_first(); // ask: it is about to be played. on: it is held now, until pose_end
 
 // ---- voice.cpp: the voices of Ocelot and Quiet ----
 void voice_start(uint64_t (*hash)(const char *)); uint64_t voice_for(uint32_t type); const uint8_t *voice_pack(uint64_t hash, size_t *size);

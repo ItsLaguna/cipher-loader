@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.10
+
+- **Fixed:** with a Neutral gesture set, letting go of the left stick goes back to it, also after you chose another one on the wheel.
+- **Fixed:** about every second time you pressed **B**, the gesture was stopped at once instead of playing its end. Pressing it early no longer skips the rest of the start either.
+- **Changed:** the game no longer sees A, B, X and Y while you hold a gesture, so **B** doesn't try to reload.
+- **Fixed:** the no-clip camera could turn itself off for no reason, in rare cases.
+- **Fixed:** the gestures could not be read from Metal Gear Online itself, only from Infinite Heaven.
+
 ## 0.18.6
 
 - **Gestures are held now**, like in Metal Gear Online: you stay in place until you press **B** (Circle).
