@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.16.7"
+#define CIPHER_VERSION "0.17.1"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -39,6 +39,7 @@ struct Settings {
     int toggle_key = VK_F9;
     bool live_models = true;       // load the character again when its packs change
     float fov[2] = { 0, 0 }; // degrees, walking around and aiming. 0: the game's own
+    bool cam_fly = false, cam_invert = false, cam_clean = false; float cam_speed = 6; int cam_key = VK_F8, pad_cam = 0x8080; // the no-clip camera: its shortcuts work, up and down the other way round, without the HUD, metres a second, and the shortcuts: a key, R3 + Y
     float cam_far[2] = { 1, 1 }; // the camera's distance, times this. The same two
     bool hide_back = false, hide_hip = false, hide_quick = true; // the weapon there, while it isn't in use. hide_quick: without waiting until it is put away
     int look[4] = { -1, -1, -1, -1 }, look_camo[4] = { -1, -1, -1, -1 }; // the outfit to show on Snake, male and female soldiers, and on Quiet if you play as her. -1: the selected one
@@ -201,6 +202,11 @@ void world_time(int seconds);
 void world_speed(float times);
 void world_weather(int which, float fog, int kind);
 float fov_default(int which); // in degrees
+
+// ---- flycam.cpp: the no-clip camera ----
+extern volatile bool g_cam_on, g_cam_keys; extern volatile DWORD g_cam_hint; // it flies, so the game gets no input. Whether keyboard and mouse were used last, not a controller. Until when to show how it works
+void cam_toggle(bool with_key), cam_faster(bool up), cam_mouse(int dx, int dy, int wheel), cam_view(uint8_t *cam, void (*view)(uint8_t *));
+bool cam_poll(const struct _XINPUT_GAMEPAD &pad, WORD buttons);
 
 // ---- player.cpp: the model of the character ----
 void player_start(uint8_t *base);

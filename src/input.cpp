@@ -10,7 +10,7 @@
 #define DIRECTINPUT_VERSION 0x0800
 #include <dinput.h>
 volatile bool g_ui_open, g_pad_hold, g_pad_wheel;
-static bool keys_off() { return g_ui_open && g_set.block_input; }
+static bool keys_off() { return (g_ui_open && g_set.block_input) || g_cam_on; }
 static bool pad_off() { return keys_off() || g_pad_hold; }
 static BOOL (WINAPI *o_SetCursorPos)(int, int);
 static BOOL (WINAPI *o_GetCursorPos)(POINT *);
@@ -20,12 +20,12 @@ static POINT s_cur; // where the game believes the cursor is while the window is
 
 static BOOL WINAPI h_SetCursorPos(int x, int y)
 {
-    if (g_ui_open) { s_cur.x = x; s_cur.y = y; return TRUE; }
+    if (g_ui_open || g_cam_on) { s_cur.x = x; s_cur.y = y; return TRUE; }
     return o_SetCursorPos(x, y);
 }
 static BOOL WINAPI h_GetCursorPos(POINT *p)
 {
-    if (g_ui_open && p) { *p = s_cur; return TRUE; } // no movement, or the camera would keep turning
+    if ((g_ui_open || g_cam_on) && p) { *p = s_cur; return TRUE; } // no movement, or the camera would keep turning
     return o_GetCursorPos(p);
 }
 static UINT WINAPI h_GetRawInputData(HRAWINPUT h, UINT cmd, void *data, UINT *size, UINT hdr)
@@ -34,7 +34,8 @@ static UINT WINAPI h_GetRawInputData(HRAWINPUT h, UINT cmd, void *data, UINT *si
     if (!keys_off() || cmd != RID_INPUT || !data || r == (UINT)-1) return r;
     RAWINPUT *i = (RAWINPUT *)data;
     if (i->header.dwType == RIM_TYPEMOUSE) {
-        RAWMOUSE &m = i->data.mouse; m.usFlags = 0; m.lLastX = m.lLastY = 0; m.usButtonData = 0;
+        RAWMOUSE &m = i->data.mouse; if (g_cam_on && !g_ui_open) { bool rel = !(m.usFlags & MOUSE_MOVE_ABSOLUTE); int wheel = m.usButtonFlags & RI_MOUSE_WHEEL ? (SHORT)m.usButtonData : 0; if ((rel && (m.lLastX || m.lLastY)) || wheel) cam_mouse(rel ? m.lLastX : 0, rel ? m.lLastY : 0, wheel); }
+        m.usFlags = 0; m.lLastX = m.lLastY = 0; m.usButtonData = 0;
         m.usButtonFlags &= RI_MOUSE_LEFT_BUTTON_UP | RI_MOUSE_RIGHT_BUTTON_UP | RI_MOUSE_MIDDLE_BUTTON_UP | RI_MOUSE_BUTTON_4_UP | RI_MOUSE_BUTTON_5_UP;
     } else if (i->header.dwType == RIM_TYPEKEYBOARD && !(i->data.keyboard.Flags & RI_KEY_BREAK)) {
         i->data.keyboard.Flags |= RI_KEY_BREAK; i->data.keyboard.Message = WM_KEYUP; // a key going down is told as let go

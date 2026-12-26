@@ -22,8 +22,8 @@ static float focal(float f) // what to use instead of the focal length f
 static void h_view(uint8_t *cam)
 {
     float *t = (float *)(cam + TARGET), was = *t, now = focal(was);
-    if (now == was) { o_view(cam); return; }
-    *t = now; o_view(cam); if (*t == now) *t = was;
+    if (now == was) { cam_view(cam, o_view); return; }
+    *t = now; cam_view(cam, o_view); if (*t == now) *t = was;
 }
 // How far away it is. The game sets a distance for what the character is doing and goes there little by little, and
 // then moves the camera closer if a wall is in the way. Here only the distance it goes to is changed, while it reads it.
@@ -165,6 +165,16 @@ if W.avatar and pp and pp.cipherPut and (how=="ok" and W.state==1 or how=="acc" 
 end
 if pp and pp.cipherSee and how=="ok" and not demo then pcall(function() if pp.cipherFree() then pp.cipherSee() end end) end
 if pl and pl.cipherHas==mission then loaded=1 end
+-- Without the HUD, as the game does it for its cutscenes. Only what is not off already, so that nothing comes back that a mission turned off.
+local ui,td,hid=get"TppUiStatusManager",get"TppDefine",tm.cipherHud
+if ui and W.hud and (how=="ok" or how=="acc") and td and type(td.UI_STATUS_TYPE_ALL)=="table" then
+  if not hid then hid={} tm.cipherHud=hid end
+  local function off(n,s) local ok,x=pcall(ui.CheckStatus,n,s) if ok and not x then pcall(ui.SetStatus,n,s) hid[n]=s end end
+  for n,s in pairs(td.UI_STATUS_TYPE_ALL) do if n~="PauseMenu" and n~="CallMenu" then off(n,s) end end
+  off("QuestAreaAnnounce","INVALID") off("SideFobInfo","INVALID")
+elseif ui and hid and not W.hud then
+  for n,s in pairs(hid) do pcall(ui.UnsetStatus,n,s) end tm.cipherHud=nil
+end
 local can,PI,PS=0,get"PlayerInfo",get"PlayerStatus"
 if W.look and how=="ok" and W.state==1 and PI and PS then
   local function any(l) local t={} for _,n in ipairs(l) do local ok,x=pcall(function() return PS[n] end) if ok and x then t[#t+1]=x end end if #t==0 then return false end local ok,x=pcall(PI.OrCheckStatus,t) return ok and x end
@@ -218,10 +228,10 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
     if (!g_world_ok) return;
     DWORD now = GetTickCount(); bool hide[2] = { g_set.hide_hip, g_set.hide_back }; void *G = *(void **)((uint8_t *)L + 0x20); if ((!soon && now - last < (g_set.avatar > 0 && s_state.how == WORLD_WAIT ? 10 : hide[0] || hide[1] ? 30 : 100)) || (game && G != game)) return;
     static int s_packs; const int from = gesture_state(), want_pack = from == GESTURES_MGO; // in every mission, so they are there when the wheel is turned on. // Infinite Heaven's are loaded by itself
-    std::string w; char b[160]; WorldState st; bool asked_play = false; bool asked_time = false, asked_weather = false, asked_speed = false;
+    static bool hud_was; const bool hud = g_cam_on && g_set.cam_clean; std::string w; char b[160]; WorldState st; bool asked_play = false; bool asked_time = false, asked_weather = false, asked_speed = false;
     {
         std::lock_guard<std::mutex> lk(s_mtx); st = s_state; bool looked = now - s_looked < 1000;
-        if (!looked && s_want.time < 0 && s_want.weather < 0 && !s_want.new_weather && s_want.speed < 0 && !s_want.new_speed && !g_set.avatar && s_play < 0 && !s_stop && now - s_wheel >= 1000 && s_packs == want_pack && !hide[0] && !hide[1] && seen[0] != 0 && seen[1] != 0) return; // nothing to do
+        if (!looked && hud == hud_was && s_want.time < 0 && s_want.weather < 0 && !s_want.new_weather && s_want.speed < 0 && !s_want.new_speed && !g_set.avatar && s_play < 0 && !s_stop && now - s_wheel >= 1000 && s_packs == want_pack && !hide[0] && !hide[1] && seen[0] != 0 && seen[1] != 0) return; // nothing to do
         last = now; soon = false; if (now - st.at > 1000) st.how = WORLD_WAIT; bool ready = st.how == WORLD_OK || st.how == WORLD_ACC, back = ready && !was_ready; if (st.mission != mission) { back = ready; mission = st.mission; avatar_n = 0; } was_ready = ready; if (back || !ready) ready_at = now; // back: just loaded, so everything has to be said again
         if (ready) {
             if (s_want.time >= 0) { snprintf(b, sizeof b, "time=%d,", s_want.time); w += b; s_want.time = -1; asked_time = true; }
@@ -243,6 +253,7 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
             if (!l.empty()) w += "show={" + l + "},";
         }
     }
+    if (hud) w += "hud=true,";
     if (hide[0] || hide[1]) w += "hands=true,";
     if (want_pack || s_packs) { w += "pack=\"" + std::string(want_pack ? gesture_pack_path() : "") + "\","; }
     {
@@ -257,6 +268,7 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
     std::string say; bool ok = run(L, call, "local W={" + w + "}" + PACKS + SCRIPT, &say);
     if (!ok) { if (bad++ < 5) put("! world: %s", say.c_str()); if (bad == 50) { put("! world: turned off"); g_world_ok = false; } return; }
     char how[16] = ""; int clock = -1, weather = -1, slot = -1, code = 0, use = 0, type = -1, has = 1, now_is = 0, can = 0, loaded = 0; char sel[160] = "-"; if (say == "?") { if (game && ++tries > 50) { game = nullptr; tries = 0; } return; } // not the game's main scripts
+    if (hud != hud_was) { hud_was = hud; put("world: the HUD is %s", hud ? "off" : "back"); }
     bad = tries = 0; if (!game) { game = G; put("world: found the game's scripts"); }
     int n = sscanf(say.c_str(), "%15s %d %d %d %d %d %d %d %d %d %d %159s", how, &clock, &weather, &slot, &code, &use, &type, &has, &now_is, &can, &loaded, sel); s_packs = want_pack;
     if (now_is == 1) { avatar_at = now; avatar_n++; put("world: the player is %s now (mission %d, %s, %d)", type == 0 ? "Snake" : type == 3 ? "the avatar" : type == 5 ? "Ocelot" : type == 6 ? "Quiet" : "somebody else", code, how, avatar_n); }

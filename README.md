@@ -29,6 +29,7 @@ Why name it "Cipher"? Besides the obvious nod to the game, [a cipher](https://di
 - **Infinite Heaven's options in Cipher's window:** search, sliders, lists and tick boxes, with help on every option. Works with a controller too.
 - **Looks:** wear one outfit and show another. The one you selected keeps its stats. Skull Face and the hospital patient are in there too.
 - **Field of view, camera distance, time, weather and hidden weapons** in the Tweaks tab, without needing Infinite Heaven.
+- **No-clip camera:** leave your character and fly anywhere, through walls too.
 - **Metal Gear Online's gestures** on a wheel, and playing as your avatar, Ocelot or Quiet.
 - **Packs are merged:** when several mods change different files in the same `.fpk` or `.fpkd`, all of them work together.
 - **Conflicts:** see which mods change the same file and which one wins. Move a mod up to let it win, or set it to **Always win**.

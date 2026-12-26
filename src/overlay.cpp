@@ -34,7 +34,7 @@ extern "C" HRESULT WINAPI D3DCompile(LPCVOID d, SIZE_T n, LPCSTR nm, const D3D_S
 typedef HRESULT (STDMETHODCALLTYPE *Present_t)(IDXGISwapChain *, UINT, UINT);
 static Present_t o_Present;
 HWND g_game_hwnd; static WNDPROC s_oldproc; static ID3D11Device *s_dev; static ID3D11DeviceContext *s_ctx;
-static bool s_init, s_visible, s_restyle, s_failed; static volatile bool s_capture_key;
+static bool s_init, s_visible, s_restyle, s_failed; static volatile int s_capture_key; // 1: the key for the window, 2: for the no-clip camera
 static float s_scale = 1; static UINT s_bh = 1080; static DWORD s_toast_until; static std::string s_sel, s_ini;
 
 static std::string key_name(int vk)
@@ -53,7 +53,7 @@ static void show(bool on) // highlighted, or not at all
     if (s_visible) { input_ui_opened(); s_opened = true; } g_ui_open = s_visible; if (s_init) ImGui::GetIO().MouseDrawCursor = s_visible;
 }
 static void toggle() { show(!s_visible); }
-static void leave() { s_away = s_leaving = true; s_capture_key = false; g_ui_open = false; ImGui::GetIO().MouseDrawCursor = false; } // back to the game, the window stays open
+static void leave() { s_away = s_leaving = true; s_capture_key = 0; g_ui_open = false; ImGui::GetIO().MouseDrawCursor = false; } // back to the game, the window stays open
 
 // The triggers are analog: counted as buttons (bits XInput leaves unused) when pressed past half.
 // ImGui opens and closes headers and folders with left and right on the controller. That gets in the way of moving
@@ -96,11 +96,11 @@ static bool header(const char *name, ImGuiTreeNodeFlags flags = 0) { Steady s(na
 template <class... A> static bool node(const char *id, ImGuiTreeNodeFlags flags, const char *fmt, A... a) { Steady s(id); return ImGui::TreeNodeEx(id, flags, fmt, a...); }
 
 static int s_pad_capture;  // setting the shortcut: 0 off, 3 waiting for all buttons to be let go (the press on Change), 1 waiting for buttons, 2 holding
-static int s_pad_which;    // which one: 0 opens and closes, 1 switches between the game and the window, 2 opens the gesture wheel
-static int &pad_of(int which) { return which == 2 ? g_set.pad_wheel : which ? g_set.pad_back : g_set.pad_combo; }
+static int s_pad_which;    // which one: 0 opens and closes, 1 switches between the game and the window, 2 opens the gesture wheel, 3 the no-clip camera
+static int &pad_of(int which) { return which == 3 ? g_set.pad_cam : which == 2 ? g_set.pad_wheel : which ? g_set.pad_back : g_set.pad_combo; }
 static int pad_clash(int which, int c) // another shortcut that is in this one, or the other way round: that would always do both
 {
-    for (int i = 0; i < 3; i++) { int o = pad_of(i); if (i != which && ((c & o) == o || (c & o) == c)) return o; }
+    for (int i = 0; i < 4; i++) { int o = pad_of(i); if (i != which && ((c & o) == o || (c & o) == c)) return o; }
     return 0;
 }
 static WORD s_pad_held; static std::string s_pad_msg; // the buttons held so far, and what setting it said last
@@ -152,9 +152,19 @@ static void wheel_draw()
     auto middle = [&](const char *a, const char *b) { d->AddCircleFilled(c, r - 7 * s_scale, col(ImGuiCol_WindowBg, .78f), 48); float h = ImGui::GetTextLineHeight(); for (int i = 0; i < 2; i++) { const char *t = i ? b : a; ImVec2 s = ImGui::CalcTextSize(t); d->AddText(ImVec2((float)(int)(c.x - s.x / 2), (float)(int)(c.y - h + i * h)), col(i ? ImGuiCol_TextDisabled : ImGuiCol_Text, 1), t); } };
     if (s_wheel_hint) middle("Not loaded yet", "next mission"); else middle("Gestures", "B: cancel");
 }
+static bool cam_hinted() { return g_cam_on && (int)(g_cam_hint - GetTickCount()) > 0 && !g_ui_open; }
+static void cam_draw() // how the no-clip camera works, at the bottom
+{
+    ImDrawList *d = ImGui::GetForegroundDrawList(); const ImVec2 size = ImGui::GetIO().DisplaySize, pad(16 * s_scale, 11 * s_scale); char t[400]; const std::string key = key_name(g_set.cam_key);
+    if (!g_cam_keys && s_pads) snprintf(t, sizeof t, "Left stick: fly    Right stick: look    RT / LT: up / down    LB / RB: slow / fast\nD-pad up / down: speed, now %.3g m/s    B: back to your character", g_set.cam_speed);
+    else snprintf(t, sizeof t, "WASD: fly    Mouse: look    E / Q: up / down    Shift / Alt: fast / slow\nMouse wheel: speed, now %.3g m/s    %s: back to your character", g_set.cam_speed, key.c_str());
+    char *two = strchr(t, '\n'); *two++ = 0; const float line = ImGui::GetTextLineHeight(), gap = 7 * s_scale; ImVec2 s1 = ImGui::CalcTextSize(t), s2 = ImGui::CalcTextSize(two), s(std::max(s1.x, s2.x), line * 2 + gap), at((float)(int)((size.x - s.x) / 2), (float)(int)(size.y - s.y - 64 * s_scale)); ImVec4 b = ImGui::GetStyle().Colors[ImGuiCol_WindowBg]; b.w = .8f;
+    d->AddRectFilled(ImVec2(at.x - pad.x, at.y - pad.y), ImVec2(at.x + s.x + pad.x, at.y + s.y + pad.y), ImGui::ColorConvertFloat4ToU32(b), ImGui::GetStyle().WindowRounding); 
+    d->AddText(ImVec2((float)(int)((size.x - s1.x) / 2), at.y), ImGui::GetColorU32(ImGuiCol_Text), t); d->AddText(ImVec2((float)(int)((size.x - s2.x) / 2), (float)(int)(at.y + line + gap)), ImGui::GetColorU32(ImGuiCol_Text), two);
+}
 static void pad_poll() // the controller shortcut opens and closes the window
 {
-    static DWORD (WINAPI *get)(DWORD, XINPUT_STATE *); static bool tried, held, held2, release; static DWORD on; static unsigned frame;
+    static DWORD (WINAPI *get)(DWORD, XINPUT_STATE *); static bool tried, held, held2, held3, release; static DWORD on; static unsigned frame;
     if (!tried) { tried = true; for (auto n : { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" }) if (HMODULE m = LoadLibraryA(n)) if ((get = (decltype(get))(void *)GetProcAddress(m, "XInputGetState"))) break; }
     if (!get) return;
     WORD all = 0, want = (WORD)g_set.pad_combo, want2 = (WORD)g_set.pad_back; bool combo = false, combo2 = false; frame++; XINPUT_GAMEPAD p = {}; int n = 0; auto more = [](SHORT &a, SHORT b) { if (abs(b) > abs(a)) a = b; };
@@ -177,12 +187,14 @@ static void pad_poll() // the controller shortcut opens and closes the window
             else if (n >= least) { pad_of(s_pad_which) = s_pad_held; settings_save(); s_pad_msg = "Saved."; } else s_pad_msg = "Use at least two buttons.";
             s_pad_held = 0; s_pad_capture = 0;
         }
-        held = held2 = true; return;
+        held = held2 = held3 = true; return;
     }
     if (g_set.pad_toggle && combo && !held) { toggle(); release = true; }
     else if (g_set.pad_toggle && combo2 && !held2 && s_visible) { if (s_away) show(true); else leave(); release = true; }
-    held = combo; held2 = combo2; if (!all) release = false;
-    wheel_poll(all, release);
+    const bool combo3 = (all & g_set.pad_cam) == g_set.pad_cam; if (g_set.cam_fly && combo3 && !held3 && !release && (!s_visible || s_away)) { cam_toggle(false); release = true; }
+    held = combo; held2 = combo2; held3 = combo3; if (!all) release = false;
+    if (cam_poll(s_pad, release ? 0 : all)) release = all != 0;
+    wheel_poll(all, release || g_cam_on);
     if (release) s_pad = {}; // and do nothing in the window that just opened
     g_pad_hold = release; // the shortcut's own buttons don't reach the game
 }
@@ -235,8 +247,9 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         DragFinish(d); mods_add(v); return 0;
     }
     bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-    if (s_capture_key && down) { if (wp != VK_ESCAPE) { g_set.toggle_key = (int)wp; settings_save(); } s_capture_key = false; return 0; }
+    if (s_capture_key && down) { int &k = s_capture_key == 2 ? g_set.cam_key : g_set.toggle_key, other = s_capture_key == 2 ? g_set.toggle_key : g_set.cam_key; if (wp != VK_ESCAPE && (int)wp != other) { k = (int)wp; settings_save(); } s_capture_key = 0; return 0; }
     if (down && (int)wp == g_set.toggle_key && !(lp & 0x40000000)) { if (s_visible && s_away) show(true); else toggle(); return 0; } // the only key there is, so it also highlights the window
+    if (g_set.cam_fly && down && (int)wp == g_set.cam_key && !(lp & 0x40000000) && (!s_visible || s_away)) { cam_toggle(true); return 0; }
     if (s_visible && !s_away && s_init) {
         if (msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST) InterlockedIncrement(&s_mouse_msgs);
         { std::lock_guard<std::recursive_mutex> lk(s_in); ImGui_ImplWin32_WndProcHandler(h, msg, wp, lp); }
@@ -983,6 +996,7 @@ static bool tweak_table(const char *id)
     float w = 0; for (auto s : { "Distance, walking around" }) w = std::max(w, ImGui::CalcTextSize(s).x); // the tables line up
     ImGui::TableSetupColumn("n", 0, w + 20 * s_scale); ImGui::TableSetupColumn("v", 0, std::min(330 * s_scale, std::max(120 * s_scale, ImGui::GetContentRegionAvail().x - w - 110 * s_scale))); ImGui::TableSetupColumn("r"); return true;
 }
+static void pad_shortcut(int which, int standard, float button, const char *about, bool &save);
 static void draw_world(bool &save) // the parts of the Tweaks tab that world.cpp does
 {
     if (section("Camera")) {
@@ -999,6 +1013,18 @@ static void draw_world(bool &save) // the parts of the Tweaks tab that world.cpp
             ImGui::EndTable();
         }
         ImGui::Spacing(); note(g_fov_ok && g_far_ok ? "A higher FOV makes you look smaller. Lower the distance to make up for it, or raise it to move the camera away." : g_fov_ok ? "The distance can't be changed with this version of the game." : "Not available with this version of the game.");
+    }
+    if (section("No-clip camera")) {
+        const bool ok = g_fov_ok && g_world_ok; ImGui::BeginDisabled(!ok); if (check("No-clip camera##fly", &g_set.cam_fly)) { save = true; if (!g_set.cam_fly && g_cam_on) cam_toggle(g_cam_keys); } ImGui::EndDisabled(); tip("Leaves your character and flies anywhere, through walls too.\nTurning this on lets the shortcuts below start it.");
+        if (g_set.cam_fly && ok) {
+            ImGui::Spacing(); const float in = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x, col = 110 * s_scale; ImGui::Indent(in);
+            ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Speed"); ImGui::SameLine(col); ImGui::SetNextItemWidth(220 * s_scale); slider("##camspeed", &g_set.cam_speed, .5f, 100, "%.3g m/s"); save |= ImGui::IsItemDeactivatedAfterEdit(); tip("Also with the D-pad or the mouse wheel while you fly."); if (g_set.cam_speed != 6) { ImGui::SameLine(); if (ImGui::Button("Default##camspeed")) { g_set.cam_speed = 6; save = true; } }
+            const char *about = "Starts and stops the no-clip camera, while you are in the game."; ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Buttons"); ImGui::SameLine(col); pad_shortcut(3, 0x8080, col + ImGui::CalcTextSize(pad_combo_name(g_set.pad_cam).c_str()).x + 16 * s_scale, about, save);
+            ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Key"); ImGui::SameLine(col); if (ImGui::Button(s_capture_key == 2 ? "Press a key... (Esc cancels)###camkey" : (key_name(g_set.cam_key) + "###camkey").c_str())) s_capture_key = 2; tip(about);
+            save |= check("Hide the HUD", &g_set.cam_clean); tip("While it flies: no weapons, markers, notifications or other information on screen.\nThey come back with your character.");
+            save |= check("Invert up and down", &g_set.cam_invert); ImGui::Unindent(in);
+        }
+        ImGui::Spacing(); if (!ok) note("Not available with this version of the game."); else if (g_set.cam_fly) note("Your character stays where it is and can still be seen and shot. Places far away from it are less detailed. Off in online missions."); else note("Flies away from your character, through everything.");
     }
     WorldState w = world_state(); const bool in = w.how == WORLD_OK, any = in || w.how == WORLD_ACC; static const char *const SKY[] = { "Sunny", "Cloudy", "Rainy", "Sandstorm", "Foggy" };
     auto why = [&](bool acc_too) { ImGui::Spacing(); if (!g_world_ok) note("Not available with this version of the game."); else if (w.how == WORLD_ONLINE) note("Not in online missions."); else if (w.how == WORLD_WAIT) note("Not while the game is loading or in a cutscene."); else if (w.how == WORLD_ACC && !acc_too) note("Only in missions, not in the Aerial Command Center."); else return false; return true; };
@@ -1175,7 +1201,7 @@ static void draw_settings()
     }
     if (section("Controls")) {
         ImGui::AlignTextToFramePadding(); ImGui::Text("Open/close key"); ImGui::SameLine();
-        if (ImGui::Button(s_capture_key ? "Press a key... (Esc cancels)###key" : (key_name(g_set.toggle_key) + "###key").c_str())) s_capture_key = true;
+        if (ImGui::Button(s_capture_key == 1 ? "Press a key... (Esc cancels)###key" : (key_name(g_set.toggle_key) + "###key").c_str())) s_capture_key = 1;
         tip("Opens and closes Cipher. Click in the game to go back to it while this window stays open,\nthen press the key to use this window again.");
         save |= check("Controller shortcut", &g_set.pad_toggle); tip("Press these controller buttons together to open or close Cipher.\nWhile it's open: D-pad or left stick to move, A to press, B to go back,\nL1 and R1 to change tabs.");
         const float col = 210 * s_scale, wide = std::max(ImGui::CalcTextSize(pad_combo_name(g_set.pad_combo).c_str()).x, ImGui::CalcTextSize(pad_combo_name(g_set.pad_back).c_str()).x); ImGui::SameLine(col); // both rows in the same columns
@@ -1202,7 +1228,7 @@ static void draw_settings()
     }
     ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
     if (ImGui::Button("Open Cipher folder")) ShellExecuteW(NULL, L"open", g_home.c_str(), NULL, NULL, SW_SHOWNORMAL);
-    ImGui::SameLine(); if (ImGui::Button("Reset to defaults")) { Settings d; d.toggle_key = g_set.toggle_key; d.open = g_set.open; d.ignored = g_set.ignored; d.avatar = g_set.avatar; memcpy(d.look, g_set.look, sizeof d.look); memcpy(d.look_camo, g_set.look_camo, sizeof d.look_camo); g_set = d; s_pad_msg.clear(); look = save = true; }
+    ImGui::SameLine(); if (ImGui::Button("Reset to defaults")) { Settings d; d.toggle_key = g_set.toggle_key; d.cam_key = g_set.cam_key; d.open = g_set.open; d.ignored = g_set.ignored; d.avatar = g_set.avatar; memcpy(d.look, g_set.look, sizeof d.look); memcpy(d.look_camo, g_set.look_camo, sizeof d.look_camo); g_set = d; s_pad_msg.clear(); look = save = true; }
     tip("All settings on this tab. The open/close key stays as it is, and so do your mods.");
     ImGui::SameLine(); restart_button("settings"); ImGui::SameLine(); if (ImGui::Button("Reset window size")) s_reset_size = true;
     ImGui::EndChild(); if (look) s_restyle = true;
@@ -1297,7 +1323,7 @@ static void render(IDXGISwapChain *sc)
     DXGI_SWAP_CHAIN_DESC d; if (FAILED(sc->GetDesc(&d)) || d.OutputWindow != g_game_hwnd) return;
     { static DWORD at, n; DWORD now = GetTickCount(); n++; if (now - at >= 1000) { s_fps = at ? n * 1000 / (now - at) : 0; at = now; n = 0; } }
     inside = true; pad_poll(); pad_hold(); live_frame(s_dev, s_ctx); hold_picture(sc);
-    if (s_visible || GetTickCount() < s_toast_until || s_wheel == 2) {
+    if (s_visible || GetTickCount() < s_toast_until || s_wheel == 2 || cam_hinted()) {
         if (d.BufferDesc.Height && d.BufferDesc.Height != s_bh) { s_bh = d.BufferDesc.Height; s_restyle = true; }
         if (s_restyle) { s_restyle = false; ImGui_ImplDX11_InvalidateDeviceObjects(); apply_look(); }
         { int &f = ImGui::GetIO().ConfigFlags; if (s_pad_capture || s_away) f &= ~ImGuiConfigFlags_NavEnableGamepad; else f |= ImGuiConfigFlags_NavEnableGamepad; if (s_away) f |= ImGuiConfigFlags_NoMouse; else f &= ~ImGuiConfigFlags_NoMouse; }
@@ -1314,7 +1340,7 @@ static void render(IDXGISwapChain *sc)
             io.ConfigInputTrickleEventQueue = !late; ImGui::NewFrame(); if (s_visible && !s_away && (opened || !g.NavWindow)) ImGui::SetNextWindowFocus();
             if (s_leaving) { s_leaving = false; if (s_away) { ImGui::ClosePopupsExceptModals(); ImGui::ClearActiveID(); ImGui::FocusWindow(nullptr); } }
         }
-        draw_ui(); if (s_wheel == 2) wheel_draw();
+        draw_ui(); if (s_wheel == 2) wheel_draw(); if (cam_hinted()) cam_draw();
         if (s_visible && !s_away && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem | ImGuiHoveredFlags_AllowWhenBlockedByPopup)) leave();
         if (!s_visible && g_ui_open) { g_ui_open = s_away = false; ImGui::GetIO().MouseDrawCursor = false; } // closed with X
         ImGui::Render(); ID3D11Texture2D *bb = nullptr; ID3D11RenderTargetView *rt = nullptr;

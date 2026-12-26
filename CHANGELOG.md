@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.17.1
+
+- **New: a no-clip camera** (Tweaks). Leaves your character and flies anywhere, through walls too. Start and stop it with **R3 + Y** (Triangle) or **F8**, both can be changed. It can hide the HUD while it flies. Works with controller, or mouse and keyboard, in missions and the Aerial Command Center.
+
 ## 0.16.7
 
 - **New looks** (Tweaks, Look): **Skull Face**, with or without his hat, and three outfits for **Quiet** while you play as her: from the **hospital** in the prologue, **Gray XOF** and **Sniper Wolf**. She keeps her voice and abilities. Cipher puts them together from the game's own files.

@@ -213,6 +213,24 @@ The gestures of Metal Gear Online, for the character you play as. Turn on **Gest
 
 Both have one slider for **walking around**, which also counts behind cover and in close combat, and one for **aiming** over the shoulder. Scopes and cutscenes keep their own. A higher FOV makes your character look smaller, a lower distance makes up for that. If Infinite Heaven's player FOV hook is on too, Cipher's sliders win once you move them.
 
+### No-clip camera
+
+Leaves your character and flies anywhere, through walls and everything else. Turn on **No-clip camera**, go back to the game, and press **R3 + Y** (Triangle) or **F8**. The same buttons or key bring you back. Both can be changed.
+
+| | Controller | Keyboard and mouse |
+| --- | --- | --- |
+| Fly | Left stick | W A S D |
+| Look | Right stick | Mouse |
+| Up, down | RT, LT | E, Q (or Space, Ctrl) |
+| Slow, fast | LB, RB | Alt, Shift |
+| Change the speed | D-pad up, down | Mouse wheel |
+| Back to your character | B (Circle) | F8 |
+
+- While it flies, the game gets no input. Your character stays where it is, and the game goes on: enemies can still find you.
+- **Hide the HUD** turns off weapons, markers, notifications and the rest of what is on screen while it flies.
+- The game only loads what is around your character, so places far away from it are less detailed.
+- It stops by itself when a cutscene or a loading screen starts, and is off in online missions.
+
 ### Time and weather
 
 - **Time** moves the clock to any time of day. Guards change shifts and the light changes with it.
