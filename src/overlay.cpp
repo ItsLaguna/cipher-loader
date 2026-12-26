@@ -187,13 +187,22 @@ static void bottom_text(const char *const *text, int n);
 // The radio of Metal Gear Online, for the avatar, Snake and Ocelot. It is in the game's own menu, see menu.cpp. RB changes between the two while the
 // menu is open, and the one that was used last is there the next time. Y is for calm or loud. s_radio: the menu is open, and can have it
 static bool s_radio;
+static WORD chat_poll(WORD all, WORD down, bool busy) // the preset texts, while they are open. Returns the buttons that are not for the game
+{
+    enum { UP = XINPUT_GAMEPAD_DPAD_UP, DOWN = XINPUT_GAMEPAD_DPAD_DOWN }; static const struct { WORD pad; int what; } KEYS[] = { { UP, CHAT_UP }, { DOWN, CHAT_DOWN }, { XINPUT_GAMEPAD_DPAD_LEFT, CHAT_LEFT }, { XINPUT_GAMEPAD_DPAD_RIGHT, CHAT_RIGHT }, { XINPUT_GAMEPAD_A, CHAT_YES }, { XINPUT_GAMEPAD_B, CHAT_NO }, { XINPUT_GAMEPAD_X, CHAT_MODE }, { XINPUT_GAMEPAD_Y, CHAT_WHO }, { XINPUT_GAMEPAD_RIGHT_THUMB, CHAT_LOG } };
+    static DWORD next; if (!chat_open()) return 0; const DWORD now = GetTickCount(); WORD ours = 0; const int how = world_state().how; world_wheel();
+    if (busy || !g_set.chat || !g_set.radio || (s_visible && !s_away) || how == WORLD_WAIT || down & (XINPUT_GAMEPAD_START | XINPUT_GAMEPAD_BACK)) chat_leave();
+    for (auto &k : KEYS) { ours |= k.pad; if (down & k.pad) { chat_press(k.what); if (k.pad & (UP | DOWN)) next = now + 400; } else if (all & k.pad & (UP | DOWN) && (int)(now - next) >= 0) { chat_press(k.what); next = now + 90; } }
+    return ours;
+}
 static void radio_poll(WORD all, bool busy)
 {
-    enum { LB = XINPUT_GAMEPAD_LEFT_SHOULDER, RB = XINPUT_GAMEPAD_RIGHT_SHOULDER, Y = XINPUT_GAMEPAD_Y }; static WORD was, held; const WORD down = all & ~was; was = all;
-    if (!g_set.radio || !radio_ready() || !menu_ok()) { s_radio = false; menu_radio(false); head_mode(0); g_radio_hide = 0; return; }
+    enum { LB = XINPUT_GAMEPAD_LEFT_SHOULDER, RB = XINPUT_GAMEPAD_RIGHT_SHOULDER, X = XINPUT_GAMEPAD_X, Y = XINPUT_GAMEPAD_Y }; static WORD was, held; const WORD down = all & ~was; was = all;
+    if (!g_set.radio || !radio_ready() || !menu_ok()) { if (chat_open()) chat_leave(); s_radio = false; menu_radio(false); head_mode(0); g_radio_hide = 0; return; }
     const bool open = menu_open(); if (g_set.radio_side || open || all & LB) world_wheel(); const int who = world_state().type; const bool me = radio_has(who); if (who >= 0) radio_who(who); menu_radio(me && g_set.radio_side);
-    s_radio = me && open && !busy && !(s_visible && !s_away); const WORD ours = !s_radio ? 0 : g_set.radio_side ? RB | Y : RB;
+    const WORD chat = chat_poll(all, down, busy); s_radio = me && open && !chat && !busy && !(s_visible && !s_away); const bool texts = s_radio && g_set.radio_side && g_set.chat && chat_there(); WORD ours = chat | (!s_radio ? 0 : g_set.radio_side ? RB | Y : RB) | (texts ? X : 0);
     if (s_radio && down & RB) { g_set.radio_side = !g_set.radio_side; menu_radio(g_set.radio_side); settings_save(); }
+    else if (texts && down & X) { menu_quiet(); chat_ask(); held |= LB; } // the menu closes, because the game thinks that LB is let go
     else if (s_radio && g_set.radio_side && down & Y) { g_set.radio_loud = !g_set.radio_loud; settings_save(); }
     head_mode(!me ? 0 : g_set.radio_side ? 2 : 1); held = (held | (down & ours)) & all; g_radio_hide = ours | held; // until they are let go
 }
@@ -1179,6 +1188,11 @@ static std::string radio_shown(int line) // in the game's language, if the lette
 {
     std::string t = radio_text(line, g_set.radio_loud, true); for (const char *p = t.c_str(); *p;) { unsigned c; p += std::max(1, ImTextCharFromUtf8(&c, p, nullptr)); if (!ImGui::GetFont()->FindGlyphNoFallback((ImWchar)c)) return radio_text(line, g_set.radio_loud); } return t;
 }
+static void draw_chat(bool &save)
+{
+    ImGui::Spacing(); if (check("Preset texts", &g_set.chat)) save = true; tip("The text messages of Metal Gear Online. They are shown on your screen, nobody else gets them.");
+    if (g_set.chat && !chat_found()) note("Not ready. They are read from Metal Gear Online, which has to be installed."); else if (g_set.chat) note("With the radio lines open, press X. D-pad and A to choose and send, B to go back, X to close. Y is for team or all, R3 for the older messages.");
+}
 static void draw_radio(bool &save)
 {
     if (!section("Radio")) return;
@@ -1197,7 +1211,7 @@ static void draw_radio(bool &save)
             }
             ImGui::EndTable();
         }
-        ImGui::Unindent(in);
+        draw_chat(save); ImGui::Unindent(in);
     }
     ImGui::Spacing(); if (g_set.radio && !menu_ok()) note("Not available with this version of the game."); else if (g_set.radio && !radio_ready()) note("Not ready. The lines are read from Metal Gear Online, which has to be installed."); else if (g_set.radio) note("As your avatar, Snake or Ocelot, hold LB and press RB: the game's menu then has these lines instead of the commands. Choose with the right stick and let go of LB. Y is for calm or loud. They come with the next mission or area you go to."); if (g_set.radio && radio_ready() && menu_ok() && !head_there()) note("The title and the buttons in that menu come after a restart.");
 }

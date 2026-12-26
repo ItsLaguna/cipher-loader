@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.20.0
+
+- **New:** the **preset texts of Metal Gear Online** (Tweaks, Radio). They are off until you turn them on. With the radio lines open, press **X** for its own screen: categories on the left, texts on the right, and your messages below. What you send is also shown at the top right for a few seconds, as "Name: text", with Metal Gear Online's sound for it. Read from your own copy of Metal Gear Online, in the language of your game.
+- **Changed:** the title and the buttons of the radio no longer need a restart after you turn it on.
+
 ## 0.19.0
 
 - **New:** the **radio lines of Metal Gear Online** (Tweaks, Radio). Your avatar has one of its eight voices, and **Snake** and **Ocelot** their own. They are in the game's own menu: hold **LB** and press **RB** to change between the commands and the lines. Knock and the sonar stay where they are. **Y** is for calm or loud. The title and the buttons are Metal Gear Online's own. You can change the voice of your avatar at any time, and each has its own texts, in the language of your game. They are read from your own copy of Metal Gear Online.

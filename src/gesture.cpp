@@ -56,14 +56,38 @@ static uint8_t *dat_read(const Dat &d, uint64_t entry, uint32_t most, uint64_t *
     return nullptr;
 }
 
-uint8_t *mgo_read(uint64_t hash, size_t *size)
+static uint8_t *mgo_find(uint64_t hash, size_t *size, bool pictures)
 {
     const std::wstring dir = g_home.substr(0, g_home.find_last_of(L'\\')) + L"\\mgo\\"; uint8_t *r = nullptr; WIN32_FIND_DATAW fd; HANDLE f = FindFirstFileW((dir + L"*.dat").c_str(), &fd); if (f == INVALID_HANDLE_VALUE) return nullptr;
     do {
-        Dat d; if (!wcsncmp(fd.cFileName, L"texture", 7) || !dat_open(d, dir + fd.cFileName)) continue;
+        Dat d; if (!wcsncmp(fd.cFileName, L"texture", 7) != pictures || !dat_open(d, dir + fd.cFileName)) continue;
         for (uint64_t e : d.list) if ((uint32_t)e == (uint32_t)(hash >> 32) && (uint8_t)(e >> 32) == (uint8_t)hash) { uint64_t h = 0; uint8_t *p = dat_read(d, e, 0x10000000, &h, size); if (p && h == hash) { r = p; break; } free(p); }
     } while (!r && FindNextFileW(f, &fd));
     FindClose(f); return r;
+}
+uint8_t *mgo_read(uint64_t hash, size_t *size) { return mgo_find(hash, size, false); }
+
+// Pictures are in a pack (.pftxs), which has groups of a list and what is in it, each starting with FTEX. Their larger sizes are files of their own
+static bool pack_picture(const uint8_t *d, size_t n, uint64_t want, std::map<uint64_t, std::vector<uint8_t>> &got)
+{
+    const uint64_t path = 0x7ffffffffffffull;
+    for (size_t i = 8; i + 16 <= n; i += 4) {
+        if (u64(d + i) != want) continue;
+        for (size_t g = i; g + 4 > 4 && i - g < 0x400; g -= 4) {
+            if (memcmp(d + g, "FTEX", 4)) { if (g < 4) break; continue; } bool any = false;
+            for (int order = 0; order < 2 && !any; order++) for (size_t e = i; e + 16 <= n && (u64(d + e) & path) == (want & path); e += 16) {
+                const uint32_t at = u32(d + e + (order ? 12 : 8)), size = u32(d + e + (order ? 8 : 12)); if (!size || size > 0x4000000 || g + (uint64_t)at + size > n) break; const uint8_t *p = d + g + at; if (e == i && (size < 80 || memcmp(p, "FTEX", 4) || at < 16)) break; got[u64(d + e)].assign(p, p + size); any = true;
+            }
+            if (any) return true; if (g < 4) break;
+        }
+    }
+    return false;
+}
+bool mgo_pictures(const std::vector<uint64_t> &want, std::map<uint64_t, std::vector<uint8_t>> &got, uint64_t pack)
+{
+    size_t n = 0; const uint64_t path = 0x7ffffffffffffull; if (uint8_t *p = mgo_read(pack, &n)) { for (uint64_t w : want) pack_picture(p, n, w, got); free(p); } bool all = true;
+    for (uint64_t w : want) { all = all && got.count(w); for (uint64_t t : g_tex_type) { const uint64_t h = (w & path) | t << 51; if (got.count(h)) continue; if (uint8_t *p = mgo_find(h, &n, true)) { got[h].assign(p, p + n); free(p); } } } // the larger sizes are on their own
+    return all;
 }
 
 // ---- a set of animations (.mtar) ----

@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.19.0"
+#define CIPHER_VERSION "0.20.0"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -55,7 +55,7 @@ struct Settings {
     int pad_combo = 0x30;          // its buttons, Back + Start
     int pad_back = 0xc0;           // switches between the game and the window while that stays open, L3 + R3
     int tone = 1; float tone_volume = .5f; // the sound while a gesture is held: 0 none, 1 melody, 2 guitar, 3 bass
-    bool radio = false; int radio_voice = 0, radio_line[8] = { 20, 25, 15, 0, 3, 24, 31, 23 }; bool radio_side = false, radio_loud = false; // Metal Gear Online's radio lines for Snake, Ocelot and the avatar: the left side from the top, then the right one, as it has them. side: its wheel was the last one
+    bool radio = false; int radio_voice = 0, radio_line[8] = { 20, 25, 15, 0, 3, 24, 31, 23 }; bool radio_side = false, radio_loud = false, chat = false; /* its preset texts */ // Metal Gear Online's radio lines for Snake, Ocelot and the avatar: the left side from the top, then the right one, as it has them. side: its wheel was the last one
     int pad_wheel = 0x8040;        // opens the gesture wheel, L3 + Y
     bool block_input = true;       // the game gets no input while the window is open
     bool trace_log = false;        // every file the game opens goes in cipher.log
@@ -283,11 +283,17 @@ void voice_start(uint64_t (*hash)(const char *)); uint64_t voice_for(uint32_t ty
 void radio_start(uint64_t (*hash)(const char *)), radio_read(); bool radio_ready(), radio_file(uint64_t hash, std::vector<uint8_t> *out); size_t radio_size(); // read: once they are turned on
 enum { RADIO_VOICES = 10 }; void radio_who(int type); bool radio_has(int type); int radio_voice(); std::string radio_text_of(int voice, int line, bool loud, bool here); // eight for the avatar, then Snake and Ocelot. who: the type of the character
 std::string radio_event(int line, bool loud), radio_text(int line, bool loud, bool here = false); void radio_first(uint64_t hash); int radio_lang(); // here: in the language of the game
+#define RADIO_SENT "cipher_message_sent" /* the event for a sent message */
 uint8_t *mgo_read(uint64_t hash, size_t *size); // gesture.cpp: a file of Metal Gear Online, malloc'd
-void world_radio(const std::string &event);
+void world_radio(const std::string &event); bool mgo_pictures(const std::vector<uint64_t> &want, std::map<uint64_t, std::vector<uint8_t>> &got, uint64_t pack);
 std::string radio_label(uint32_t id); // a text of Metal Gear Online's menus, in the language of the game
 void head_files(uint64_t (*hash)(const char *)), head_start(uint8_t *base, HookBoth hook), head_mode(int mode); bool head_uses(uint64_t hash), head_there(); uint8_t *head_add(const uint8_t *pack, size_t *size); // head.cpp: the title and the buttons of the radio
-void menu_start(uint8_t *base), menu_radio(bool on); bool menu_ok(), menu_open(); // menu.cpp: the game's command menu. radio: its two sides have the radio lines
+void menu_start(uint8_t *base), menu_radio(bool on), menu_quiet(); bool menu_ok(), menu_open(); // menu.cpp: the game's command menu. radio: its two sides have the radio lines
+
+// ---- chat.cpp: the preset texts of Metal Gear Online ----
+enum { CHAT_UP = 1, CHAT_DOWN = 2, CHAT_LEFT = 4, CHAT_RIGHT = 8, CHAT_YES = 16, CHAT_NO = 32, CHAT_MODE = 64, CHAT_WHO = 128, CHAT_LOG = 256 };
+void chat_ready(uint8_t *base, HookBoth hook), chat_start(uint64_t (*hash)(const char *)), chat_message(std::vector<std::pair<std::string, std::vector<uint8_t>>> &files), chat_window(const void *like, int a, int b), chat_gone(), chat_sound(void *util, void *with), chat_added(int files), chat_ask(), chat_leave(), chat_press(int what);
+bool chat_wants(const char *name), chat_there(), chat_found(), chat_open(); const std::vector<uint8_t> *chat_picture(uint64_t hash);
 
 // ---- overlay.cpp and input.cpp ----
 void overlay_start(uint8_t *base);

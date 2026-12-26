@@ -17,9 +17,10 @@ static const char *h_text(void *ui, uint64_t id)
     static std::mutex mtx; static std::map<uint64_t, std::string> kept; std::lock_guard<std::mutex> lk(mtx); InterlockedIncrement(&s_asked); // kept, because the game goes on using them
     const uint64_t k = n | (uint64_t)(uint32_t)radio_lang() << 32; auto f = kept.find(k); if (f == kept.end()) f = kept.emplace(k, radio_text_of((int)(n / 64), (int)(n & 31), n & 32, true)).first; return f->second.c_str();
 }
+static volatile DWORD s_quiet; void menu_quiet() { s_quiet = GetTickCount(); } // it is about to close, and that is not a choice
 template <int I> static uint8_t say(void *, void *)
 {
-    const int l = g_set.radio_line[I]; static DWORD at; const DWORD now = GetTickCount(), since = now - at; at = now; if (since < 200) return 1; /* the game does it in two frames */ if (l >= 0 && l < 32) { world_radio(radio_event(l, g_set.radio_loud)); if (InterlockedIncrement(&s_said) <= 20) put("radio: %s", radio_event(l, g_set.radio_loud).c_str()); } return 1;
+    const int l = g_set.radio_line[I]; static DWORD at; const DWORD now = GetTickCount(), since = now - at; at = now; if (since < 200 || now - s_quiet < 1000) return 1; /* the game does it in two frames */ if (l >= 0 && l < 32) { world_radio(radio_event(l, g_set.radio_loud)); if (InterlockedIncrement(&s_said) <= 20) put("radio: %s", radio_event(l, g_set.radio_loud).c_str()); } return 1;
 }
 static void h_fill(uint8_t *side, uint8_t *menu, uint8_t which)
 {

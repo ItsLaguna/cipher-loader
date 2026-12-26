@@ -25,7 +25,26 @@ void radio_who(int type) { s_who = type; }
 bool radio_has(int type) { return type == 0 || type == 3 || type == 5; }
 int radio_voice() { return s_who == 0 ? 8 : s_who == 5 ? 9 : std::max(0, std::min(7, g_set.radio_voice)); }
 static std::string event(int voice, int line, bool loud) { char t[32]; snprintf(t, sizeof t, "cipher_radio_%d%c%02d", voice + 1, loud ? 'b' : 's', line + 1); return t; }
-static Bytes make(const Bytes &in, std::string *why)
+// The sound of a sent message (chat.cpp) goes in the same package. In Metal Gear Online one file says how it is played, a recording several
+// times with other volumes, and another one has the recording. Here it is in the package itself, because it is that short.
+namespace { struct Sent { Bytes event, sound, wave; std::vector<std::pair<uint32_t, Bytes>> acts; uint32_t bank = 0; }; }
+static bool chunk_of(const Bytes &file, const char *name, const uint8_t **d, uint32_t *n, const uint8_t **bank = nullptr, uint32_t *size = nullptr)
+{
+    if (file.size() < 48 || memcmp(&file[0], "SBPL", 4) || memcmp(&file[8], "bnk", 4)) return false; const uint32_t at = u32(&file[12]), len = u32(&file[16]); if (at > file.size() || len > file.size() - at) return false; const uint8_t *b = &file[0] + at; if (bank) *bank = b, *size = len;
+    for (uint32_t p = 0; p + 8 <= len;) { const uint32_t s = u32(b + p + 4); if (s > len - p - 8) break; if (!memcmp(b + p, name, 4)) { *d = b + p + 8; *n = s; return true; } p += 8 + s; } return false;
+}
+static bool sent_read(Sent &s, const Bytes &how, const Bytes &what)
+{
+    const uint8_t *h = nullptr, *d = nullptr, *b = nullptr; uint32_t nh = 0, n = 0, nb = 0; if (!chunk_of(how, "BKHD", &h, &nh) || nh < 8 || u32(h) != 88) return false; s.bank = u32(h + 4); if (!chunk_of(how, "HIRC", &h, &nh) || nh < 4) return false;
+    std::map<uint32_t, Sound> at; for (uint32_t p = 4, k = u32(h); k && p + 9 <= nh; k--) { const uint32_t z = u32(h + p + 1); if (z < 4 || z > nh - p - 5) return false; at[u32(h + p + 5)] = { h[p], u32(h + p + 5), h + p + 9, z - 4 }; p += 5 + z; }
+    const auto e = at.find(0xf40fa5ea); if (e == at.end() || e->second.type != 4) return false; const Sound &ev = e->second; const uint32_t c = ev.n < 4 ? 0 : u32(ev.d); if (!c || c > 64 || ev.n != 4 + c * 4) return false; uint32_t one = 0;
+    for (uint32_t i = 0; i < c; i++) { const uint32_t id = u32(ev.d + 4 + i * 4); const auto a = at.find(id); if (a == at.end() || a->second.type != 3 || a->second.n < 14) return false; const uint32_t t = u32(a->second.d + 2); if (one && t != one) return false; one = t; s.acts.push_back({ id, Bytes(a->second.d, a->second.d + a->second.n) }); }
+    const auto o = at.find(one); if (o == at.end() || o->second.type != 2 || o->second.n < 40 || u32(o->second.d + 4) != 0 || o->second.d[25] || o->second.d[26] || u32(o->second.d + 31)) return false; s.sound.assign(o->second.d, o->second.d + o->second.n); const uint32_t wave = u32(&s.sound[8]);
+    if (!chunk_of(what, "DIDX", &d, &n, &b, &nb)) return false; const uint8_t *data = nullptr; uint32_t nd = 0; if (!chunk_of(what, "DATA", &data, &nd)) return false;
+    for (uint32_t i = 0; i + 12 <= n; i += 12) if (u32(d + i) == wave) { const uint32_t from = u32(d + i + 4), z = u32(d + i + 8); if (from > nd || z > nd - from || z < 32 || z > 1u << 20 || memcmp(data + from, "RIFF", 4)) return false; s.wave.assign(data + from, data + from + z); return true; }
+    return false;
+}
+static Bytes make(const Bytes &in, std::string *why, const Sent *sent)
 {
     static const char *const WHO[RADIO_VOICES] = { "DDMSoldierA", "DDMSoldierB", "DDMSoldierC", "DDMSoldierD", "DDFSoldierA", "DDFSoldierB", "DDFSoldierC", "DDFSoldierD", "SNAK", "OCELOT" };
     const uint8_t *d = in.data(); const size_t n = in.size(); auto bad = [&](const char *t) { *why = t; return Bytes(); };
@@ -64,8 +83,17 @@ static Bytes make(const Bytes &in, std::string *why)
         const std::string ev = event(v, i, l); const uint32_t act = name_of(ev + "_play"); Bytes a = { 0x03, 0x04 }; w32(a, own(line[v][l][i])); a.insert(a.end(), { 0, 0, 0, 4 }); w32(a, bank); put_item(3, act, a);
         Bytes e; w32(e, 1); w32(e, act); put_item(4, name_of(ev), e);
     }
+    if (sent) {
+        const uint32_t v[4] = { own(u32(&sent->sound[8])), bank, (8 + nhead + 28 + 15) & ~15u, (uint32_t)sent->wave.size() }; Bytes so = sent->sound; memcpy(&so[8], v, 16); put_item(2, own(u32(&sent->acts[0].second[2])), so); // v: the recording, and where it is in the package
+        Bytes e; w32(e, (uint32_t)sent->acts.size()); for (auto &a : sent->acts) { Bytes b = a.second; const uint32_t to = own(u32(&b[2])); memcpy(&b[2], &to, 4); if (b[1] == 4) { if (u32(&b[b.size() - 4]) != sent->bank) return bad("the sent sound is played in another way"); memcpy(&b[b.size() - 4], &bank, 4); } put_item(3, own(a.first), b); w32(e, own(a.first)); }
+        put_item(4, name_of(RADIO_SENT), e);
+    }
     Bytes bnk; auto chunk = [&](const char *name, const Bytes &b) { bnk.insert(bnk.end(), name, name + 4); w32(bnk, (uint32_t)b.size()); bnk.insert(bnk.end(), b.begin(), b.end()); };
-    Bytes h(head, head + nhead); memcpy(&h[4], &bank, 4); chunk("BKHD", h); Bytes hirc; w32(hirc, count); hirc.insert(hirc.end(), out.begin(), out.end()); chunk("HIRC", hirc);
+    Bytes h(head, head + nhead); memcpy(&h[4], &bank, 4); chunk("BKHD", h);
+    if (sent) { // the recording, at a multiple of 16
+        const uint32_t media = own(u32(&sent->sound[8])), at = ((uint32_t)bnk.size() + 28 + 15) & ~15u, pad = at - (uint32_t)bnk.size() - 28, z = (uint32_t)sent->wave.size(); Bytes l; w32(l, media); w32(l, pad); w32(l, z); chunk("DIDX", l); Bytes w(pad); w.insert(w.end(), sent->wave.begin(), sent->wave.end()); chunk("DATA", w);
+    }
+    Bytes hirc; w32(hirc, count); hirc.insert(hirc.end(), out.begin(), out.end()); chunk("HIRC", hirc);
     Bytes names; w32(names, 1); w32(names, 1); w32(names, bank); const char *own_name = VOICE_BANK_RADIO; names.push_back((uint8_t)strlen(own_name)); names.insert(names.end(), own_name, own_name + strlen(own_name)); chunk("STID", names);
     // the recordings: a list, then for each how the lips move, and the sound
     const uint8_t *st = part[2]; const uint32_t ns = u32(st + 4) & 0xffff; if (memcmp(st, "STPL", 4) || 8 + ns * 12 > len[2]) return bad("no recordings");
@@ -104,7 +132,8 @@ static DWORD WINAPI read_thread(void *)
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); const DWORD t0 = GetTickCount(); size_t n = 0; std::lock_guard<std::mutex> lk(s_mtx);
     { Texts t; read_texts(0, &t); std::lock_guard<std::mutex> lk2(s_text_mtx); s_text.swap(t); }
     uint8_t *p = mgo_read(0xbae0f8fedeac6ae1, &n); if (!p) { put("radio: Metal Gear Online's lines were not found"); return 0; } // MGO_Preset_Radio_DD.sbp
-    Bytes raw(p, p + n); free(p); std::string why; s_made = make(raw, &why); if (s_made.empty()) { put("! radio: the lines can't be used, %s", why.c_str()); return 0; }
+    Bytes raw(p, p + n); free(p); std::string why; Sent sent; bool have = false; { size_t a = 0, b = 0; uint8_t *x = mgo_read(s_hash("/Assets/mgo/sound/asset/bgm_add_d90.sbp"), &a), *y = x ? mgo_read(s_hash("/Assets/mgo/sound/asset/system_SE_bank_01.sbp"), &b) : nullptr; have = x && y && sent_read(sent, Bytes(x, x + a), Bytes(y, y + b)); free(x); free(y); } put(have ? "radio: the sound of a sent message is there, %u bytes" : "! radio: the sound of a sent message was not found", (unsigned)sent.wave.size());
+    s_made = make(raw, &why, have ? &sent : nullptr); if (s_made.empty() && have) { put("! radio: %s", why.c_str()); s_made = make(raw, &why, nullptr); } if (s_made.empty()) { put("! radio: the lines can't be used, %s", why.c_str()); return 0; }
     s_ready = true; lang_read(); put("radio: the 10 voices are ready, %u of %u bytes, %u texts, %lu ms", (unsigned)s_made.size(), (unsigned)n, (unsigned)s_text.size(), GetTickCount() - t0); return 0;
 }
 void radio_start(uint64_t (*hash)(const char *))

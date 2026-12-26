@@ -63,7 +63,7 @@ static Stream *new_stream(uint8_t *data, uint64_t size) {
 typedef uint8_t (*FindFn)(uint64_t, void *, uint64_t *, uint64_t *, void *, void **, uint32_t);
 static FindFn s_find; static __thread DWORD s_reading; // this thread, while it is in game_read
 static INIT_ONCE s_once = INIT_ONCE_STATIC_INIT;
-static BOOL CALLBACK setup(PINIT_ONCE, void *, void **) { mods_start(s_game_hash); gesture_start(s_game_hash); voice_start(s_game_hash); radio_start(s_game_hash); head_files(s_game_hash); extra_start(s_game_hash); return TRUE; } // at the first file request, when the game's functions can be used
+static BOOL CALLBACK setup(PINIT_ONCE, void *, void **) { mods_start(s_game_hash); gesture_start(s_game_hash); voice_start(s_game_hash); radio_start(s_game_hash); head_files(s_game_hash); chat_start(s_game_hash); extra_start(s_game_hash); return TRUE; } // at the first file request, when the game's functions can be used
 static uint8_t h_first(uint64_t h, void *name, uint64_t *off, uint64_t *size, void *mount, void **st)
 {
     InitOnceExecuteOnce(&s_once, setup, 0, 0);
@@ -76,6 +76,10 @@ static uint8_t h_first(uint64_t h, void *name, uint64_t *off, uint64_t *size, vo
     if (r >= 0 && !st) { if (off) *off = 0; if (size) *size = x->file(r).size; return 1; } // only asked if it exists
     if (size_t n = 0; r < 0 && !st && (gesture_pack(h, &n) || voice_pack(h, &n) || extra_pack(h, &n))) { if (off) *off = 0; if (size) *size = n; return 1; }
     if (r < 0 && !st && radio_file(h, nullptr)) { if (off) *off = 0; if (size) *size = radio_size(); return 1; }
+    if (r < 0) if (const auto *v = chat_picture(h)) {
+        if (off) *off = 0; if (size) *size = v->size(); if (!st) return 1;
+        if (uint8_t *b = (uint8_t *)malloc(v->size())) { memcpy(b, v->data(), v->size()); if (Stream *s = new_stream(b, v->size())) { *st = s; return 1; } free(b); }
+    }
     if (mods_is_pack(h)) return o_first(h, name, off, size, mount, st); // packs are merged in h_open, once the original is open
     if (r >= 0) {
         const Mod &m = *x->refs[r].mod; const ModFile &f = x->file(r); size_t n = 0; uint8_t *b = mods_read(m, f, &n); Stream *s = b ? new_stream(b, n) : nullptr;

@@ -101,6 +101,8 @@ Cipher's code is its own. These people's work is credited because Cipher works t
 - **Holdfing:** DualShock4 NATIVE button icons, used to build and test live textures.
 - **ChoomRaider:** FoxPhysics, used for testing.
 
+And honestly, the whole MGSV modding community.
+
 Included third-party code, under its own licence:
 
 - **Dear ImGui** (`imgui/`), MIT licence, by Omar Cornut. Draws the window.

@@ -221,8 +221,15 @@ The radio lines of Metal Gear Online, for your avatar, Snake and Ocelot. Turn on
 - Hold **LB** for the game's command menu, and press **RB** to change between the commands and the lines. It remembers which one you used last. Choose with the right stick and let go of LB. Knock and the sonar are on both.
 - **Y** (Triangle) changes between calm and loud.
 - **Voice** is for your avatar, which has the eight voices of Metal Gear Online. Snake and Ocelot have their own. Each voice has its own texts, in the language of your game.
-- After you turn it on, the lines come with the next mission or area you go to, and the title and the buttons in the menu after a restart.
+- After you turn it on, the lines come with the next mission or area you go to.
 - It needs a controller. The sounds, the texts and the layout are read from the copy of Metal Gear Online in your game folder (`mgo`). Nothing is copied or written.
+
+**Preset texts** are the text messages of Metal Gear Online, on its own screen. They are off until you turn them on, and need the radio to be on.
+
+- With the radio lines open (LB, then RB), press **X**. You can let go of LB then.
+- **D-pad** and **A** choose a category and send a text. **B** goes back, **X** closes the screen.
+- **Y** changes between team and all, which only changes the colors here. **R3** shows the older messages.
+- A message is shown below, and at the top right for a few seconds, with your Steam name and Metal Gear Online's sound for it. Nobody else gets it. The sound comes with the radio lines, so right after you turn the radio on you hear another one until the next mission or area.
 
 ### Camera
 
@@ -408,6 +415,7 @@ IHHook changes some of the same functions. The two are made to work side by side
 | `blend.cpp` | Mixing the poses of gestures |
 | `tone.cpp` | The sounds of gestures |
 | `radio.cpp`, `menu.cpp`, `head.cpp` | The radio lines: the sounds and texts, the command menu, and its title and buttons |
+| `chat.cpp` | The preset texts and their screen |
 | `voice.cpp` | The voices of Ocelot and Quiet |
 | `extra.cpp` | The looks of Skull Face and Quiet's other outfits |
 | `world.cpp` | Camera, time, weather and hiding weapons |
