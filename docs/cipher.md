@@ -41,10 +41,12 @@ Everything is in a `cipher` folder next to `mgsvtpp.exe`:
 | `cipher.log` | What happened since the game started |
 | `gamefiles.cfg` | What Cipher has put in the game folder |
 | `backup/` | Files that were in the game folder before a mod replaced them |
+| `leftover/` | Side ops of removed mods, whose files are gone |
+| `side_ops.txt` | How far you got with side ops whose mod is off |
 | `kept/` | Files from a mod that you or the game changed, such as settings |
 | `old/` | Replaced files and deleted `.mgsv` mods, emptied when the game starts |
 | `deleted/` | Mod folders you deleted in the window. Cipher never empties it |
-| `live/`, `live.txt`, `live_ok.txt`, `live_busy.txt` | Scripts being handed to Infinite Heaven, see [Scripts through Infinite Heaven](#scripts-through-infinite-heaven) |
+| `live/`, `live.txt`, `live_ok.txt`, `live_side.txt`, `live_busy.txt` | Scripts being handed to Infinite Heaven, see [Scripts through Infinite Heaven](#scripts-through-infinite-heaven) |
 | `ih_ask.txt`, `ih_say.txt` | Cipher and Infinite Heaven talking about its options, see [Infinite Heaven's options](#infinite-heavens-options) |
 | `look.tmp` | Only there while a look is loading, see [Looks](#tweaks) |
 | `incoming/` | Mods being added. Usually not there |
@@ -139,6 +141,7 @@ When a mod for the outfit you wear is turned on or off, Cipher asks the game to 
 The game reads most scripts once, when it starts. Infinite Heaven can load its own while the game runs, so when it is on, Cipher uses it to pass on what you change. These mods need no restart:
 
 - **Infinite Heaven add-ons** (modules in `mod/modules`). Turning one off also stops it. An add-on that has its own menu still needs a restart, because Infinite Heaven builds its menus at the start.
+- **Side ops** (in `mod/quests`). They are added and taken out while you are in the Aerial Command Center, with the iDroid closed, and until then the mod says **(changes in the ACC)**. What you completed is kept in `side_ops.txt` while the mod is off. The game only reads their names when it starts, so Cipher adds the names of mods that are off as well. For a mod you add while playing, they show after a restart.
 - **Zeta mods.** Cipher asks Zeta to read its mods again. What Zeta only reads at the start still needs a restart.
 - **Mods that replace `Tpp.lua` or `TppMain.lua` to add a script of their own**, such as camera mods. Infinite Heaven replaces the same two files, so with SnakeBite you had to choose. Cipher keeps Infinite Heaven's files, finds the script the mod adds, and has Infinite Heaven run it. The mod is marked **(through Infinite Heaven)**.
 - **Mods that change `MbmCommonSetting.lua`**, the tables for Mother Base staff, such as S++ Soldiers. Turning it on enters the mod's tables, turning it off enters the game's own again. Only soldiers that appear afterwards are affected, not those already on the map or on your staff.
@@ -174,7 +177,7 @@ How it works: Infinite Heaven's scripts run inside the game, so Cipher asks the 
 
 ## Tweaks
 
-The **Tweaks** tab changes things in the game right away. None of it needs Infinite Heaven.
+The **Tweaks** tab changes things in the game right away. None of it needs Infinite Heaven, except for [completed side ops](#completed-side-ops).
 
 ### Look
 
@@ -270,6 +273,14 @@ Hides the weapon on your back, the one on your hip, or both. You still carry the
 
 With **Hide them the moment you stop aiming** on, which is the default, they disappear out of your hands as soon as you let go. Turn it off to have them stay until they are put away.
 
+### Completed side ops
+
+Lists the side ops you have done, with the numbers they have in the iDroid. **Reset** makes one count as not completed, so the game offers it again as new. What you got for it stays yours.
+
+- Infinite Heaven has no such option, this is Cipher's own. It does need Infinite Heaven to be on, because Cipher gets to the game's side ops through it.
+- It works in the Aerial Command Center, with the iDroid closed. The change is saved the next time the game saves.
+- The game's one-time side ops aren't listed, because its story checks whether they are done.
+
 ## Files in the game folder
 
 Some mods need real files in the game folder: IHHook is a DLL, and Infinite Heaven and Zeta are partly made of scripts they open on their own. In a `.mgsv` these are under `GameDir`. Cipher puts them in place and keeps a list of them.
@@ -278,6 +289,7 @@ Some mods need real files in the game folder: IHHook is a DLL, and Infinite Heav
 - A file that was changed since (your settings, for example) is never deleted. It goes to `kept/`, and comes back when the same version of the mod is turned on again.
 - Files the mod makes itself, such as Infinite Heaven's saves, are left alone.
 - DLLs are put in or taken out at once, but only count from the next start. Other files are taken out at the next start, as the game may still be using them.
+- Infinite Heaven offers every side op in `mod/quests`, even if the files it needs are gone, and the game can hang on those. When the game starts, Cipher moves the ones that no mod in its list put there to `leftover/`, and back again once their files are there. If you turn off a mod with side ops while playing, what they need stays available until the next start.
 - The game's executables, archives and Steam files, and anything outside the game folder, are refused.
 
 ## Infinite Heaven, IHHook and Zeta
@@ -367,7 +379,7 @@ A mod that doesn't say where it comes from can't be checked until you set its pa
 
 **A look is gone after starting the game.** The game closed while it was loading, so it was turned off. You can pick it again.
 
-**The game hangs on the way to the Aerial Command Center (ACC).** This can come from side ops of a mod you no longer have. Infinite Heaven keeps its own list of them in `mod/quests`, and offers them even if the files they need are gone. Delete the leftover files of that mod there, or add the mod again. With Infinite Heaven, its **Start offline** setting has also caused this.
+**The game hangs on the way to the Aerial Command Center (ACC).** This can come from a side op whose files are missing. Cipher moves the ones that removed mods left behind to `cipher/leftover`, see [Files in the game folder](#files-in-the-game-folder). If a mod that is on has one, a line with **may hang** in the log names it: turn that mod off, or add the one it needs. With Infinite Heaven, its **Start offline** setting has also caused this.
 
 **The weapon on the back is invisible.** Check the mods that change the camera or the view. FoxGlass, for example, has **Hide slung primary weapon**, which is on by default.
 

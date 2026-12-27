@@ -278,8 +278,10 @@ static void read_zeta()
 // ---- scripts, while the game runs ----
 // Infinite Heaven loads the scripts in mod\\modules once, and Zeta its mods in mod\\zeta. A small script of
 // Cipher's own among them (CipherLive.lua) looks once a second whether cipher\\live.txt has a new list, and
-// loads or drops what changed. It answers in cipher\\live_ok.txt. Side ops, and what Zeta only reads
-// at the start, still need a restart.
+// loads or drops what changed. It answers in cipher\\live_ok.txt. What Zeta only reads
+// at the start still needs a restart.
+// Side ops are only changed in the Aerial Command Center, with the iDroid closed: none is loaded there, and the
+// game takes its list of them from the same tables with the next mission.
 static const char BRIDGE[] =
     R"LUA(-- Written by Cipher. Lets it turn scripts on and off while the game runs, through Infinite Heaven.
 local this={updateOutsideGame=true}
@@ -304,10 +306,12 @@ local function wanted() -- one thing on each line, a number on the first says wh
   local text=text_of("live.txt")
   local n=text and tonumber(text:match("^(%d+)"))
   if not n then return nil end
-  local w={n=n,modules={},boot={},libs={},tables={},zeta="",bootZeta=""}
+  local w={n=n,modules={},boot={},libs={},tables={},side={},bootSide={},zeta="",bootZeta=""}
   for kind,name,version,more in text:gmatch("(%a) (%S+) ?(%S*) ?(%S*)") do
     if kind=="m" then w.modules[name]=version
     elseif kind=="b" then w.boot[name]=version
+    elseif kind=="s" then w.side[name]=version
+    elseif kind=="o" then w.bootSide[name]=version
     elseif kind=="z" then w.zeta=name
     elseif kind=="y" then w.bootZeta=name
     elseif kind=="t" then w.tables[name]=version
@@ -442,12 +446,172 @@ local function forward(what,...)
     end
   end
 end
+-- ---- side ops ----
+-- Infinite Heaven puts its side ops into the game's tables once, at the start. This does the same for the ones that are
+-- turned on later, with its own function, and takes the others out again. How far you got with a side op is kept in
+-- cipher/side_ops.txt while its mod is off, because Infinite Heaven forgets it then.
+local flags={"qst_questOpenFlag","qst_questRepopFlag","qst_questClearedFlag","qst_questActiveFlag"}
+local kept,sideHave,sideDone={},nil,nil
+local function keep_file()
+  local t={}
+  for name,f in pairs(kept) do t[#t+1]=name.." "..(f[1] and 1 or 0).." "..(f[2] and 1 or 0).." "..(f[3] and 1 or 0) end
+  table.sort(t)
+  write("side_ops.txt",table.concat(t,"\n").."\n")
+end
+do -- what is known from before, read before Infinite Heaven can write its file again
+  for name,a,b,c in (text_of("side_ops.txt") or ""):gmatch("(%S+) (%d) (%d) (%d)") do kept[name]={a=="1",b=="1",c=="1"} end
+end
+local fromIH={}
+do
+  local f=io.open(InfCore.gamePath.."mod/saves/ih_quest_states.lua","r")
+  local text=f and f:read("*all")
+  if f then f:close() end
+  local chunk=text and loadstring(text)
+  if chunk then
+    setfenv(chunk,{})
+    local ok,t=pcall(chunk)
+    if ok and type(t)=="table" then fromIH=t end
+  end
+end
+local function set_flags(name,f,active)
+  local i=TppDefine.QUEST_INDEX[name]
+  if not i then return end
+  for k=1,3 do gvars[flags[k]][i]=f and f[k] or false end
+  gvars[flags[4]][i]=active or false
+end
+function this.OnStartTitle() -- Infinite Heaven has just set these for the side ops that are there
+  if not InfQuest or not InfQuest.ihQuestsInfo then return end
+  local changed=false
+  for name,s in pairs(fromIH) do
+    if type(s)=="table" and not InfQuest.ihQuestsInfo[name] and not kept[name] then kept[name]={s[flags[1]],s[flags[2]],s[flags[3]]} changed=true end
+  end
+  for name,f in pairs(kept) do
+    if InfQuest.ihQuestsInfo[name] then
+      local s=fromIH[name]
+      if s and (s[flags[3]] or not f[3]) then kept[name]=nil changed=true -- it has all of it
+      else set_flags(name,f) log("side op "..name..": "..(f[3] and "completed before" or "known from before")) end
+    end
+  end
+  if changed then keep_file() end
+end
+function this.ClearSave() kept={} fromIH={} keep_file() end -- a new game
+local function resettable(name,once) return InfQuest.ihQuestsInfo[name]~=nil or once[name]==false end
+local function once_list() -- the game's own ones that can be done again and again. Its story looks at some of the others
+  local once={}
+  for _,area in ipairs(TppQuestList.questList) do for _,q in ipairs(area.infoList) do once[q.name]=(q.isOnce or q.isStory or q.defaultIsOnce or q.strictIsOnce) and true or false end end
+  return once
+end
+local function side_list(checks,out) -- the completed ones, for Cipher's window
+  if not InfQuest or not InfQuest.ihQuestsInfo or not TppQuest or not TppQuestList then return end
+  out[#out+1]="Q\t"..(checks.inSafeSpace and (checks.inIdroid and "i" or "y") or "n")
+  local once,code=once_list(),InfCore.StrCode32 or Fox.StrCode32
+  for number,q in ipairs(TppQuest.GetQuestInfoTable()) do
+    local i=TppDefine.QUEST_INDEX[q.questName]
+    if i and gvars[flags[3]][i] and resettable(q.questName,once) then
+      out[#out+1]="q\t"..q.questName.."\t"..number.."\t"..tostring(code("name_"..q.questName:sub(-6))).."\t"..tostring(q.locationId).."\t"..(InfQuest.ihQuestsInfo[q.questName] and "m" or "g")
+    end
+  end
+end
+local function side_forget(checks,name) -- as if it had never been completed
+  if not checks.inSafeSpace or checks.inIdroid then error("only in the Aerial Command Center",0) end
+  local i=TppDefine.QUEST_INDEX[name]
+  if not i or not resettable(name,once_list()) then error(name.." can't be reset",0) end
+  gvars[flags[3]][i]=false
+  gvars[flags[2]][i]=false
+  if type(fromIH[name])=="table" then fromIH[name][flags[3]]=false end
+  if kept[name] then kept[name]=nil keep_file() end
+end
+local function out_of(list,name) for i=#list,1,-1 do if (type(list[i])=="table" and (list[i].name or list[i].questName) or list[i])==name then table.remove(list,i) end end end
+local function side_out(name)
+  local i=TppDefine.QUEST_INDEX[name]
+  if i then kept[name]={gvars[flags[1]][i],gvars[flags[2]][i],gvars[flags[3]][i]} set_flags(name,nil) end
+  TppQuest.GetCanOpenQuestTable()[name]=nil
+  TppQuest.GetCanActiveQuestTable()[name]=nil
+  for _,area in ipairs(TppQuestList.questList) do out_of(area.infoList,name) end
+  TppQuestList.questAreaNameTable[name]=nil
+  TppQuestList.questPackList[name]=nil
+  local info,index=TppQuest.GetQuestInfoTable(),TppQuest.QUESTTABLE_INDEX
+  out_of(info,name)
+  for k in pairs(index) do index[k]=nil end
+  for k,q in ipairs(info) do index[q.questName]=k index[k]=q.questName end
+  if TppDefine.QUEST_RANDOM_FACE_DEFINE then out_of(TppDefine.QUEST_RANDOM_FACE_DEFINE,name) TppDefine.QUEST_RANDOM_FACE_DEFINE[name]=nil TppDefine.QUEST_RANDOM_FACE_INDEX=TppDefine.Enum(TppDefine.QUEST_RANDOM_FACE_DEFINE) end
+  if TppDefine.QUEST_HELI_DEFINE then out_of(TppDefine.QUEST_HELI_DEFINE,name) end
+  out_of(InfQuest.ihQuestNames,name)
+  InfQuest.ihQuestsInfo[name]=nil
+end -- its place in QUEST_DEFINE stays: the others are found by theirs
+local function side_read(name,new)
+  local f=io.open(InfCore.gamePath.."mod/quests/"..name..".lua","r")
+  if not f then return nil,"no file" end
+  local text=f:read("*all")
+  f:close()
+  local chunk,err=loadstring(text,"@"..name..".lua")
+  if not chunk then return nil,err end
+  local ok,m=pcall(chunk)
+  if not ok then return nil,tostring(m) end
+  if type(m)~="table" or type(m.questPackList)~="table" then return nil,"it is not a side op" end
+  local number=tonumber(name:sub(-5))
+  if not number then return nil,"it has no number" end
+  for _,list in ipairs{InfQuest.ihQuestNames,new} do for _,other in ipairs(list) do if other~=name and tonumber(other:sub(-5))==number then return nil,other.." has the same number" end end end
+  return m
+end
+local function side_apply(want,say)
+  local on,off,new=0,0,{}
+  for name,version in pairs(sideHave) do if want.side[name]~=version then side_out(name) sideHave[name]=nil if not want.side[name] then off=off+1 log("side op "..name.." is off") end end end
+  local names={}
+  for name in pairs(want.side) do if not sideHave[name] then names[#names+1]=name end end
+  table.sort(names,function(a,b) return (tonumber(a:sub(-5)) or 0)<(tonumber(b:sub(-5)) or 0) end)
+  local place,count={},#TppDefine.QUEST_DEFINE
+  for _,name in ipairs(TppDefine.QUEST_DEFINE) do place[name]=true end
+  for _,name in ipairs(names) do
+    sideHave[name]=want.side[name]
+    if InfQuest.ihQuestsInfo[name] then side_out(name) end
+    local m,err=side_read(name,new)
+    if m and not place[name] then if count+1>TppDefine.QUEST_MAX-1 then m,err=nil,"there is no room for more until the next start" else count=count+1 end end
+    if m then InfQuest.ihQuestsInfo[name]=m new[#new+1]=name else say("! "..name.." "..tostring(err)) log("side op "..name..": "..tostring(err)) end
+  end
+  if #new>0 then
+    local all,tried=InfQuest.ihQuestNames,{}
+    for i,name in ipairs(new) do tried[i]=name end -- it takes those out of its own list that it can't use
+    InfQuest.ihQuestNames=new
+    local ok,err=pcall(InfQuest.RegisterQuests)
+    InfQuest.ihQuestNames=all
+    for _,name in ipairs(tried) do
+      if ok and InfQuest.ihQuestsInfo[name] and TppQuestList.questAreaNameTable[name] and TppDefine.QUEST_INDEX[name] then
+        all[#all+1]=name on=on+1
+        local s=fromIH[name]
+        set_flags(name,kept[name] or type(s)=="table" and {s[flags[1]],s[flags[2]],s[flags[3]]} or nil)
+        log("side op "..name.." is on")
+      else
+        local was,why=kept[name],ok and "the place it is in is not there" or tostring(err)
+        side_out(name) kept[name]=was
+        say("! "..name.." "..why) log("side op "..name.." could not be added: "..why)
+      end
+    end
+  end
+  keep_file()
+  if on+off>0 and TppQuest.UpdateActiveQuest then local ok,err=pcall(TppQuest.UpdateActiveQuest) if not ok then log("side ops: "..tostring(err)) end end
+  return on,off
+end
+local function side_look(checks,want)
+  if want.n==sideDone or not InfQuest or not InfQuest.ihQuestsInfo or not InfQuest.RegisterQuests or not TppQuestList or not TppQuest then return end
+  if not sideHave then sideHave={} for k,v in pairs(want.bootSide) do sideHave[k]=v end end -- some of these it may have left out itself
+  local on,off,said=0,0,{}
+  if not same(sideHave,want.side) then
+    if not checks.inSafeSpace or checks.inIdroid then return end
+    write("live_busy.txt",tostring(want.n))
+    local ok,a,b=pcall(side_apply,want,function(t) said[#said+1]=(t:gsub("[\r\n]"," ")) end)
+    if ok then on,off=a,b else log("side ops: "..tostring(a)) said[#said+1]="! ? "..tostring(a):gsub("[\r\n]"," ") end
+  end
+  sideDone=want.n
+  write("live_side.txt",want.n.." "..on.." "..off.."\n"..table.concat(said,"\n").."\n")
+end
 local since
 local function look(checks,time)
   if not ready(checks) then since=nil return end
   since=since or time
   if time-since<4 then return end -- everything has settled after loading
   local want=wanted()
+  if want then local ok,err=pcall(side_look,checks,want) if not ok then sideDone=want.n log("side ops: "..tostring(err)) end end
   if not want or want.n==done then return end
   done=want.n
   if not have then
@@ -540,10 +704,14 @@ local function answer(checks,time)
   local out={n.." "..(top and "InfMenuDefs."..top or "-"..why)}
   if top then
     if menu.top~=top then menu.top=top menu.seen={} end
+    local forgot
     for what,ref,value in text:gmatch("\n(%a+) ?(%S*) ?(%S*)") do
+      if forgot and what~="forget" then forgot=nil pcall(TppQuest.UpdateActiveQuest) end
       local ok,err=true,nil
       if what=="tree" then ok,err=pcall(tell_all,"InfMenuDefs."..top,out,{})
       elseif what=="open" then menu.seen={}
+      elseif what=="menu" and ref=="@ops" then ok,err=pcall(side_list,checks,out)
+      elseif what=="forget" then ok,err=pcall(side_forget,checks,ref) forgot=true if ok then log("side op "..ref.." is no longer completed") end
       elseif what=="menu" then local m=find_menu(ref) if m then ok,err=pcall(tell_menu,ref,m,out,true) end
       elseif what=="resetmenu" then
         local m=find_menu(ref)
@@ -589,10 +757,13 @@ function this.OnReload(...) forward("OnReload",...) end
 function this.OnMissionCanStart(...) forward("OnMissionCanStart",...) end
 return this
 )LUA";
-struct Live { std::map<std::string, std::string> modules; std::string zeta; std::map<std::string, std::pair<uint32_t, bool>> libs; std::string table; bool operator==(const Live &o) const { return modules == o.modules && zeta == o.zeta && libs == o.libs && table == o.table; } };
-static bool s_bridge; static int s_asked, s_answered; static Live s_live, s_live_boot; static std::map<std::string, std::pair<std::string, uint32_t>> s_asked_files; static std::set<std::string> s_stuck, s_fixed; // s_stuck: files that need a restart after all, s_fixed: those known beforehand
+struct Live { std::map<std::string, std::string> modules, side; std::string zeta; std::map<std::string, std::pair<uint32_t, bool>> libs; std::string table; bool operator==(const Live &o) const { return scripts(o) && side == o.side; } bool scripts(const Live &o) const { return modules == o.modules && zeta == o.zeta && libs == o.libs && table == o.table; } };
+static bool s_bridge, s_tell; static int s_asked, s_answered, s_side_done; static Live s_live, s_live_boot; static std::map<std::string, std::pair<std::string, uint32_t>> s_asked_files; static std::set<std::string> s_stuck, s_fixed; // s_stuck: files that need a restart after all, s_fixed: those known beforehand
 static bool core(const Mod &m) { return m.is_ih || m.is_ihhook || m.is_zeta; }
-static bool live_key(const std::string &k) { for (char c : k) if (c == ' ') return false; return (!k.compare(0, 12, "mod/modules/") || !k.compare(0, 9, "mod/zeta/")) && k.size() > 4 && !k.compare(k.size() - 4, 4, ".lua") && k.find('/', k[4] == 'm' ? 12 : 9) == std::string::npos; }
+static bool side_key(const std::string &k) { return !k.compare(0, 11, "mod/quests/") && k.size() > 15 && !k.compare(k.size() - 4, 4, ".lua") && k.find_first_of(" /", 11) == std::string::npos; }
+static bool script_key(const std::string &k) { for (char c : k) if (c == ' ') return false; return (!k.compare(0, 12, "mod/modules/") || !k.compare(0, 9, "mod/zeta/")) && k.size() > 4 && !k.compare(k.size() - 4, 4, ".lua") && k.find('/', k[4] == 'm' ? 12 : 9) == std::string::npos; }
+static bool live_key(const std::string &k) { return script_key(k) || side_key(k); }
+static std::set<std::string> s_side_bad; // side ops that need files nobody has: not offered
 static bool zeta_static(const Mod &m, const ModFile &f) // Zeta uses these parts of a mod only when the game starts
 {
     static const char *const T[] = { ".MbmCommonSetting", ".EquipDevelopConstSetting", ".WeaponPartsUiSetting", ".WeaponPartsCombinationSettings", ".MessageTable", ".SetMessageTable" };
@@ -625,14 +796,14 @@ static void write_live(const std::vector<ModP> &on, const std::unordered_map<std
 {
     bool ih = false; for (auto &m : on) ih |= m->is_ih;
     std::wstring me = root() + L"mod\\modules\\CipherLive.lua"; if (start) {
-        s_bridge = ih; std::wstring busy = g_home + L"\\live_busy.txt"; DeleteFileW((g_home + L"\\live.lua").c_str()); DeleteFileW((g_home + L"\\live.txt").c_str()); DeleteFileW((g_home + L"\\live_ok.txt").c_str()); DeleteFileW((g_home + L"\\ih_ask.txt").c_str()); DeleteFileW((g_home + L"\\ih_say.txt").c_str());
+        s_bridge = ih; std::wstring busy = g_home + L"\\live_busy.txt"; DeleteFileW((g_home + L"\\live.lua").c_str()); DeleteFileW((g_home + L"\\live.txt").c_str()); DeleteFileW((g_home + L"\\live_ok.txt").c_str()); DeleteFileW((g_home + L"\\live_side.txt").c_str()); DeleteFileW((g_home + L"\\ih_ask.txt").c_str()); DeleteFileW((g_home + L"\\ih_say.txt").c_str());
         if (there(busy)) { DeleteFileW(busy.c_str()); if (s_bridge) { s_bridge = false; feed("! The game closed while scripts were being loaded, so this time they only change with a restart"); } }
         if (s_bridge) write_file(me, BRIDGE, sizeof BRIDGE - 1); else if (there(me)) DeleteFileW(me.c_str()); }
     if (!s_bridge) return;
     Live w; uLong z = 0; std::vector<std::pair<const Mod *, const Extra *>> libs; char c[16];
     for (auto &f : files) {
         if (!live_key(f.first) || ih_own.count(f.first)) continue;
-        snprintf(c, sizeof c, "%08x", f.second.second); if (f.first[4] == 'm') w.modules[stem(s_own.count(f.first) ? s_own[f.first].rel : f.first)] = c; else { z = crc32(z, (const Bytef *)f.first.data(), (uInt)f.first.size()); z = crc32(z, (const Bytef *)c, 8); }
+        snprintf(c, sizeof c, "%08x", f.second.second); if (side_key(f.first)) { if (start || !s_side_bad.count(f.first)) w.side[stem(s_own.count(f.first) ? s_own[f.first].rel : f.first)] = c; } else if (f.first[4] == 'm') w.modules[stem(s_own.count(f.first) ? s_own[f.first].rel : f.first)] = c; else { z = crc32(z, (const Bytef *)f.first.data(), (uInt)f.first.size()); z = crc32(z, (const Bytef *)c, 8); }
     }
     snprintf(c, sizeof c, "%08lx", (unsigned long)z); w.zeta = c;
     if (ih) for (auto &m : on) for (auto &e : m->extras) if (!w.libs.count(e.name)) { uint32_t v = m->files[e.file].crc; if (!m->files[e.file].zip) { size_t n = 0; if (uint8_t *b = mods_read(*m, m->files[e.file], &n)) { v = crc32(0, b, (uInt)n); free(b); } } w.libs[e.name] = { v, e.update }; libs.push_back({ m.get(), &e }); g.through.insert(m->id); }
@@ -640,7 +811,7 @@ static void write_live(const std::vector<ModP> &on, const std::unordered_map<std
     if (start) s_live_boot = w, s_live_boot.libs.clear();
     if (!start && w == s_live) return;
     for (auto &l : libs) { size_t n = 0; if (uint8_t *b = mods_read(*l.first, l.first->files[l.second->file], &n)) { write_file(g_home + L"\\live\\" + wide(l.second->name) + L".lua", b, n); free(b); } }
-    std::string t = std::to_string(++s_asked) + "\n"; for (auto &m : w.modules) t += "m " + m.first + " " + m.second + "\n"; for (auto &m : s_live_boot.modules) t += "b " + m.first + " " + m.second + "\n";
+    s_tell = !w.scripts(s_live); std::string t = std::to_string(++s_asked) + "\n"; for (auto &m : w.side) t += "s " + m.first + " " + m.second + "\n"; for (auto &m : s_live_boot.side) t += "o " + m.first + " " + m.second + "\n"; for (auto &m : w.modules) t += "m " + m.first + " " + m.second + "\n"; for (auto &m : s_live_boot.modules) t += "b " + m.first + " " + m.second + "\n";
     t += "z " + w.zeta + "\ny " + s_live_boot.zeta + "\n"; for (auto &l : w.libs) t += "l " + l.first + " " + std::to_string(l.second.first) + (l.second.second ? " 1\n" : " 0\n");
     if (!w.table.empty()) t += "t " TABLE " " + w.table + "\n";
     std::wstring p = g_home + L"\\live.txt", n = p + L".new"; if (write_file(n, t.data(), t.size())) MoveFileExW(n.c_str(), p.c_str(), MOVEFILE_REPLACE_EXISTING);
@@ -651,12 +822,27 @@ static void read_live() // the answer: a number, then a line for each script tha
     std::wstring p = g_home + L"\\live_ok.txt"; HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0); if (h == INVALID_HANDLE_VALUE) return;
     std::vector<char> b(8192); DWORD n = 0; ReadFile(h, b.data(), (DWORD)b.size() - 1, &n, 0); CloseHandle(h); DeleteFileW(p.c_str()); DeleteFileW((g_home + L"\\live_busy.txt").c_str());
     std::istringstream f(std::string(b.data(), n)); std::string l; std::getline(f, l); int k = atoi(l.c_str()); if (k != s_asked || k == s_answered) return;
-    s_answered = k; s_stuck.clear(); int bad = 0; bool table = s_table_asked > 0; s_table_asked = 0;
+    s_answered = k; for (auto i = s_stuck.begin(); i != s_stuck.end();) if (script_key(*i)) i = s_stuck.erase(i); else ++i; int bad = 0; bool table = s_table_asked > 0; s_table_asked = 0;
     while (std::getline(f, l)) { if (l.size() < 3) continue; std::string name = l.substr(2); while (!name.empty() && name.back() == '\r') name.pop_back(); if (l[0] == 'r') s_stuck.insert(gamedir_key("mod/modules/" + name + ".lua")); else { if (name == TABLE) { s_table_bad = true; table = false; } bad++; feed("! %s did not load, IHHook's log says why", name.c_str()); } }
-    for (auto i = s_boot.begin(); i != s_boot.end();) if (live_key(i->first) && !s_stuck.count(i->first) && !s_fixed.count(i->first)) i = s_boot.erase(i); else ++i;
-    for (auto &a : s_asked_files) if (live_key(a.first) && !s_stuck.count(a.first) && !s_fixed.count(a.first)) s_boot[a.first] = a.second;
-    if (table) { loaded_set(s_table, s_table_from); feed("Staff settings changed, for soldiers that appear from now on"); } else if (k > 1 && !bad) feed("Scripts loaded"); SetEvent(s_wake);
+    for (auto i = s_boot.begin(); i != s_boot.end();) if (script_key(i->first) && !s_stuck.count(i->first) && !s_fixed.count(i->first)) i = s_boot.erase(i); else ++i;
+    for (auto &a : s_asked_files) if (script_key(a.first) && !s_stuck.count(a.first) && !s_fixed.count(a.first)) s_boot[a.first] = a.second;
+    if (table) { loaded_set(s_table, s_table_from); feed("Staff settings changed, for soldiers that appear from now on"); } else if (k > 1 && !bad && s_tell) feed("Scripts loaded"); SetEvent(s_wake);
 }
+
+static void read_side() // the same for side ops, which wait until you are in the Aerial Command Center
+{
+    std::wstring p = g_home + L"\\live_side.txt"; HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, 0, 0, OPEN_EXISTING, 0, 0); if (h == INVALID_HANDLE_VALUE) return;
+    std::vector<char> b(16384); DWORD n = 0; ReadFile(h, b.data(), (DWORD)b.size() - 1, &n, 0); CloseHandle(h); DeleteFileW(p.c_str()); DeleteFileW((g_home + L"\\live_busy.txt").c_str());
+    std::istringstream f(std::string(b.data(), n)); std::string l; std::getline(f, l); int k = 0, on = 0, off = 0; sscanf(l.c_str(), "%d %d %d", &k, &on, &off);
+    if (on || off) feed("Side ops: %d added, %d taken out", on, off);
+    if (k != s_asked || k == s_side_done) return;
+    s_side_done = k; for (auto i = s_stuck.begin(); i != s_stuck.end();) if (side_key(*i)) i = s_stuck.erase(i); else ++i;
+    while (std::getline(f, l)) { while (!l.empty() && l.back() == '\r') l.pop_back(); if (l.size() < 3 || l[0] != '!') continue; size_t e = l.find(' ', 2); std::string name = l.substr(2, e == std::string::npos ? e : e - 2); s_stuck.insert(gamedir_key("mod/quests/" + name + ".lua")); feed("! Side op %s was not added: %s", name.c_str(), e == std::string::npos ? "?" : l.c_str() + e + 1); }
+    for (auto i = s_boot.begin(); i != s_boot.end();) if (side_key(i->first) && !s_stuck.count(i->first)) i = s_boot.erase(i); else ++i;
+    for (auto &a : s_asked_files) if (side_key(a.first) && !s_stuck.count(a.first)) s_boot[a.first] = a.second;
+    SetEvent(s_wake);
+}
+static void side_ops(bool start, const Wanted *want);
 
 // ---- applying the list ----
 static void sync(bool start)
@@ -672,7 +858,7 @@ static void sync(bool start)
         if (put_in(w.first, w.second)) in++; else s_failed[w.second.m->id]++;
     }
     if (in || out) feed("Game folder: %d file(s) put in, %d taken out", in, out);
-    save_own(); write_xml(on); write_zeta();
+    save_own(); write_xml(on); write_zeta(); if (!start && s_bridge) side_ops(false, &want);
     if (start) for (auto &o : s_own) if (!is_dll(o.first)) s_boot[o.first] = { o.second.mod, o.second.crc };
     auto g = std::make_shared<GameDir>(); g->failed = s_failed; for (auto &w : want) g->want[w.first] = w.second.m->id;
     std::unordered_map<std::string, ModFile> own; std::map<std::string, std::pair<std::string, uint32_t>> files; auto &fixed = s_fixed;
@@ -681,6 +867,8 @@ static void sync(bool start)
     write_live(on, own, files, start, *x, *g); if (s_table_asked) g->live_file = s_table;
     if (s_bridge) for (auto &w : want) { auto b = s_boot.find(w.first); if ((b == s_boot.end() || b->second.second != w.second.f->crc) && live_key(w.first) && !own.count(w.first) && !s_stuck.count(w.first) && !fixed.count(w.first)) g->soon.insert(w.second.m->id); }
     if (s_bridge) for (auto &b : s_boot) if (!want.count(b.first) && live_key(b.first) && !s_stuck.count(b.first)) g->soon.insert(b.second.first);
+    for (auto &w : want) if (side_key(w.first)) { auto b = s_boot.find(w.first); if (s_side_bad.count(w.first)) { if (b == s_boot.end()) { g->soon.erase(w.second.m->id); s_boot[w.first] = { w.second.m->id, w.second.f->crc }; } } else if (b == s_boot.end() || b->second.second != w.second.f->crc) g->acc.insert(w.second.m->id); }
+    for (auto &b : s_boot) if (!want.count(b.first) && side_key(b.first)) g->acc.insert(b.second.first);
     if (s_bridge && s_asked != s_answered) for (auto &m : on) if (g->through.count(m->id)) { g->restart.insert(m->id); g->soon.insert(m->id); }
     for (auto &w : want) { auto b = s_boot.find(w.first); if (b == s_boot.end() || b->second.second != w.second.f->crc) { g->restart.insert(w.second.m->id); if (b != s_boot.end()) g->restart.insert(b->second.first); } }
     for (auto &b : s_boot) if (!want.count(b.first)) g->restart.insert(b.second.first);
@@ -691,10 +879,72 @@ static void sync(bool start)
     }
     std::lock_guard<std::mutex> lk(s_mtx); s_now = g;
 }
-static DWORD WINAPI worker(void *) { for (;;) if (WaitForSingleObject(s_wake, s_zeta || s_bridge ? 400 : INFINITE) == WAIT_OBJECT_0) sync(false); else { if (s_zeta) read_zeta(); if (s_bridge) read_live(); } }
+
+// ---- side ops without their files ----
+// Infinite Heaven lists every side op in mod\\quests when the game starts, and the game waits forever for the
+// files of one that are not there. So those a removed mod left behind are moved to cipher\\leftover, and come
+// back once their files do. The files of side ops that are listed stay until the next start, even if their
+// mod is turned off, because the list stays the same until then.
+#define QUESTS "mod/quests/"
+static std::vector<std::string> quest_packs(const std::string &t) // the packs in its questPackList. Empty if there is none, or it isn't written out
+{
+    std::vector<std::string> v; std::string s; // s: without the comments
+    for (size_t i = 0; i < t.size();) {
+        if (!t.compare(i, 4, "--[[")) { size_t e = t.find("]]", i); if (e == std::string::npos) break; i = e + 2; }
+        else if (!t.compare(i, 2, "--")) { while (i < t.size() && t[i] != '\n' && t[i] != '\r') i++; }
+        else if (t[i] == '"' || t[i] == '\'') { size_t e = i + 1; while (e < t.size() && t[e] != t[i] && t[e] != '\n') e += t[e] == '\\' ? 2 : 1; e = std::min(e + 1, t.size()); s.append(t, i, e - i); i = e; }
+        else s += t[i++];
+    }
+    size_t a = s.find("questPackList"); if (a == std::string::npos) return v;
+    a = s.find_first_not_of(" \t\r\n", a + 13); if (a == std::string::npos || s[a] != '=') return v;
+    a = s.find_first_not_of(" \t\r\n", a + 1); if (a == std::string::npos || s[a] != '{') return v;
+    int deep = 0; for (size_t i = a; i < s.size(); i++) {
+        if (s[i] == '{') deep++; else if (s[i] == '}') { if (!--deep) break; }
+        else if (s[i] == '"' || s[i] == '\'') { size_t e = s.find(s[i], i + 1); if (e == std::string::npos) break; std::string p = s.substr(i + 1, e - i - 1); if (p.size() > 12 && !p.compare(0, 8, "/Assets/") && !p.compare(p.size() - 4, 4, ".fpk")) v.push_back(p.substr(1)); i = e; }
+    }
+    return v;
+}
+static std::string read_text(const std::wstring &p)
+{
+    std::string s; if (FILE *f = _wfopen(p.c_str(), L"rb")) { char b[4096]; while (size_t n = fread(b, 1, sizeof b, f)) { s.append(b, n); if (s.size() > 4000000) break; } fclose(f); }
+    return s;
+}
+static void side_ops(bool start, const Wanted *want) // want: later on, only the ones that are new are looked at
+{
+    static std::map<std::string, uint32_t> seen; if (!start) { bool any = false; for (auto &w : *want) if (side_key(w.first)) { auto s = seen.find(w.first); any |= s == seen.end() || s->second != w.second.f->crc || s_side_bad.count(w.first); } if (!any) return; }
+    struct Op { std::wstring name; std::vector<std::string> packs; bool aside; }; std::vector<Op> ops; const std::wstring dir[2] = { root() + L"mod\\quests\\", g_home + L"\\leftover\\mod\\quests\\" };
+    std::vector<ModP> on; bool ih = false; std::shared_ptr<const Index> x; { std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &m : g_mods) if (m->enabled && !m->broken) { on.push_back(m); ih |= m->is_ih; } x = mods_index(); } if (!ih) return;
+    for (int i = 0; i < (start ? 2 : 1); i++) {
+        WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((dir[i] + L"*.lua").c_str(), &d); if (h == INVALID_HANDLE_VALUE) continue;
+        do if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) { auto p = quest_packs(read_text(dir[i] + d.cFileName)); if (!p.empty()) ops.push_back({ d.cFileName, p, i == 1 }); } while (FindNextFileW(h, &d));
+        FindClose(h);
+    }
+    if (ops.empty()) return;
+    std::map<uint64_t, bool> have; for (auto &o : ops) for (auto &p : o.packs) have[mods_hash(p)] = false;
+    have[PACK_FATIGUES] = false; DWORD t = GetTickCount(); const int n = game_archives(have); // that one is always there: if it isn't found, this doesn't work here
+    const bool sure = n > 0 && have[PACK_FATIGUES]; if (!sure) { put("side ops: %d in the game folder, not checked (%d archives)", (int)ops.size(), n); if (start) return; }
+    std::set<std::string> bad, named;
+    int moved = 0, back = 0; std::map<ModP, std::set<uint64_t>> hold;
+    for (auto &o : ops) {
+        std::string gone; for (auto &p : o.packs) if (const uint64_t h = mods_hash(p); !have[h] && x->find(h) < 0) { gone = p; break; }
+        const std::string rel = QUESTS + narrow(o.name); auto own = s_own.find(gamedir_key(rel)); const bool ours = own != s_own.end(); if (!start && !ours) continue;
+        if (ours) { auto s = seen.find(own->first); const bool known = s != seen.end() && s->second == own->second.crc; seen[own->first] = own->second.crc; if (!start && known && !s_side_bad.count(own->first)) continue; if (!sure) gone.clear(); }
+        if (ours && !gone.empty()) bad.insert(own->first); else if (ours) s_side_bad.erase(own->first);
+        if (o.aside) { if (gone.empty() && !there(dir[0] + o.name) && move(dir[1] + o.name, dir[0] + o.name)) back++, put("  side op %s is back, its files are there again", rel.c_str()); continue; }
+        if (gone.empty()) { for (auto &p : o.packs) if (const uint64_t h = mods_hash(p); !have[h]) if (int r = x->find(h); r >= 0) for (auto &m : on) if (m.get() == x->refs[r].mod) { const uint64_t low = (1ull << 51) - 1; hold[m].insert(h); hold[m].insert((h & low) | g_pack_type[1] << 51); } continue; }
+        if (ours) { if (!start && s_side_bad.count(own->first)) continue; std::string who = own->second.mod; for (auto &m : on) if (m->id == who) who = m->shown(); feed(start ? "! A side op of %s needs %s, which is not there. The game may hang on it" : "! A side op of %s was left out. It needs %s, which is not there", who.c_str(), gone.c_str()); continue; }
+        if (move(dir[0] + o.name, dir[1] + o.name)) moved++, put("  side op %s moved to cipher\\leftover: %s is not there", rel.c_str(), gone.c_str()); else feed("! %s could not be moved (error %lu). The game may hang on it", rel.c_str(), GetLastError());
+    }
+    if (moved) feed("%d side op(s) of removed mods turned off, because their files are gone", moved);
+    if (back) feed("%d side op(s) turned on again, because their files are back", back);
+    put("side ops: %d checked with %d archives, %lu ms", (int)ops.size(), n, GetTickCount() - t); s_side_bad.insert(bad.begin(), bad.end());
+    if (!start) for (auto &w : *want) if (side_key(w.first) && !s_boot.count(w.first) && named.insert(w.second.m->id).second && !mods_texts_there(*w.second.m)) feed("%s: the names of its side ops show after a restart", w.second.m->shown().c_str());
+    std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &h : hold) mods_hold(h.first, h.second);
+}
+static DWORD WINAPI worker(void *) { for (;;) if (WaitForSingleObject(s_wake, s_zeta || s_bridge ? 400 : INFINITE) == WAIT_OBJECT_0) sync(false); else { if (s_zeta) read_zeta(); if (s_bridge) { read_live(); read_side(); } } }
 void gamedir_start()
 {
-    DeleteFileW((g_home + L"\\zeta.txt").c_str()); for (auto &p : zeta_files()) DeleteFileW(p.c_str()); empty_old(); updates_tidy(); load_own(); sync(true); s_wake = CreateEventW(0, FALSE, TRUE, 0); HANDLE t = CreateThread(0, 0, worker, 0, 0, 0); if (t) CloseHandle(t);
+    DeleteFileW((g_home + L"\\zeta.txt").c_str()); for (auto &p : zeta_files()) DeleteFileW(p.c_str()); empty_old(); updates_tidy(); load_own(); sync(true); side_ops(true, nullptr); s_wake = CreateEventW(0, FALSE, TRUE, 0); HANDLE t = CreateThread(0, 0, worker, 0, 0, 0); if (t) CloseHandle(t);
     std::vector<ModP> l; { std::lock_guard<std::mutex> lk(g_mods_mtx); l = g_mods; }
     for (auto &m : l) { bool bad; std::string s = gamedir_dll_note(*m, &bad); if (!s.empty()) put("%s %s: %s", bad ? "!" : "#", m->name.c_str(), s.c_str()); }
     if (g_set.update_check) updates_check();

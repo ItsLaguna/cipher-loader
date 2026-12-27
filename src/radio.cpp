@@ -110,12 +110,16 @@ static Bytes make(const Bytes &in, std::string *why, const Sent *sent)
 }
 typedef std::map<uint32_t, std::string> Texts; static std::mutex s_text_mtx; static Texts s_here; static uint64_t s_packs[9]; static volatile LONG s_lang = -1, s_lang_done = -2; // s_text: in English, for Cipher's window. s_here: in the language of the game, for the game's menu
 static const char *const LANG[9] = { "eng", "fre", "ger", "ita", "jpn", "por", "rus", "spa", "ara" }; // Metal Gear Online has the first eight
-static void texts(void *to, const char *name, const uint8_t *d, uint32_t n)
+static void every_text(void *to, const char *, const uint8_t *d, uint32_t n)
 {
-    if ((!strstr(name, "mgo_presetRadio") && !strstr(name, "mgo_menu") && !strstr(name, "mgo_steam")) || n < 24 || memcmp(d, "LANG", 4) || memcmp(d + 8, "BE", 2)) return;
+    if (n < 24 || memcmp(d, "LANG", 4) || memcmp(d + 8, "BE", 2)) return;
     const uint32_t c = be(d + 12), v = be(d + 16), k = be(d + 20); if (k > n || c > (n - k) / 8) return;
     for (uint32_t i = 0; i < c; i++) { const uint32_t at = v + be(d + k + i * 8 + 4) + 2; if (at >= n) continue; const uint8_t *e = (const uint8_t *)memchr(d + at, 0, n - at); if (e) (*(Texts *)to)[be(d + k + i * 8)] = std::string((const char *)d + at, (const char *)e); }
 }
+static void texts(void *to, const char *name, const uint8_t *d, uint32_t n) { if (strstr(name, "mgo_presetRadio") || strstr(name, "mgo_menu") || strstr(name, "mgo_steam")) every_text(to, name, d, n); }
+static std::mutex s_game_mtx; static Texts s_game;
+void game_texts(const uint8_t *pack, size_t size) { Texts t; fpk_list({ pack, size }, every_text, &t); std::lock_guard<std::mutex> lk(s_game_mtx); if (!t.empty()) s_game.swap(t); }
+std::string game_text(uint32_t id) { std::lock_guard<std::mutex> lk(s_game_mtx); auto f = s_game.find(id); return f == s_game.end() ? "" : f->second; }
 static bool read_texts(int lang, Texts *to) { size_t n = 0; uint8_t *p = mgo_read(s_hash((std::string("/Assets/mgo/pack/ui/lang/lang_default_data_") + LANG[lang] + ".fpk").c_str()), &n); if (!p) return false; fpk_list({ p, n }, texts, to); free(p); return !to->empty(); }
 static DWORD WINAPI lang_thread(void *)
 {

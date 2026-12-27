@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.20.0"
+#define CIPHER_VERSION "0.21.0"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -99,6 +99,7 @@ struct Index { // what the enabled mods change. Never changes once made, a new o
     std::vector<ModP> keep; std::vector<Ref> refs; std::unordered_map<uint64_t, int> first;
     int find(uint64_t h) const { auto i = first.find(h); return i == first.end() ? -1 : i->second; }
     const ModFile &file(int r) const { return refs[r].mod->files[refs[r].file]; }
+    std::unordered_map<uint64_t, std::vector<std::pair<ModP, int>>> texts; // the texts of mods with side ops that are off: the game reads those only once, and they can be turned on later
     std::string source(uint64_t h) const;            // names the mod(s) a file comes from, "" for the game's own
 };
 extern std::mutex g_mods_mtx;      // guards g_mods and each mod's enabled/fresh
@@ -118,6 +119,9 @@ int page_in_name(const std::string &zip);            // the Nexus Mods page in t
 void mods_add(std::vector<std::wstring> paths);      // copies files into the mods folder, on a thread
 void mods_add_dialog();
 std::shared_ptr<const Index> mods_index();
+uint64_t mods_hash(const std::string &rel);           // Assets/tpp/...
+bool mods_texts_there(const Mod &m); void mods_texts_note(uint64_t hash, const std::string &id, bool only_adds = false); bool loaded_same(uint64_t hash, const std::string &was, const std::string &is, const std::string &mod); /* as far as this mod goes, does the game have what it would get now? */ // did the game get the names of its side ops?
+void mods_hold(const ModP &m, const std::set<uint64_t> &files); // these stay there until the next start, even if the mod is turned off. g_mods_mtx held
 uint8_t *mods_read(const Mod &m, const ModFile &f, size_t *size); // malloc'd contents
 int mods_is_pack(uint64_t hash);                     // 0 no, 1 fpk, 2 fpkd
 void loaded_set(uint64_t hash, const std::string &source); // the game has just read this file
@@ -139,6 +143,7 @@ struct Clash { std::string win, lose, path, inner; };  // win, lose: mod ids. in
 struct GameDir { // Never changes once made, a new one replaces it
     std::unordered_map<std::string, std::string> want; // file -> the mod it comes from
     std::set<std::string> restart;                     // mods whose files only count from the next start
+    std::set<std::string> acc;                         // mods whose side ops change once you are in the Aerial Command Center
     std::set<std::string> soon;                        // of those, the ones Infinite Heaven takes over by itself
     uint64_t live_file = 0;                            // a file of the game that Infinite Heaven is about to use again
     std::set<std::string> through;                     // mods whose scripts run through Infinite Heaven
@@ -172,7 +177,8 @@ struct IhOption {
     bool has(char f) const { return flags.find(f) != std::string::npos; } // a: can be used, s: saved, f: not whole, n: may go past its limits, p: percent, m: closes the menu
 };
 struct IhMenu { std::string ref, name, help; std::vector<IhOption> items; };
-struct IhState { bool all = false; std::string top, why, error; std::map<std::string, IhMenu> menus; }; // all: every menu under top is here, why: there is nothing to show
+struct SideOp { std::string id, name; int number = 0, place = 0; bool mod = false; }; // number: the one in the iDroid, place: the game's number for the location
+struct IhState { std::vector<SideOp> ops; char ops_now = 0; /* the completed side ops. now: y they can be reset, i once the iDroid is closed, n only in the ACC, 0 not asked yet */ bool all = false; std::string top, why, error; std::map<std::string, IhMenu> menus; }; // all: every menu under top is here, why: there is nothing to show
 bool gamedir_bridge(); // is Infinite Heaven on, and did it get Cipher's add-on?
 std::shared_ptr<const IhState> ih_state();
 void ih_look(const std::vector<std::string> &menus); // every frame that the tab is shown: these are open
@@ -284,8 +290,10 @@ void radio_start(uint64_t (*hash)(const char *)), radio_read(); bool radio_ready
 enum { RADIO_VOICES = 10 }; void radio_who(int type); bool radio_has(int type); int radio_voice(); std::string radio_text_of(int voice, int line, bool loud, bool here); // eight for the avatar, then Snake and Ocelot. who: the type of the character
 std::string radio_event(int line, bool loud), radio_text(int line, bool loud, bool here = false); void radio_first(uint64_t hash); int radio_lang(); // here: in the language of the game
 #define RADIO_SENT "cipher_message_sent" /* the event for a sent message */
+int game_archives(std::map<uint64_t, bool> &want); // gesture.cpp: which of these files are in the game's archives. How many archives there are, or -1 if one can't be read
 uint8_t *mgo_read(uint64_t hash, size_t *size); // gesture.cpp: a file of Metal Gear Online, malloc'd
 void world_radio(const std::string &event); bool mgo_pictures(const std::vector<uint64_t> &want, std::map<uint64_t, std::vector<uint8_t>> &got, uint64_t pack);
+void game_texts(const uint8_t *pack, size_t size); std::string game_text(uint32_t id); // the texts in the game's pack for its language, with those of mods
 std::string radio_label(uint32_t id); // a text of Metal Gear Online's menus, in the language of the game
 void head_files(uint64_t (*hash)(const char *)), head_start(uint8_t *base, HookBoth hook), head_mode(int mode); bool head_uses(uint64_t hash), head_there(); uint8_t *head_add(const uint8_t *pack, size_t *size); // head.cpp: the title and the buttons of the radio
 void menu_start(uint8_t *base), menu_radio(bool on), menu_quiet(); bool menu_ok(), menu_open(); // menu.cpp: the game's command menu. radio: its two sides have the radio lines

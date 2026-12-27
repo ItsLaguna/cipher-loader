@@ -62,6 +62,7 @@ static uint64_t hash_rel(const std::string &rel) // rel: Assets/tpp/... with for
         return (s_hash(("x" + rel.substr(n)).c_str()) & ~((1ull << 51) - 1)) | _strtoui64(rel.c_str(), 0, 16);
     return s_hash(rel.c_str()) | NOT_ASSETS;
 }
+uint64_t mods_hash(const std::string &rel) { return hash_rel(rel); }
 static void add(Mod &m, ModFile f)
 {
     static const char *const OK[] = { "bnk","ffnt","fmtt","fpk","fpkd","fsm","fsop","ftex","ftexs","json","lua","pftxs","sbp","subp","wem" };
@@ -229,6 +230,19 @@ void mods_enable(Mod &m, bool on)
 }
 static const char TPP[] = "Assets/tpp/script/lib/Tpp.lua", TPPMAIN[] = "Assets/tpp/script/lib/TppMain.lua";
 std::vector<ModP> mods_order() { auto l = g_mods; std::stable_partition(l.begin(), l.end(), [](const ModP &m) { return m->wins; }); return l; }
+static std::vector<std::pair<ModP, std::set<uint64_t>>> s_hold; // for side ops that the game already knows about: see gamedir.cpp
+void mods_hold(const ModP &m, const std::set<uint64_t> &files) { for (auto &s : s_hold) if (s.first == m) { s.second.insert(files.begin(), files.end()); return; } s_hold.push_back({ m, files }); }
+static bool is_text(const ModFile &f) { return !f.rel.compare(0, 28, "Assets/tpp/pack/ui/lang/lang") && mods_is_pack(f.hash); }
+static bool has_side_ops(const Mod &m) { for (auto &f : m.game) if (!gamedir_key(f.rel).compare(0, 11, "mod/quests/")) return true; return false; }
+static std::mutex s_text_mtx; static std::map<uint64_t, std::map<std::string, bool>> s_text_from; // text packs that the game has read, and whose texts were in them. true: it only adds some, and replaces none
+void mods_texts_note(uint64_t hash, const std::string &id, bool only_adds) { std::lock_guard<std::mutex> lk(s_text_mtx); auto &s = s_text_from[hash]; if (id.empty()) s.clear(); else s[id] = only_adds; }
+bool loaded_same(uint64_t hash, const std::string &was, const std::string &is, const std::string &mod) // a pack of texts comes from many mods, and some of its texts can be there before their mod is on
+{
+    if (was == is) return true; if (was.empty() || was[0] == '!') return false;
+    std::lock_guard<std::mutex> lk(s_text_mtx); auto t = s_text_from.find(hash); if (t == s_text_from.end()) return false;
+    const auto f = t->second.find(mod); const bool there = f != t->second.end(); return ("|" + is + "|").find("|" + mod + "|") != std::string::npos ? there : !there || f->second; // off: texts that it only added do no harm
+}
+bool mods_texts_there(const Mod &m) { std::lock_guard<std::mutex> lk(s_text_mtx); for (auto &f : m.files) if (is_text(f)) { auto t = s_text_from.find(f.hash); if (t != s_text_from.end() && !t->second.count(m.id)) return false; } return true; }
 static void build_index() // g_mods_mtx held
 {
     auto x = std::make_shared<Index>(); auto l = mods_order(); bool ih = false; for (auto &m : l) ih |= m->is_ih && m->enabled && !m->broken;
@@ -239,6 +253,11 @@ static void build_index() // g_mods_mtx held
             if (ih && !m->extras.empty() && (m->files[k].rel == TPP || m->files[k].rel == TPPMAIN)) continue; // Infinite Heaven runs what this mod adds
             auto r = x->first.emplace(m->files[k].hash, -1); x->refs.push_back({ m.get(), k, r.first->second }); r.first->second = (int)x->refs.size() - 1;
         }
+    }
+    if (ih) for (auto &m : l) if (!m->enabled && !m->broken && !m->sep && has_side_ops(*m)) for (int k = 0; k < (int)m->files.size(); k++) if (is_text(m->files[k])) x->texts[m->files[k].hash].push_back({ m, k });
+    for (auto &s : s_hold) { // only what nobody else has
+        bool any = false; for (int k = 0; k < (int)s.first->files.size(); k++) if (const uint64_t h = s.first->files[k].hash; s.second.count(h) && x->first.emplace(h, (int)x->refs.size()).second) { x->refs.push_back({ s.first.get(), k, -1 }); any = true; }
+        if (any) x->keep.push_back(s.first);
     }
     { std::lock_guard<std::mutex> lk(s_idx_mtx); s_idx = x; }
     InterlockedIncrement(&g_index_gen);

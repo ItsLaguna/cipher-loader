@@ -473,7 +473,7 @@ static void count_files(const Index &x) // g_mods_mtx held. Counted about once a
             if (!live.empty() && live.count(f.hash & ((1ull << 50) - 1))) { c.applying++; continue; }
             if (pack && packs.count(f.hash)) { c.applying++; continue; }
             if (!loaded_get(f.hash, was)) continue;
-            is = x.source(f.hash); if (was == is) { if (m->enabled && (pack || is == m->id)) c.loaded++; continue; }
+            is = x.source(f.hash); if (loaded_same(f.hash, was, is, m->id)) { if (m->enabled && (pack || is == m->id)) c.loaded++; continue; }
             if (again && f.hash == again) { if (is == m->id || was == m->id) c.soon++; continue; }
             if (was[0] == '!') { if (m->enabled && was == "!" + is) c.failed++; else if (m->enabled) (read_once(f.rel) ? c.waiting : c.later)++; continue; }
             if (("|" + was + "|" + is + "|").find("|" + m->id + "|") != std::string::npos) (read_once(f.rel) ? c.waiting : c.later)++;
@@ -728,7 +728,8 @@ static void draw_list()
             if (c.lost) { snprintf(b, sizeof b, "(%d overridden)", c.lost); tag(C_WARN, b, "Another mod changes these files too, and wins.\nSelect this mod to see which ones."); }
             if (c.applying) tag(C_INFO, "(applying...)", "These files are being swapped right now. If it takes long,\ngo back to the game: it may be waiting for you to leave a menu.");
             if (gd->through.count(m.id)) tag(C_OK, "(through Infinite Heaven)", "This mod and Infinite Heaven both replace the game's Tpp.lua and TppMain.lua.\nInfinite Heaven keeps its own, and runs the script that this mod adds.");
-            if (c.soon) tag(C_INFO, "(applying...)", "Infinite Heaven takes this over within a few seconds, without a restart.\nAt the title screen or while loading, it waits until you are playing.");
+            if (gd->acc.count(m.id) && c.soon) tag(C_INFO, "(changes in the ACC)", "Side ops are added and taken out while you are in the Aerial Command Center, with the iDroid closed.\nUntil then they stay as they are.");
+            else if (c.soon) tag(C_INFO, "(applying...)", "Infinite Heaven takes this over within a few seconds, without a restart.\nAt the title screen or while loading, it waits until you are playing.");
             if (c.waiting) tag(C_WARN, "(restart to apply)", "The game reads some of these files only when it starts, so it still\nhas the previous version of them.");
             else if (c.later) tag(C_INFO, "(next area)", "These files change the next time the game loads them: when you go\nto another area or back to the ACC. No restart needed.");
             if (c.dll_bad) tag(C_BAD, "(not running)", c.dll.c_str());
@@ -828,7 +829,7 @@ static void draw_details()
         if (!m.enabled) ImGui::TextDisabled("[off]");
         else if (r >= 0 && !pack && x->refs[r].mod != &m) { ImGui::TextColored(C_WARN, "[overridden]"); tip(("Uses " + x->refs[r].mod->name).c_str()); }
         else if (!seen) { ImGui::TextDisabled("[not needed yet]"); tip("The game has not asked for this file so far. It gets the mod's one when it does,\nfor example when you reach the place where it is used."); }
-        else if (was == x->source(f.hash)) ImGui::TextColored(C_OK, "[loaded]");
+        else if (loaded_same(f.hash, was, x->source(f.hash), m.id)) ImGui::TextColored(C_OK, "[loaded]");
         else if (was == "!" + x->source(f.hash)) ImGui::TextColored(C_BAD, "[failed]");
         else if (f.hash == gd->live_file) { ImGui::TextColored(C_INFO, "[applying...]"); tip("Infinite Heaven takes this over within a few seconds, without a restart.\nAt the title screen or while loading, it waits until you are playing."); }
         else if (!read_once(f.rel)) { ImGui::TextColored(C_INFO, "[next area]"); tip("The game reads this again when you go to another area or back to the ACC."); }
@@ -1030,6 +1031,38 @@ static void ih_search(const IhState &st, const std::string &words, float col)
     }
     if (!n) ImGui::TextDisabled("Nothing found."); else if (n >= 150) note("Only the first ones are shown.");
 }
+static void draw_side_ops() // completed side ops, to do them again as new. Cipher's own, but it goes through its add-on for Infinite Heaven
+{
+    if (!gamedir_bridge()) { note("Resets completed side ops. This needs Infinite Heaven to be on, because Cipher gets to them through it."); return; }
+    s_ih_open.clear(); auto now = ih_state(); const IhState &st = *now; if (!st.all) { note(st.why == "online" ? "Not available online." : st.top.empty() && (st.why == "wait" || st.why == "quiet") ? "Your completed side ops show up here when you are in the game." : "Looking for your completed side ops..."); ih_look(s_ih_open); return; }
+    static std::string all; s_ih_open.push_back("@ops"); const bool can = st.ops_now == 'y'; const float gap = 14 * s_scale;
+    ih_look(s_ih_open); if (!st.ops_now) { ImGui::TextDisabled("Looking for your completed side ops..."); return; }
+    note("Reset a side op to do it again as if you had never completed it. The game keeps what you got for it."); ImGui::Spacing();
+    if (!can) { ImGui::TextColored(C_INFO, st.ops_now == 'i' ? "Close the iDroid first." : "Go to the Aerial Command Center to reset them."); ImGui::Spacing(); }
+    for (int mod = 1; mod >= 0; mod--) {
+        int n = 0; for (auto &o : st.ops) n += o.mod == (mod != 0); if (!n) continue;
+        const char *T = mod ? "From mods" : "The game's own"; ImGui::PushID(mod); if (!node("###group", ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_SpanAvailWidth, "%s (%d)", T, n)) { ImGui::PopID(); continue; }
+        ImGui::Spacing(); ImGui::BeginDisabled(!can); if (ImGui::Button("Reset all of these")) all = mod ? "m" : "g"; ImGui::EndDisabled(); ImGui::Spacing();
+        if (ImGui::BeginTable("ops", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+            ImGui::TableSetupColumn("n"); ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch); ImGui::TableSetupColumn("place"); ImGui::TableSetupColumn("b");
+            for (auto &o : st.ops) if (o.mod == (mod != 0)) {
+                ImGui::PushID(o.id.c_str()); ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%d", o.number); ImGui::SameLine(0, gap); ImGui::Dummy(ImVec2(0, 0));
+                ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(o.name.c_str()); tip(o.id.c_str());
+                ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", o.place == 10 ? "Afghanistan" : o.place == 20 ? "Africa" : o.place == 50 ? "Mother Base" : ""); ImGui::SameLine(0, gap); ImGui::Dummy(ImVec2(0, 0));
+                ImGui::TableNextColumn(); ImGui::BeginDisabled(!can); if (ImGui::Button("Reset")) ih_do("forget", o.id); ImGui::EndDisabled(); ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Spacing(); ImGui::TreePop(); ImGui::PopID();
+    }
+    if (st.ops.empty()) ImGui::TextDisabled("None yet.");
+    ImGui::Spacing(); note("The game's one-time side ops are not here, because its story depends on them. A change is saved the next time the game saves.");
+    if (!all.empty()) {
+        const char *T = "Reset side ops?###opsreset"; if (!ImGui::IsPopupOpen(T)) ImGui::OpenPopup(T); int n = 0; for (auto &o : st.ops) n += o.mod == (all == "m");
+        if (confirm(T, std::to_string(n) + (all == "m" ? " completed side ops from mods" : " completed side ops of the game") + " count as not completed again.", "This can't be undone.", "Reset")) for (auto &o : st.ops) if (o.mod == (all == "m")) ih_do("forget", o.id);
+        if (!ImGui::IsPopupOpen(T)) all.clear();
+    }
+}
 static void draw_ih()
 {
     static char words[100]; auto st = ih_state(); s_ih_open.clear();
@@ -1219,7 +1252,7 @@ static void draw_tweaks()
 {
     bool save = false; ImGui::BeginChild("tweaks", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
     if (section("Look")) {
-        note("Shows another outfit on your character. The one you selected in the game stays selected, with its stats. Mods for the outfit you pick here show up too."); ImGui::Spacing(); ImGui::Spacing();
+        note(g_set.look_fx && g_effect_ok ? "Shows another outfit on your character. The one you selected in the game stays selected, but the effects are those of the outfit you pick here. Mods for it show up too." : "Shows another outfit on your character. The one you selected in the game stays selected, with its effects. Mods for the outfit you pick here show up too."); ImGui::Spacing(); ImGui::Spacing();
         static const char *const WHO[] = { "Snake", "Male soldiers", "Female soldiers", "Quiet" }; int me = look_who(); WorldState w = world_state();
         static const struct { int id, type; const char *name; } PLAY[] = { { 0, -1, "The one you selected" }, { 4, 0, "Snake" }, { 1, 3, "Your avatar" }, { 2, 5, "Ocelot" }, { 3, 6, "Quiet" } }; const int who = std::max(0, g_set.avatar); int at = 0; for (int i = 0; i < 5; i++) if (PLAY[i].id == who) at = i;
         ImGui::BeginDisabled(!g_world_ok || !g_player_ok); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Play as"); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(290 * s_scale);
@@ -1269,7 +1302,7 @@ static void draw_tweaks()
         else if (me >= 0 && me < 3 && look_armless(g_set.look[me])) note("This look has its own left arm, so the bionic arm's gadgets are off while you wear it.");
         else note("With your own avatar, a look that has its own head can take a moment longer after loading: the game prepares your face first.");
     }
-    draw_gestures(save); draw_radio(save); draw_world(save); ImGui::EndChild(); if (save) settings_save();
+    draw_gestures(save); draw_radio(save); draw_world(save); if (section("Completed side ops")) draw_side_ops(); ImGui::EndChild(); if (save) settings_save();
 }
 static void draw_settings()
 {

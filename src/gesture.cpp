@@ -56,6 +56,24 @@ static uint8_t *dat_read(const Dat &d, uint64_t entry, uint32_t most, uint64_t *
     return nullptr;
 }
 
+int game_archives(std::map<uint64_t, bool> &want)
+{
+    std::vector<std::wstring> dirs = { g_home.substr(0, g_home.find_last_of(L'\\')) + L"\\master\\" }; int count = 0;
+    for (size_t i = 0; i < dirs.size() && i < 64; i++) {
+        WIN32_FIND_DATAW fd; HANDLE f = FindFirstFileW((dirs[i] + L"*").c_str(), &fd); if (f == INVALID_HANDLE_VALUE) return -1;
+        bool ok = true; do {
+            const std::wstring n = fd.cFileName; if (n[0] == L'.') continue;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { dirs.push_back(dirs[i] + n + L"\\"); continue; }
+            if (n.size() < 5 || _wcsicmp(n.c_str() + n.size() - 4, L".dat") || !_wcsnicmp(n.c_str(), L"texture", 7)) continue;
+            Dat d; if (!dat_open(d, dirs[i] + n)) { char m[4] = {}; if (d.h != INVALID_HANDLE_VALUE && read_at(d.h, 0, m, 4) && memcmp(m, "SQAR", 4)) continue; /* a movie: some of those are called .dat too */ put("! %s could not be read", narrow(n).c_str()); ok = false; break; }
+            count++; std::unordered_map<uint64_t, bool *> parts; for (auto &w : want) parts[w.first >> 32 | (w.first & 0xff) << 32] = &w.second; // the list has this much of a hash
+            for (uint64_t e : d.list) { auto p = parts.find(e & 0xffffffffffull); if (p != parts.end()) *p->second = true; }
+        } while (FindNextFileW(f, &fd));
+        FindClose(f); if (!ok) return -1;
+    }
+    return count;
+}
+
 static uint8_t *mgo_find(uint64_t hash, size_t *size, bool pictures)
 {
     const std::wstring dir = g_home.substr(0, g_home.find_last_of(L'\\')) + L"\\mgo\\"; uint8_t *r = nullptr; WIN32_FIND_DATAW fd; HANDLE f = FindFirstFileW((dir + L"*.dat").c_str(), &fd); if (f == INVALID_HANDLE_VALUE) return nullptr;

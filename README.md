@@ -23,7 +23,7 @@ I've also tried to keep it as compatible as possible with what already existed, 
 - **No installing:** `.mgsv` files are read in place. Adding or removing a mod is copying or deleting one file.
 - **In-game window** (F9, or Back + Start on a controller): turn mods on and off, order them, rename them, delete them, and group them in folders and separators. Several can be selected and moved at once.
 - **Changes apply while you play:** textures change on the spot, and your character's model is loaded again when a mod for it changes. Most other files change when you go to another area.
-- **Scripts without a restart:** with Infinite Heaven installed, its add-ons, Zeta mods, camera mods and staff mods can be turned on and off while you play. See [Scripts through Infinite Heaven](docs/cipher.md#scripts-through-infinite-heaven).
+- **Scripts without a restart:** with Infinite Heaven installed, its add-ons, Zeta mods, side ops, camera mods and staff mods can be turned on and off while you play. See [Scripts through Infinite Heaven](docs/cipher.md#scripts-through-infinite-heaven).
 - **Infinite Heaven's options in Cipher's window:** search, sliders, lists and tick boxes, with help on every option. Works with a controller too.
 - **Looks:** wear one outfit and show another, with the effects of the one you see or just for show. Skull Face and the hospital patient are in there too.
 - **Field of view, camera distance, time, weather and hidden weapons** in the Tweaks tab, without needing Infinite Heaven.
@@ -70,7 +70,6 @@ Turn every mod off, start the game once so Cipher takes out what it had put in t
 ## Good to know
 
 - A few things still need a restart: DLLs such as IHHook, Infinite Heaven add-ons with their own menu, the parts of Zeta mods that Zeta only reads at the start, and scripts when Infinite Heaven isn't on. Cipher marks those mods **(restart to apply)**.
-- Before removing a mod that adds side ops, read [this](docs/cipher.md#troubleshooting): Infinite Heaven can keep offering them, and the game then hangs on the way to the Aerial Command Center.
 - Cipher is made for playing offline. Turn your mods off before FOB missions. It doesn't run in METAL GEAR ONLINE.
 - If something goes wrong, `cipher/cipher.log` says what happened.
 

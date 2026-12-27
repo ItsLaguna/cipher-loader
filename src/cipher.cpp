@@ -118,7 +118,14 @@ static bool merge(Request *q, int32_t *res, uint64_t h, const Index &x, int firs
         if (!d || !fpk_check(d, s)) { feed("! %s in %s is damaged, skipped", rel.c_str(), m.name.c_str()); free(d); continue; }
         mod.push_back({ d, s }); if (rel.find("/pack/player/parts/") != std::string::npos) { put("    in %s:", m.name.c_str()); fpk_list({ d, s }, put_name, nullptr); } names = m.name + (names.empty() ? "" : ", " + names);
     }
+    const bool text = !rel.compare(0, 24, "Assets/tpp/pack/ui/lang/"); if (text) { mods_texts_note(h, ""); for (int i : ids) { // which of them only add texts?
+        size_t s = 0, n = 0; int r = 1, a = 0; uint8_t *d = have ? mods_read(*x.refs[i].mod, x.file(i), &s) : nullptr, *t = nullptr; Blob one = { d, s }; if (d && fpk_check(d, s)) t = fpk_merge(base, &one, 1, mods_is_pack(h) == 2, &n, &r, &a); mods_texts_note(h, x.refs[i].mod->id, t && !r); free(t); free(d); } }
+    if (auto t = x.texts.find(h); t != x.texts.end() && have) for (auto &e : t->second) { // only texts that nobody has yet, at the bottom
+        size_t s = 0, n = 0; int r = 0, a = 0; Blob one = { mods_read(*e.first, e.first->files[e.second], &s), 0 }; one.size = s; uint8_t *try_it = one.data && fpk_check(one.data, s) ? fpk_merge(base, &one, 1, mods_is_pack(h) == 2, &n, &r, &a) : nullptr; free(try_it);
+        if (try_it && !r && a) { mod.insert(mod.begin(), one); mods_texts_note(h, e.first->id, true); put("    with the names of the side ops in %s, which is off", e.first->name.c_str()); } else free((void *)one.data);
+    }
     if (!mod.empty() && (b = fpk_merge(base, mod.data(), (int)mod.size(), mods_is_pack(h) == 2, &size, &rep, &add))) {
+        if (text) game_texts(b, size);
         if (size_t n = size; uint8_t *more = gesture_more(h, b, &n)) { free(b); b = more; size = n; }
         if (Stream *s = new_stream(b, size)) {
             if (have) s_release(q->stream);

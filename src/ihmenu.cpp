@@ -27,11 +27,13 @@ static bool answer(const std::string &t, unsigned asked, bool tree) // true: it 
 {
     auto lines = split(t, '\n'); size_t sp = lines[0].find(' '); if (sp == std::string::npos || strtoul(lines[0].c_str(), nullptr, 10) != asked) return false;
     std::string top = lines[0].substr(sp + 1); std::lock_guard<std::mutex> lk(s_mtx); auto st = std::make_shared<IhState>(*s_state); st->error.clear();
-    if (top[0] == '-') { st->why = top.substr(1); st->top.clear(); st->menus.clear(); st->all = false; } else { st->why.clear(); if (st->top != top) { st->top = top; st->menus.clear(); st->all = false; } if (tree) st->all = true; } // on a mission there are other menus
+    if (top[0] == '-') { st->why = top.substr(1); st->top.clear(); st->menus.clear(); st->all = false; } else { st->why.clear(); if (st->top != top) { st->top = top; st->menus.clear(); st->all = false; st->ops.clear(); st->ops_now = 0; } if (tree) st->all = true; } // on a mission there are other menus
     IhMenu *m = nullptr;
     for (auto &l : lines) {
         if (l.size() < 3 || l[1] != '\t' || !st->all) continue; auto f = split(l, '\t');
-        if (f[0] == "m" && f.size() >= 4) { m = &st->menus[f[1]]; *m = IhMenu(); m->ref = f[1]; m->name = plain(f[2]); m->help = plain(f[3]); }
+        if (f[0] == "Q") { st->ops.clear(); st->ops_now = f[1].empty() ? 'n' : f[1][0]; }
+        else if (f[0] == "q" && f.size() >= 6) { SideOp s; s.id = f[1]; s.number = atoi(f[2].c_str()); s.name = game_text((uint32_t)(int64_t)number(f[3])); if (s.name.empty()) s.name = s.id; s.place = atoi(f[4].c_str()); s.mod = f[5] == "m"; st->ops.push_back(s); }
+        else if (f[0] == "m" && f.size() >= 4) { m = &st->menus[f[1]]; *m = IhMenu(); m->ref = f[1]; m->name = plain(f[2]); m->help = plain(f[3]); }
         else if (f[0] == "o" && f.size() >= 13 && m && !f[2].empty()) {
             IhOption o; o.ref = f[1]; o.kind = f[2][0]; o.v = number(f[3]); o.min = number(f[4]); o.max = number(f[5]); o.step = number(f[6]); if (!(o.step > 0)) o.step = 1; o.def = number(f[7]); o.flags = f[8];
             if (!f[9].empty()) for (auto &n : split(f[9], '\x1f')) o.names.push_back(plain(n));

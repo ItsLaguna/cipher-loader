@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.21.0
+
+- **New:** mods with **side ops** no longer need a restart (with Infinite Heaven). Turn one on or off, and its side ops are added or taken out while you are in the Aerial Command Center. If you do it during a mission, it happens when you get back there.
+- **New:** reset completed side ops, to do them again as if you never had (Tweaks, **Completed side ops**). One by one or all at once, for those of mods and the game's own that can be repeated. Needs Infinite Heaven to be on.
+- **New:** Cipher remembers which side ops you completed while their mod is off. Infinite Heaven forgets them after a restart without the mod.
+- **Fixed:** with Infinite Heaven, side ops left behind by a mod you no longer have could make the game hang on the way to the Aerial Command Center. Cipher now finds them when the game starts and moves them to `cipher/leftover`. They come back by themselves if you add the mod again.
+- **Fixed:** the same could happen after turning off a mod with side ops while playing.
+- **Fixed:** the text under Look (Tweaks) said the outfit you selected keeps its effects, also when it doesn't.
+
 ## 0.20.0
 
 - **New:** the **preset texts of Metal Gear Online** (Tweaks, Radio). They are off until you turn them on. With the radio lines open, press **X** for its own screen: categories on the left, texts on the right, and your messages below. What you send is also shown at the top right for a few seconds, as "Name: text", with Metal Gear Online's sound for it. Read from your own copy of Metal Gear Online, in the language of your game.
