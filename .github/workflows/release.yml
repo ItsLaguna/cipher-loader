@@ -13,6 +13,9 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      v: ${{ steps.ver.outputs.v }}
+      skip: ${{ steps.ver.outputs.skip }}
     steps:
       - uses: actions/checkout@v4
 
@@ -56,3 +59,52 @@ jobs:
         run: |
           gh release create "v${{ steps.ver.outputs.v }}" dist/* --target "$GITHUB_SHA" \
             --title "Cipher ${{ steps.ver.outputs.v }}" --notes-file notes.md
+
+  nexus:
+    needs: release
+    if: needs.release.outputs.skip != '1'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      V: ${{ needs.release.outputs.v }}
+      HAS_KEY: ${{ secrets.NEXUS_API_KEY != '' }}
+    steps:
+      - name: Check the key
+        if: env.HAS_KEY != 'true'
+        run: echo "::warning::The secret NEXUS_API_KEY is not set, so this version was not sent to Nexus Mods"
+
+      - uses: actions/checkout@v4
+        if: env.HAS_KEY == 'true'
+
+      - name: Zip the released DLL
+        id: zip
+        if: env.HAS_KEY == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir nexus
+          gh release download "v$V" --dir nexus
+          (cd nexus && sha256sum -c SHA256SUMS.txt && zip -9 "Cipher-$V.zip" msacm32.dll)
+          # this version's part of CHANGELOG.md as plain text, one change per line
+          awk -v v="## $V" '$0 == v { on = 1; next } /^## / { on = 0 } on && NF' CHANGELOG.md | sed -E 's/^ *- //; s/\*\*//g; s/`//g' > changes.txt
+          cat changes.txt
+          { echo "changes<<END_OF_CHANGES"; cat changes.txt; echo "END_OF_CHANGES"; } >> "$GITHUB_OUTPUT"
+
+      - name: Upload to Nexus Mods
+        if: env.HAS_KEY == 'true'
+        uses: Nexus-Mods/upload-action@98532f7670c27cbecc78fae03fa3e278147827e2 # v1.0.0-beta.11
+        with:
+          api_key: ${{ secrets.NEXUS_API_KEY }}
+          file_id: '8717310'
+          mod_id: '4685809322692'
+          filename: nexus/Cipher-${{ needs.release.outputs.v }}.zip
+          version: ${{ needs.release.outputs.v }}
+          display_name: Cipher
+          description: 'Extract next to mgsvtpp.exe. On Linux, set the launch options to WINEDLLOVERRIDES="msacm32=n,b" %command%'
+          category: main
+          archive_existing_version: true
+          primary_mod_manager_download: true
+          allow_mod_manager_download: false
+          update_mod_version: true
+          changelog: ${{ steps.zip.outputs.changes }}
