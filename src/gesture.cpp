@@ -84,6 +84,7 @@ static uint8_t *mgo_find(uint64_t hash, size_t *size, bool pictures)
     FindClose(f); return r;
 }
 uint8_t *mgo_read(uint64_t hash, size_t *size) { return mgo_find(hash, size, false); }
+uint8_t *mgo_big(uint64_t hash, size_t *size) { return mgo_find(hash, size, true); } // from the archives with textures
 
 // Pictures are in a pack (.pftxs), which has groups of a list and what is in it, each starting with FTEX. Their larger sizes are files of their own
 static bool pack_picture(const uint8_t *d, size_t n, uint64_t want, std::map<uint64_t, std::vector<uint8_t>> &got)

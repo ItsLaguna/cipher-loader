@@ -2,6 +2,9 @@
 // characters. Here they are made into packs like the ones of the player's outfits, out of the game's files, in memory. What the player needs
 // (targets, effects) comes from the pack of Ocelot or Quiet, except how weapons swing on the back: these models have no bones for that. The model with everything that belongs to it comes from theirs.
 #include "common.h"
+#include <math.h>
+#include <array>
+#include <set>
 #include "fpk.h"
 #include "points.h"
 #include <algorithm>
@@ -149,12 +152,13 @@ static bool point_at(Blob f, const char *name, float *to) // one of the points t
     for (uint32_t at = 32; (uint64_t)at + 96 <= f.size; ) { const uint8_t *q = f.data + at; uint32_t s = u32(q + 4), next = u32(q + 32); if ((uint64_t)at + s + strlen(name) < f.size && !strcmp((const char *)q + s, name)) { memcpy(to, q + 48, 12); return true; } if (!next || next > f.size) break; at += next; }
     return false;
 }
-static Bytes with_hat(Blob body, Blob hat, Blob points) // empty if that is not possible
+static std::vector<uint8_t> joined(Blob body, Blob hat, Blob points, const float *at, bool own) // empty if that is not possible. own: it stays where it is and on its own bones, which the body has too
 {
-    const Model a(body), b(hat); float to[3]; if (!a.ok || !b.ok || a.l[17].n / a.l[3].n != b.l[17].n / b.l[3].n || !point_at(points, "CNP_EQHD", to)) return {};
-    uint32_t head = ~0u; for (uint32_t i = 0; i < a.l[0].n; i++) { uint16_t s = u16(a.at(0, i, 48)); if (s < a.l[22].n && (u64(a.at(22, s, 8)) & 0xffffffffffffull) == SKL_HEAD) head = i; }
+    const Model a(body), b(hat); float to[3]; if (!a.ok || !b.ok || (!at && !point_at(points, "CNP_EQHD", to))) return {};
+    if (at) memcpy(to, at, 12); uint32_t head = ~0u; for (uint32_t i = 0; i < a.l[0].n; i++) { uint16_t s = u16(a.at(0, i, 48)); if (s < a.l[22].n && (u64(a.at(22, s, 8)) & 0xffffffffffffull) == SKL_HEAD) head = i; }
     if (head == ~0u) return {};
-    const uint8_t *hb = a.at(0, head, 48); for (int i = 0; i < 3; i++) { float w; memcpy(&w, hb + 32 + i * 4, 4); to[i] += w; } // the bones all point the same way in this pose
+    const uint8_t *hb = a.at(0, head, 48); for (int i = 0; i < 3; i++) { float w; memcpy(&w, hb + 32 + i * 4, 4); to[i] += w; } if (own) to[0] = to[1] = to[2] = 0; // the bones all point the same way in this pose
+    std::vector<uint16_t> bone(b.l[0].n, (uint16_t)head); if (own) for (uint32_t i = 0; i < b.l[0].n; i++) { const uint32_t w = u16(b.at(0, i, 48)); bool there = false; for (uint32_t k = 0; k < a.l[0].n && !there; k++) { const uint32_t v = u16(a.at(0, k, 48)); if (w < b.l[22].n && v < a.l[22].n && !((u64(a.at(22, v, 8)) ^ u64(b.at(22, w, 8))) & 0xffffffffffffull)) bone[i] = (uint16_t)k, there = true; } if (!there) return {}; }
     auto copy = [](const Model &m, int t, uint32_t z) { return Bytes(m.at(t, 0, z), m.at(t, 0, z) + m.l[t].n * z); };
     auto add16 = [](uint8_t *p, uint32_t v) { uint16_t x = (uint16_t)(u16(p) + v); memcpy(p, &x, 2); }; auto add32 = [](uint8_t *p, uint32_t v) { v += u32(p); memcpy(p, &v, 4); };
     std::map<int, Bytes> out; std::map<int, uint32_t> width; const uint32_t names = a.l[22].n;
@@ -171,11 +175,13 @@ static Bytes with_hat(Blob body, Blob hat, Blob points) // empty if that is not 
     std::vector<bool> is_tex(b.l[7].n); for (uint32_t i = 0; i < b.l[4].n; i++) { const uint8_t *q = b.at(4, i, 16); for (int k = 0; k < q[6]; k++) if (u16(q + 8) + k < (int)b.l[7].n) is_tex[u16(q + 8) + k] = true; }
     { uint32_t i = 0; join(7, 4, [&](uint8_t *p) { add16(p, names); add16(p + 2, is_tex[i++] ? a.l[6].n : params); }); }
     join(4, 16, [&](uint8_t *p) { add16(p, names); add16(p + 4, a.l[8].n); add16(p + 8, a.l[7].n); add16(p + 10, a.l[7].n); });
-    join(5, 68, [&](uint8_t *p) { for (int k = 0; k < u16(p + 2) && k < 32; k++) { uint16_t h = (uint16_t)head; memcpy(p + 4 + k * 2, &h, 2); } });
-    join(3, 48, [&](uint8_t *p) { add16(p + 4, a.l[4].n); add16(p + 6, a.l[5].n); add16(p + 8, nm); add32(p + 16, a.bufs[2][1] / 2); add32(p + 24, nr); });
-    join(9, 8, [&](uint8_t *p) { add16(p + 4, a.l[10].n); add16(p + 6, a.l[11].n); }); join(10, 8, [&](uint8_t *p) { add32(p + 4, a.bufs[p[0] & 1][1]); }); join(11, 4, [](uint8_t *) {}); join(17, 8, [](uint8_t *) {});
+    join(5, 68, [&](uint8_t *p) { for (int k = 0; k < u16(p + 2) && k < 32; k++) { const uint16_t i = u16(p + 4 + k * 2), h = i < bone.size() ? bone[i] : (uint16_t)head; memcpy(p + 4 + k * 2, &h, 2); } });
+    // how many levels of detail there are goes for the whole model: the hat repeats its last one, or leaves some out
+    const uint32_t la = a.l[17].n / nm, lb = b.l[17].n / b.l[3].n; uint32_t mesh = 0; Bytes ranges; for (uint32_t m = 0; m < b.l[3].n; m++) for (uint32_t z = 0; z < la; z++) { const uint32_t i = u32(b.at(3, m, 48) + 24) + std::min(z, lb - 1); if (i >= b.l[17].n) return {}; ranges.insert(ranges.end(), b.at(17, i, 8), b.at(17, i, 8) + 8); }
+    join(3, 48, [&](uint8_t *p) { add16(p + 4, a.l[4].n); add16(p + 6, a.l[5].n); add16(p + 8, nm); add32(p + 16, a.bufs[2][1] / 2); uint32_t at = nr + mesh++ * la; memcpy(p + 24, &at, 4); });
+    join(9, 8, [&](uint8_t *p) { add16(p + 4, a.l[10].n); add16(p + 6, a.l[11].n); }); join(10, 8, [&](uint8_t *p) { add32(p + 4, a.bufs[p[0] & 1][1]); }); join(11, 4, [](uint8_t *) {}); { Bytes x = copy(a, 17, 8); x.insert(x.end(), ranges.begin(), ranges.end()); out[17] = x; width[17] = 8; }
     Bytes parts = copy(a, 2, 32), boxes = copy(a, 13, 32); if (parts.empty() || boxes.empty()) return {};
-    { uint8_t o[32]; memcpy(o, &parts[0], 32); uint16_t v[3] = { 0, (uint16_t)b.l[3].n, (uint16_t)nm }; memcpy(o + 4, v, 6); memcpy(o + 16, &nr, 4); parts.insert(parts.end(), o, o + 32); } out[2] = parts; width[2] = 32;
+    { uint8_t o[32]; memcpy(o, &parts[0], 32); uint16_t v[3] = { 0, (uint16_t)b.l[3].n, (uint16_t)nm }; if (own) for (uint32_t g = 0; g < a.l[1].n; g++) { const uint32_t w = u16(a.at(1, g, 8)); if (w < a.l[22].n && (u64(a.at(22, w, 8)) & 0xffffffffffffull) == 0xff131a166b34ull) v[0] = (uint16_t)g; } /* MESH_body */ memcpy(o + 4, v, 6); memcpy(o + 16, &nr, 4); parts.insert(parts.end(), o, o + 32); } out[2] = parts; width[2] = 32;
     for (uint32_t k : { 0u, (uint32_t)u16(hb + 4) }) if (k < a.l[13].n && b.l[13].n) for (int c = 0; c < 3; c++) for (int s = 0; s < 2; s++) { float x, y; memcpy(&x, &boxes[k * 32 + s * 16 + c * 4], 4); memcpy(&y, b.at(13, 0, 32) + s * 16 + c * 4, 4); y += to[c]; x = s ? std::min(x, y) : std::max(x, y); memcpy(&boxes[k * 32 + s * 16 + c * 4], &x, 4); } // how much room it takes
     out[13] = boxes; width[13] = 32;
     Bytes sizes = copy(a, 14, 16); uint32_t total = 0; for (int i = 0; i < 3; i++) { uint32_t z = a.bufs[i][1] + b.bufs[i][1]; memcpy(&sizes[i * 16 + 4], &z, 4); memcpy(&sizes[i * 16 + 8], &total, 4); total += z; } out[14] = sizes; width[14] = 16;
@@ -185,6 +191,48 @@ static Bytes with_hat(Blob body, Blob hat, Blob points) // empty if that is not 
     for (int i = 0; i < 3; i++) { const uint8_t *p = a.d + a.buf_at + a.bufs[i][2]; o.insert(o.end(), p, p + a.bufs[i][1]); o.insert(o.end(), shape[i].begin(), shape[i].end()); }
     return o;
 }
+
+// A shirt is made to be worn alone. Under a vest it comes through in places, more so on her. Nothing is taken out of it, because the holes would show at
+// the arms and the neck as soon as the character moves. The points that come through, or nearly do, move in until they are below the vest.
+struct Mesh { std::vector<std::array<float, 3>> p; std::vector<uint32_t> at; struct Tri { uint32_t a, b, c; }; std::vector<Tri> t; }; // at: where each point is in the file
+static bool mesh_of(Blob f, Mesh *to)
+{
+    const Model m(f); if (!m.ok) return false;
+    for (uint32_t i = 0; i < m.l[3].n; i++) {
+        const uint8_t *q = m.at(3, i, 48), *g = m.at(9, i, 8); const uint32_t count = u16(q + 10), first = (uint32_t)to->p.size(); uint32_t ff = u16(g + 4), fv = u16(g + 6); bool got = false;
+        for (int k = 0; k < g[0]; k++) { if (ff + k >= m.l[10].n) return false; const uint8_t *z = m.at(10, ff + k, 8); if (z[0] > 1 || fv + z[1] > m.l[11].n) return false;
+            for (int j = 0; j < z[1]; j++, fv++) { const uint8_t *v = m.at(11, fv, 4); if (v[0] != 0 || v[1] != 1 || got) continue; if ((uint64_t)u32(z + 4) + (uint64_t)count * z[2] > m.bufs[z[0]][1] || u16(v + 2) + 12u > z[2]) return false;
+                const uint8_t *x = m.d + m.buf_at + m.bufs[z[0]][2] + u32(z + 4) + u16(v + 2); for (uint32_t n = 0; n < count; n++) { std::array<float, 3> a; memcpy(&a, x + n * z[2], 12); to->p.push_back(a); to->at.push_back((uint32_t)(x + n * z[2] - f.data)); } got = true; } }
+        if (!got) return false; const uint32_t lods = m.l[17].n / m.l[3].n, r = u32(q + 24); // the same points for all distances
+        for (uint32_t k = 0; k < lods; k++) { if (r + k >= m.l[17].n) return false; const uint8_t *w = m.at(17, r + k, 8); const uint64_t from = ((uint64_t)u32(q + 16) + u32(w)) * 2; const uint32_t n = u32(w + 4); if (from + n * 2ull > m.bufs[2][1]) return false;
+            const uint32_t at = m.buf_at + m.bufs[2][2] + (uint32_t)from; for (uint32_t j = 0; j + 2 < n; j += 3) { const uint8_t *e = f.data + at + j * 2; if (u16(e) >= (int)count || u16(e + 2) >= (int)count || u16(e + 4) >= (int)count) return false; to->t.push_back({ first + u16(e), first + u16(e + 2), first + u16(e + 4) }); } }
+    }
+    return true;
+}
+typedef std::array<float, 3> P3;
+static P3 operator-(const P3 &a, const P3 &b) { return { a[0] - b[0], a[1] - b[1], a[2] - b[2] }; } static P3 cross(const P3 &a, const P3 &b) { return { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] }; } static float dot(const P3 &a, const P3 &b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+int push_under(Bytes *shirt, const Bytes &vest) // how many points have moved, or -1
+{
+    const float BELOW = .010f; Mesh s, v; if (!mesh_of({ shirt->data(), (uint32_t)shirt->size() }, &s) || !mesh_of({ vest.data(), (uint32_t)vest.size() }, &v)) return -1;
+    std::map<std::array<int, 3>, uint32_t> places; std::vector<uint32_t> of(s.p.size()); std::vector<P3> p, n; std::vector<std::array<uint32_t, 3>> tri; // points at the same place are one, so that seams stay closed
+    for (size_t i = 0; i < s.p.size(); i++) { auto k = places.emplace(std::array<int, 3>{ (int)lroundf(s.p[i][0] * 5000), (int)lroundf(s.p[i][1] * 5000), (int)lroundf(s.p[i][2] * 5000) }, (uint32_t)p.size()); if (k.second) p.push_back(s.p[i]); of[i] = k.first->second; }
+    n.resize(p.size()); { std::set<std::array<uint32_t, 3>> had; for (auto &t : s.t) { std::array<uint32_t, 3> x = { of[t.a], of[t.b], of[t.c] }, y = x; if (x[0] == x[1] || x[1] == x[2] || x[0] == x[2]) continue; std::sort(y.begin(), y.end()); if (had.insert(y).second) tri.push_back(x); } }
+    double way = 0; for (auto &t : tri) { const P3 c = cross(p[t[1]] - p[t[0]], p[t[2]] - p[t[0]]); for (uint32_t i : t) for (int k = 0; k < 3; k++) n[i][k] += c[k]; } for (size_t i = 0; i < p.size(); i++) way += p[i][0] * n[i][0] + p[i][2] * n[i][2]; for (auto &x : n) { const float l = sqrtf(dot(x, x)) * (way < 0 ? -1 : 1); if (l) for (float &y : x) y /= l; } // outwards
+    std::vector<std::array<float, 4>> ball; for (auto &t : v.t) { std::array<float, 4> b = {}; for (int k = 0; k < 3; k++) b[k] = (v.p[t.a][k] + v.p[t.b][k] + v.p[t.c][k]) / 3; for (uint32_t i : { t.a, t.b, t.c }) { const P3 q = v.p[i] - P3{ b[0], b[1], b[2] }; b[3] = std::max(b[3], dot(q, q)); } b[3] = sqrtf(b[3]) + .031f; b[3] *= b[3]; ball.push_back(b); } // around each triangle, to skip those that are far away
+    auto in = [&](const P3 &o, const P3 &d) { // how far it has to go in to be below the vest
+        float need = 0; for (size_t i = 0; i < ball.size(); i++) { const auto &b = ball[i]; const float x = o[0] - b[0], y = o[1] - b[1], zz = o[2] - b[2]; if (x * x + y * y + zz * zz > b[3]) continue; const auto &t = v.t[i]; const P3 &a = v.p[t.a], q = o - a; const P3 e1 = v.p[t.b] - a, e2 = v.p[t.c] - a, h = cross(d, e2); const float det = dot(e1, h); if (fabsf(det) < 1e-12f) continue;
+            const float u = dot(q, h) / det; if (u < 0 || u > 1) continue; const P3 r = cross(q, e1); const float w = dot(d, r) / det; if (w < 0 || u + w > 1) continue; const float at = dot(e2, r) / det; if (at > -.03f && at < BELOW) need = std::max(need, BELOW - at); } return need; };
+    const std::vector<P3> was = p; std::vector<float> gone(p.size()); float pit = 9; for (auto &q : p) if (fabsf(q[0]) > .2f) pit = std::min(pit, q[1]); // the sleeves stay as they are: from the armpit up, only the middle of the chest and back moves
+    auto may = [&](const P3 &q) { const float a = 1 - (q[1] - pit) / .05f, b = (.15f - fabsf(q[0])) / .05f; return std::max(0.f, std::min(1.f, std::max(a, b))); };
+    for (int round = 0; round < 3; round++) { // the middles of the triangles count too
+        std::vector<float> need(p.size()); for (size_t i = 0; i < p.size(); i++) need[i] = in(p[i], n[i]);
+        for (auto &t : tri) for (int k = 0; k < 4; k++) { const uint32_t a = t[k % 3], b = t[(k + 1) % 3], c = t[(k + 2) % 3]; P3 m, d; for (int j = 0; j < 3; j++) { m[j] = k == 3 ? (p[a][j] + p[b][j] + p[c][j]) / 3 : (p[a][j] + p[b][j]) / 2; d[j] = k == 3 ? (n[a][j] + n[b][j] + n[c][j]) / 3 : (n[a][j] + n[b][j]) / 2; } const float l = sqrtf(dot(d, d)); if (l < .1f) continue; for (float &x : d) x /= l; const float x = in(m, d); need[a] = std::max(need[a], x); need[b] = std::max(need[b], x); if (k == 3) need[c] = std::max(need[c], x); }
+        bool any = false; for (size_t i = 0; i < p.size(); i++) if (need[i] > .0005f) { const float x = std::min(need[i], .04f * may(was[i]) - gone[i]); if (x <= 0) continue; gone[i] += x; for (int k = 0; k < 3; k++) p[i][k] = was[i][k] - n[i][k] * gone[i]; any = true; } if (!any) break;
+    }
+    int moved = 0; for (size_t i = 0; i < s.p.size(); i++) if (gone[of[i]] > 0) { P3 to; for (int k = 0; k < 3; k++) to[k] = s.p[i][k] - n[of[i]][k] * gone[of[i]]; memcpy(&(*shirt)[s.at[i]], &to, 12); moved++; }
+    return moved;
+}
+std::vector<uint8_t> with_hat(Blob body, Blob hat, Blob points, const float *at) { return joined(body, hat, points, at, false); }
 
 // ---- what is hidden in first person ----
 // The game hides parts of the player's model by name: MESH_body and MESH_arm behind binoculars, MESH_body and MESH_head with the iDroid,
@@ -299,7 +347,7 @@ static bool make(Made &x) // s_mtx held
         if (!ok) break;
         parts = fox_write(f, bp->second);
         for (auto &i : bf) if (!ends(i.first, stem + ".fmdl") && !ends(i.first, ".fcnp") && !ends(i.first, stem + ".frdv") && (!lip || !ends(i.first, ".ladb"))) of.push_back(i);
-        Blob whole = model->second; Bytes top; if (hat) { auto a = file(sf, "/wsp0_eqhd0_def.fmdl"); if (a) top = with_hat(whole, a->second, cnp->second); if (top.empty()) put("! look: his hat does not fit on the model"); else whole = { top.data(), (uint32_t)top.size() }; }
+        Blob whole = model->second; Bytes top; if (hat) { auto a = file(sf, "/wsp0_eqhd0_def.fmdl"); if (a) top = with_hat(whole, a->second, cnp->second, nullptr); if (top.empty()) put("! look: his hat does not fit on the model"); else whole = { top.data(), (uint32_t)top.size() }; }
         int moved[NP]; Bytes body = sorted(whole, moved); if (!body.empty()) of.push_back({ model->first, { body.data(), body.size() } }); else of.push_back({ model->first, whole }); of.push_back({ x.fcnp.second, { points.data(), points.size() } }); of.push_back(*help); if (lip) of.push_back(*lip); // without one of its own, the mouth moves like the player's
         for (auto &i : bd) { bool gone = ends(i.first, ".parts"); for (auto &s : x.swap) gone |= ends(i.first, std::string("/") + s.first); for (auto &s : x.drop) gone |= ends(i.first, std::string("/") + s); if (!gone) od.push_back(i); }
         for (auto &s : x.swap) if (auto i = file(sd, std::string("/") + s.second)) od.push_back(*i); else ok = false;
@@ -328,4 +376,52 @@ const uint8_t *extra_pack(uint64_t h, size_t *size)
 {
     for (auto &x : s_extra) for (int i = 0; i < 3; i++) if (h && h == x.hash[i]) { std::lock_guard<std::mutex> lk(s_mtx); if (!make(x)) return nullptr; *size = x.pack[i].size(); return x.pack[i].data(); }
     return nullptr;
+}
+
+// ---- the outfits of Metal Gear Online, for the avatar (gear.cpp) ----
+// They are made for the bodies of that game, which have the same bones as the ones here, only fewer: this game's have more for weapons, pouches
+// and the face. So such an outfit gets the bones of the fatigues, in their order, because other files go by that, and its points get the new numbers.
+static Bytes dressed(Blob bones, Blob outfit, Blob head) // head: a woman's, or nothing. The bones of a face are where they are in it. Her arms are 4 cm further in, so the bones go where the outfit has them, and the ones that only this game has move along
+{
+    const bool her = head.size != 0; const Model a(bones), b(outfit), face(head); if (!a.ok || !b.ok || (her && !face.ok)) return {}; std::map<uint64_t, const uint8_t *> hers; if (her) for (uint32_t i = 0; i < face.l[0].n; i++) if (const uint32_t w = u16(face.at(0, i, 48)); w < face.l[22].n) hers[u64(face.at(22, w, 8)) & 0xffffffffffffull] = face.at(0, i, 48);
+    auto copy = [](const Model &m, int t, uint32_t z) { return Bytes(m.at(t, 0, z), m.at(t, 0, z) + m.l[t].n * z); };
+    Bytes names = copy(b, 22, 8), list = copy(a, 0, 48), boxes = copy(a, 13, 32), groups = copy(b, 5, 68); const uint64_t LOW = 0xffffffffffffull;
+    auto name = [&](uint64_t h) { for (uint32_t i = 0; i < names.size() / 8; i++) if (!((u64(&names[i * 8]) ^ h) & LOW)) return i; names.insert(names.end(), (uint8_t *)&h, (uint8_t *)&h + 8); return (uint32_t)names.size() / 8 - 1; };
+    auto put16 = [](uint8_t *p, uint32_t v) { const uint16_t x = (uint16_t)v; memcpy(p, &x, 2); }; std::map<uint64_t, uint32_t> where;
+    for (uint32_t i = 0; i < a.l[0].n; i++) { const uint32_t w = u16(a.at(0, i, 48)); if (w >= a.l[22].n) return {}; const uint64_t h = u64(a.at(22, w, 8)); where[h & LOW] = i; put16(&list[i * 48], name(h)); }
+    std::vector<uint32_t> now(b.l[0].n); std::vector<bool> set(a.l[0].n);
+    for (uint32_t i = 0; i < b.l[0].n; i++) {
+        const uint8_t *q = b.at(0, i, 48); const uint32_t w = u16(q), up = u16(q + 2), box = u16(q + 4); if (w >= b.l[22].n || box >= b.l[13].n) return {}; const uint64_t h = u64(b.at(22, w, 8)) & LOW; const auto f = where.find(h);
+        if (f == where.end()) { if (up != 0xffff && up >= i) return {}; now[i] = (uint32_t)list.size() / 48; where[h] = now[i]; list.insert(list.end(), q, q + 48); uint8_t *n = &list[now[i] * 48]; put16(n + 2, up == 0xffff ? up : now[up]); put16(n + 4, (uint32_t)boxes.size() / 32); boxes.insert(boxes.end(), b.at(13, box, 32), b.at(13, box, 32) + 32); continue; }
+        now[i] = f->second; if (her && now[i] < set.size()) { memcpy(&list[now[i] * 48 + 16], q + 16, 32); set[now[i]] = true; } const uint32_t to = u16(&list[now[i] * 48 + 4]); if (to * 32 + 32u > boxes.size()) return {}; // it takes the room of both
+        for (int s = 0; s < 2; s++) for (int c = 0; c < 3; c++) { float x, y; memcpy(&x, &boxes[to * 32 + s * 16 + c * 4], 4); memcpy(&y, b.at(13, box, 32) + s * 16 + c * 4, 4); x = s ? std::min(x, y) : std::max(x, y); memcpy(&boxes[to * 32 + s * 16 + c * 4], &x, 4); }
+    }
+    if (her) for (uint32_t i = 0; i < set.size(); i++) if (const uint32_t up = u16(&list[i * 48 + 2]); !set[i] && up < i) {
+        if (const auto f = hers.find(u64(a.at(22, u16(a.at(0, i, 48)), 8)) & LOW); f != hers.end()) { for (int c = 0; c < 3; c++) { float x, y; memcpy(&x, f->second + 32 + c * 4, 4); memcpy(&y, &list[up * 48 + 32 + c * 4], 4); memcpy(&list[i * 48 + 32 + c * 4], &x, 4); x -= y; memcpy(&list[i * 48 + 16 + c * 4], &x, 4); } continue; }
+        for (int c = 0; c < 3; c++) { float x, y, z; memcpy(&x, &list[up * 48 + 32 + c * 4], 4); memcpy(&y, a.at(0, up, 48) + 32 + c * 4, 4); memcpy(&z, &list[i * 48 + 32 + c * 4], 4); z += x - y; memcpy(&list[i * 48 + 32 + c * 4], &z, 4); }
+    }
+    if (her && a.l[0].n > 6) { float x; memcpy(&x, &list[6 * 48 + 16], 4); if (fabsf(x - .12f) < 1e-5f) memcpy(&list[6 * 48 + 16], &HER_ARM, 4); }
+    if (list.size() / 48 > 255) return {}; for (uint32_t g = 0; g < b.l[5].n; g++) for (int k = 0, n = u16(&groups[g * 68 + 2]); k < n && k < 32; k++) { uint8_t *p = &groups[g * 68 + 4 + k * 2]; if (u16(p) >= now.size()) return {}; put16(p, now[u16(p)]); }
+    Bytes o(b.d, b.d + b.shapes); const std::pair<int, std::pair<const Bytes *, uint32_t>> out[] = { { 0, { &list, 48 } }, { 5, { &groups, 68 } }, { 13, { &boxes, 32 } }, { 22, { &names, 8 } } };
+    for (auto &t : out) { uint32_t e = 0; for (uint32_t i = 0; i < b.n; i++) if (o[b.desc + i * 8] == t.first) e = b.desc + i * 8; const uint32_t c = (uint32_t)t.second.first->size() / t.second.second, at = (uint32_t)o.size() - b.base; o[e + 1] = (uint8_t)(c >> 16); put16(&o[e + 2], c); memcpy(&o[e + 4], &at, 4); o.insert(o.end(), t.second.first->begin(), t.second.first->end()); o.resize((o.size() + 15) & ~(size_t)15); }
+    const uint32_t shapes = (uint32_t)o.size(), len = shapes - b.base; memcpy(&o[44], &len, 4); memcpy(&o[48], &shapes, 4); o.insert(o.end(), b.d + b.shapes, b.d + b.size); return o;
+}
+Str fox_name(const Bytes &setup, const char *end) { const Fox s = fox_read({ setup.data(), (uint32_t)setup.size() }); return find_str(s, end); } // a name that is in a setup file, and its hash
+#define BODY "/Assets/tpp/parts/chara/cg/cg_mgobody_v00.parts"
+uint64_t body_file(int what) { return s_hash ? s_hash(what == 3 ? BODY : (std::string("/Assets/tpp/pack/player/parts/plparts_cg_mgobody") + (what == 0 ? ".fpk" : what == 1 ? ".fpkd" : ".pftxs")).c_str()) : 0; }
+const char *body_pack(const Bytes &model, const Bytes &over, const Bytes &sim, const Bytes &pics, Bytes *to, const Str *lips, const Bytes *lip_data, const Bytes *head) // the pack of the fatigues with another body in it. over: a part of it that is a model of its own. null, or what went wrong
+{
+    static const Str MODEL = { 0x95ad72ce5491, "/Assets/tpp/chara/cg/cg_mgobody_def.fmdl" }, PARTS = { 0x6dc7be7399d9, BODY };
+    const uint64_t low = (1ull << 51) - 1; uint8_t *d[3]; size_t n[3] = {}; for (int i = 0; i < 3; i++) d[i] = game_read((PACK_FATIGUES & low) | (body_file(i) & ~low), &n[i]); struct Free { uint8_t **d; ~Free() { for (int i = 0; i < 3; i++) free(d[i]); } } hold = { d }; Files f, g, of, od;
+    for (int i = 0; i < 2; i++) if (!d[i] || !fpk_check(d[i], n[i]) || !fpk_list({ d[i], (uint32_t)n[i] }, collect, i ? &g : &f)) return "the fatigues could not be read";
+    if (!textures(d[2], n[2])) return "the textures of the fatigues could not be read"; auto was = file(f, "/sna0_main0_def.fmdl"), setup = file(g, ".parts"); if (!was || !setup) return "the fatigues are other ones"; // a mod can have changed them
+    Bytes body = dressed(was->second, { model.data(), (uint32_t)model.size() }, head ? Blob{ head->data(), (uint32_t)head->size() } : Blob{}); if (body.empty()) return "its bones don't fit"; if (!over.empty()) { static const float HERE[3] = {}; Bytes both = joined({ body.data(), (uint32_t)body.size() }, { over.data(), (uint32_t)over.size() }, {}, HERE, true); if (both.empty()) return "the shirt doesn't fit it"; body.swap(both); } Fox x = fox_read(setup->second); if (!x.ok) return "the setup of the fatigues could not be read";
+    if (!swap_str(x, "/sna0_main0_def.fmdl", MODEL) || !swap_str(x, setup->first.substr(setup->first.rfind('/')), PARTS)) return "the setup of the fatigues is another one"; if (!swap_str(x, "Knock", { 0xbb7095d4e8d, "Xnock" })) put("! gear: the sparks of knocking stay"); if (!swap_str(x, "EmblemFlare", { 0xad0eb45b9883, "XmblemFlare" })) put("! gear: the glow of the emblem stays"); /* the effects on the player go by such names. There is no metal arm in it, and no emblem of the Diamond Dogs that glows on the left one */ Str SIM = { 0, "" }; if (!sim.empty()) { const Fox s = fox_read({ sim.data(), (uint32_t)sim.size() }); SIM = find_str(s, ".sim"); } // it looks for what is in it by its own name, so it keeps that
+    const bool swings = !sim.empty() && SIM.first && swap_str(x, "/sna0_main0_body.sim", SIM); const bool talks = lips && lips->first && lip_data && !lip_data->empty() && swap_str(x, "/sna0.ladb", *lips); const Bytes parts = fox_write(x, setup->second);
+    std::vector<uint64_t> want = wanted({ over.data(), (uint32_t)over.size() }); for (auto &i : f) if (!ends(i.first, "/sna0_main0_def.fmdl") && !(talks && ends(i.first, "/sna0.ladb"))) { of.push_back(i); if (ends(i.first, ".fmdl")) for (uint64_t t : wanted(i.second)) want.push_back(t); } of.push_back({ MODEL.second, { body.data(), (uint32_t)body.size() } }); if (talks) of.push_back({ lips->second, { lip_data->data(), (uint32_t)lip_data->size() } });
+    for (auto &i : g) if (!ends(i.first, ".parts") && !(swings && ends(i.first, "/sna0_main0_body.sim"))) od.push_back(i); od.push_back({ PARTS.second, { parts.data(), (uint32_t)parts.size() } }); if (swings) od.push_back({ SIM.second, { sim.data(), (uint32_t)sim.size() } });
+    std::stable_sort(of.begin(), of.end(), [](auto &a, auto &b) { return fpk_rank(a.first.c_str(), 0) < fpk_rank(b.first.c_str(), 0); }); std::stable_sort(od.begin(), od.end(), [](auto &a, auto &b) { return fpk_rank(a.first.c_str(), 1) < fpk_rank(b.first.c_str(), 1); });
+    Bytes t(d[2], d[2] + 32); uint32_t c = 0; std::set<uint64_t> there; auto take = [&](const uint8_t *p, size_t size, size_t at, bool all) { while (at + 20 <= size && !memcmp(p + at, "FTEX", 4)) { const uint32_t z = u32(p + at + 4); if (z < 20 || at + z > size) break; if ((all || std::find(want.begin(), want.end(), u64(p + at + 8)) != want.end()) && there.insert(u64(p + at + 8)).second) { t.insert(t.end(), p + at, p + at + z); c++; } at += z; } };
+    take(d[2], n[2], 32, false); take(pics.data(), pics.size(), 0, true); const uint32_t z = (uint32_t)t.size() - 16; memcpy(&t[20], &z, 4); memcpy(&t[24], &c, 4);
+    to[0] = pack_of(of, false); to[1] = pack_of(od, true); to[2] = std::move(t); return to[0].empty() || to[1].empty() ? "the pack could not be put together" : nullptr;
 }

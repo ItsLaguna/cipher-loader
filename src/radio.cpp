@@ -44,6 +44,7 @@ static bool sent_read(Sent &s, const Bytes &how, const Bytes &what)
     for (uint32_t i = 0; i + 12 <= n; i += 12) if (u32(d + i) == wave) { const uint32_t from = u32(d + i + 4), z = u32(d + i + 8); if (from > nd || z > nd - from || z < 32 || z > 1u << 20 || memcmp(data + from, "RIFF", 4)) return false; s.wave.assign(data + from, data + from + z); return true; }
     return false;
 }
+static std::map<std::string, Bytes> s_lips; // for each event: what the mouth does. Made once
 static Bytes make(const Bytes &in, std::string *why, const Sent *sent)
 {
     static const char *const WHO[RADIO_VOICES] = { "DDMSoldierA", "DDMSoldierB", "DDMSoldierC", "DDMSoldierD", "DDFSoldierA", "DDFSoldierB", "DDFSoldierC", "DDFSoldierD", "SNAK", "OCELOT" };
@@ -99,11 +100,13 @@ static Bytes make(const Bytes &in, std::string *why, const Sent *sent)
     const uint8_t *st = part[2]; const uint32_t ns = u32(st + 4) & 0xffff; if (memcmp(st, "STPL", 4) || 8 + ns * 12 > len[2]) return bad("no recordings");
     std::vector<uint32_t> pick; for (uint32_t i = 0; i < ns; i++) if (files.count(u32(st + 8 + i * 12))) pick.push_back(i);
     if (pick.size() != files.size()) return bad("a recording is missing");
-    Bytes stp; stp.insert(stp.end(), st, st + 8); const uint16_t np = (uint16_t)pick.size(); memcpy(&stp[4], &np, 2); stp.resize((8 + pick.size() * 12 + 15) & ~(size_t)15);
+    std::map<uint32_t, Bytes> lips_of; Bytes stp; stp.insert(stp.end(), st, st + 8); const uint16_t np = (uint16_t)pick.size(); memcpy(&stp[4], &np, 2); stp.resize((8 + pick.size() * 12 + 15) & ~(size_t)15);
     for (size_t k = 0; k < pick.size(); k++) {
         const uint8_t *e = st + 8 + pick[k] * 12; const uint32_t snd = u32(e + 4), lips = u32(e + 8); if (lips > snd || snd + 8 > len[2] || memcmp(st + snd, "RIFF", 4)) return bad("a recording is broken"); const uint32_t s = u32(st + snd + 4) + 8; if (s > len[2] - snd) return bad("a recording is cut off");
+        if (snd - lips > 8) lips_of[u32(e)] = Bytes(st + lips + 8, st + snd);
         const uint32_t to[3] = { u32(e), (uint32_t)stp.size() + snd - lips, (uint32_t)stp.size() }; memcpy(&stp[8 + k * 12], to, 12); stp.insert(stp.end(), st + lips, st + snd + s); stp.resize((stp.size() + 15) & ~(size_t)15);
     }
+    s_lips.clear(); for (int v = 0; v < RADIO_VOICES; v++) for (int l = 0; l < 2; l++) for (int i = 0; i < 32; i++) { const Sound &it = all[at[line[v][l][i]]]; if (it.type == 2) if (const auto f = lips_of.find(u32(it.d + 12)); f != lips_of.end()) s_lips[event(v, i, l)] = f->second; }
     Bytes r(48); memcpy(&r[0], d, 48); const Bytes sab(part[1], part[1] + len[1]); int i = 0;
     const Bytes *const three[3] = { &bnk, &sab, &stp }; for (const Bytes *b : three) { r.resize((r.size() + 31) & ~(size_t)31); if (!i) r.resize(48); const uint32_t v[2] = { (uint32_t)r.size(), (uint32_t)b->size() }; memcpy(&r[12 + i++ * 12], v, 8); r.insert(r.end(), b->begin(), b->end()); }
     r.resize((r.size() + 15) & ~(size_t)15); return r;
@@ -138,7 +141,7 @@ static DWORD WINAPI read_thread(void *)
     uint8_t *p = mgo_read(0xbae0f8fedeac6ae1, &n); if (!p) { put("radio: Metal Gear Online's lines were not found"); return 0; } // MGO_Preset_Radio_DD.sbp
     Bytes raw(p, p + n); free(p); std::string why; Sent sent; bool have = false; { size_t a = 0, b = 0; uint8_t *x = mgo_read(s_hash("/Assets/mgo/sound/asset/bgm_add_d90.sbp"), &a), *y = x ? mgo_read(s_hash("/Assets/mgo/sound/asset/system_SE_bank_01.sbp"), &b) : nullptr; have = x && y && sent_read(sent, Bytes(x, x + a), Bytes(y, y + b)); free(x); free(y); } put(have ? "radio: the sound of a sent message is there, %u bytes" : "! radio: the sound of a sent message was not found", (unsigned)sent.wave.size());
     s_made = make(raw, &why, have ? &sent : nullptr); if (s_made.empty() && have) { put("! radio: %s", why.c_str()); s_made = make(raw, &why, nullptr); } if (s_made.empty()) { put("! radio: the lines can't be used, %s", why.c_str()); return 0; }
-    s_ready = true; lang_read(); put("radio: the 10 voices are ready, %u of %u bytes, %u texts, %lu ms", (unsigned)s_made.size(), (unsigned)n, (unsigned)s_text.size(), GetTickCount() - t0); return 0;
+    s_ready = true; lang_read(); put("radio: the 10 voices are ready, %u of %u bytes, %u texts, %u lines with lips, %lu ms", (unsigned)s_made.size(), (unsigned)n, (unsigned)s_text.size(), (unsigned)s_lips.size(), GetTickCount() - t0); return 0;
 }
 void radio_start(uint64_t (*hash)(const char *))
 {
@@ -147,6 +150,7 @@ void radio_start(uint64_t (*hash)(const char *))
 }
 void radio_read() { static volatile LONG once; if (s_bank && !InterlockedExchange(&once, 1)) if (HANDLE t = CreateThread(0, 0, read_thread, 0, 0, 0)) CloseHandle(t); }
 bool radio_ready() { return s_ready; }
+const Bytes *radio_lips(const std::string &event) { if (!s_ready) return nullptr; const auto f = s_lips.find(event); return f == s_lips.end() ? nullptr : &f->second; }
 bool radio_file(uint64_t h, std::vector<uint8_t> *out) // the package, when the game asks for it. Without out: only if it is that one
 {
     if (!h || h != s_bank || !s_ready) return false; if (!out) return true;

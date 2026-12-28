@@ -22,12 +22,14 @@ I've also tried to keep it as compatible as possible with what already existed, 
 
 - **No installing:** `.mgsv` files are read in place. Adding or removing a mod is copying or deleting one file.
 - **In-game window** (F9, or Back + Start on a controller): turn mods on and off, order them, rename them, delete them, and group them in folders and separators. Several can be selected and moved at once.
+- **Backups:** save your mod list with its order and folders, with or without the mods themselves, and bring it back with a click.
 - **Changes apply while you play:** textures change on the spot, and your character's model is loaded again when a mod for it changes. Most other files change when you go to another area.
 - **Scripts without a restart:** with Infinite Heaven installed, its add-ons, Zeta mods, side ops, camera mods and staff mods can be turned on and off while you play. See [Scripts through Infinite Heaven](docs/cipher.md#scripts-through-infinite-heaven).
 - **Infinite Heaven's options in Cipher's window:** search, sliders, lists and tick boxes, with help on every option. Works with a controller too.
 - **Looks:** wear one outfit and show another, with the effects of the one you see or just for show. Skull Face and the hospital patient are in there too.
 - **Field of view, camera distance, time, weather and hidden weapons** in the Tweaks tab, without needing Infinite Heaven.
 - **No-clip camera:** leave your character and fly anywhere, through walls too.
+- **Customization for your avatar** with Metal Gear Online's outfits, headgear, vests and colours, as a man or a woman, with faces, hair, voices and presets. It needs Metal Gear Online to be installed.
 - **Metal Gear Online's gestures** on a wheel, and playing as your avatar, Ocelot or Quiet.
 - **Metal Gear Online's radio lines** in the game's own command menu, for your avatar, Snake and Ocelot.
 - **Packs are merged:** when several mods change different files in the same `.fpk` or `.fpkd`, all of them work together.

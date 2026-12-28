@@ -143,12 +143,45 @@ void blend_step(bool started) // for every picture. started: the pose itself pla
     live_write(s_live, out);
 }
 
+// ---- knocking ----
+// Soldiers knock with their knuckles, Snake and the avatar on the metal arm: two sets of animations, and the game's data says who has which. In an outfit
+// without that arm the avatar gets the soldiers'. For each animation of a loaded set the game has a note: its name, the set, what goes with it, its length
+// and its number in the set. From the third on they are swapped, so the game plays the other one under the same name.
+static const uint64_t KNOCKS[6][2] = { { 0x29e025682385dull, 0x1ea11b66ae6e5ull }, { 0x2a810a7bdc855ull, 0x116a0882b2870ull }, { 0x113c677cde1ddull, 0x2dbeccc92c873ull }, { 0x296e248a66561ull, 0x2f791542c0591ull }, { 0x624ccc31fd7dull, 0x2814a56abc9abull }, { 0x79bc59e55342ull, 0x1c8eee8cf9dd7ull } }; // for each way to stand, lie or crouch
+namespace { struct KnockSet { uint8_t *file, *data; uint32_t count; int at[6][2]; bool swapped; }; } static KnockSet s_knock[4]; static std::mutex s_knock_mtx;
+static uint8_t *note(const KnockSet &k, int i) { uint8_t *l; memcpy(&l, k.file + 0x88, 8); return l + i * 40; }
+static bool knock_there(const KnockSet &k) // is it still the same one?
+{
+    uint8_t *d, *l; if (!k.file || IsBadReadPtr(k.file, 0xa0)) return false; memcpy(&d, k.file + 0x98, 8); memcpy(&l, k.file + 0x88, 8); if (d != k.data || u32(k.file + 0x84) != k.count || IsBadReadPtr(d, 0x20 + k.count * 32) || u32(d) != 0x0c012b72 || u32(d + 4) != k.count || IsBadWritePtr(l, k.count * 40)) return false;
+    for (auto &p : k.at) for (int i : p) if (i >= 0) { uint8_t *of; memcpy(&of, note(k, i) + 8, 8); if (of != k.file) return false; } return true;
+}
+static void knock_found(uint8_t *file, uint8_t *d, uint32_t n)
+{
+    KnockSet k = { file, d, n, {}, false }; int both = 0, one = 0; for (int p = 0; p < 6; p++) { for (int j = 0; j < 2; j++) { k.at[p][j] = -1; for (uint32_t i = 0; i < n; i++) { uint64_t name; memcpy(&name, d + 0x20 + i * 32, 8); if ((name & PATH) == KNOCKS[p][j]) { k.at[p][j] = (int)i; one++; break; } } } if (k.at[p][0] >= 0 && k.at[p][1] >= 0) both++; }
+    if (!one) return; put("knocking: %d of 6 animations have the soldiers' next to them, %d in this set", both, one);
+    std::lock_guard<std::mutex> lk(s_knock_mtx); if (!knock_there(k)) { put("! knocking: the notes of the set are laid out in another way"); return; } KnockSet *to = nullptr; for (auto &x : s_knock) if (x.file == file) to = &x; if (!to) for (auto &x : s_knock) if (!to && !knock_there(x)) to = &x; if (to) *to = k;
+}
+void knock_moves(bool soldier) // every frame, on the thread that updates the player
+{
+    std::lock_guard<std::mutex> lk(s_knock_mtx); for (auto &k : s_knock) if (k.file && k.swapped != soldier) {
+        if (!knock_there(k)) { k.file = nullptr; continue; } for (auto &p : k.at) if (p[0] >= 0 && p[1] >= 0) { uint8_t t[16], *a = note(k, p[0]) + 0x18, *b = note(k, p[1]) + 0x18; memcpy(t, a, 16); memcpy(a, b, 16); memcpy(b, t, 16); }
+        k.swapped = soldier; static int said; if (said++ < 10) put("knocking: like %s", soldier ? "a soldier" : "Snake"); }
+}
+// The two of a pair can also be in two sets that are both loaded. Then the soldiers' is handed out when the game asks for the other one
+typedef uint8_t *(*FindFn)(uint8_t *, uint64_t); static FindFn o_find;
+static uint8_t *h_find(uint8_t *file, uint64_t name)
+{
+    uint8_t *r = o_find(file, name); if (!r) return r; int p = 0; while (p < 6 && (name & PATH) != KNOCKS[p][0]) p++; if (p == 6 || !look_own_arms()) return r;
+    std::lock_guard<std::mutex> lk(s_knock_mtx); for (auto &k : s_knock) if (k.file == file && k.at[p][0] >= 0 && k.at[p][1] >= 0) return r; // these two are swapped
+    for (auto &k : s_knock) if (k.file && k.at[p][1] >= 0 && k.at[p][0] < 0 && knock_there(k)) { static int said; if (said++ < 6) put("knocking: the soldiers' animation %d from the other set", p + 1); return note(k, k.at[p][1]); } return r;
+}
+
 // ---- where it is ----
 typedef void *(*LoadFn)(uint8_t *, void *); static LoadFn o_load;
 static void *h_load(uint8_t *file, void *result) // each time the game has loaded a set of animations
 {
     void *r = o_load(file, result); uint8_t *d = *(uint8_t **)(file + 0x60);
-    if (d && !IsBadReadPtr(d, 0x20) && u32(d) == 0x0c012b72 && (u32(d + 0x10) >> 16 & 0x1000)) { const uint32_t n = u32(d + 4); if (n < 4096 && !IsBadReadPtr(d, 0x20 + n * 32)) for (uint32_t i = 0; i < n; i++) { uint64_t name; memcpy(&name, d + 0x20 + i * 32, 8); if ((name & PATH) != GESTURE_LIVE) continue; s_table = d; s_live = d + u32(d + 0x28 + i * 32); put("gestures: the pose to mix is at %p", (void *)s_live.load()); break; } }
+    if (d && !IsBadReadPtr(d, 0x20) && u32(d) == 0x0c012b72 && (u32(d + 0x10) >> 16 & 0x1000)) { const uint32_t n = u32(d + 4); if (n < 100000 && !IsBadReadPtr(d, 0x20 + n * 32)) knock_found(file, d, n); if (n < 4096 && !IsBadReadPtr(d, 0x20 + n * 32)) for (uint32_t i = 0; i < n; i++) { uint64_t name; memcpy(&name, d + 0x20 + i * 32, 8); if ((name & PATH) != GESTURE_LIVE) continue; s_table = d; s_live = d + u32(d + 0x28 + i * 32); put("gestures: the pose to mix is at %p", (void *)s_live.load()); break; } }
     return r;
 }
 void blend_start(uint8_t *base, void *(*hook)(uint8_t *, int, const void *))
@@ -156,5 +189,7 @@ void blend_start(uint8_t *base, void *(*hook)(uint8_t *, int, const void *))
     // MtarFile's. CaarFile, for the camera's animations, has one that looks much the same
     static const uint8_t SIG[] = { 0x4c,0x89,0xbb,0x98,0,0,0,0x41,0x8b,0x47,0x04,0xba,0x08,0,0,0 }, HEAD[] = { 0x40,0x53,0x41,0x56,0x48,0x83,0xec,0x28,0x4c,0x8b,0xf2,0x48,0x8d,0x54,0x24,0x50,0x48,0x8b,0xd9,0xe8 };
     uint8_t *f = nullptr; const int n = scan_one(base, SIG, sizeof SIG, &f); if (n == 1 && !memcmp(f - 0x5d, HEAD, sizeof HEAD)) o_load = (LoadFn)hook(f - 0x5d, 16, (void *)h_load); // 16 bytes are 5 whole instructions
+    static const uint8_t FIND[] = { 0x48,0x83,0xec,0x28,0x48,0x8b,0x81,0x98,0,0,0,0x4c,0x8b,0xd9,0x48,0x85,0xc0,0x74,0x3b,0xb9,0,0x10,0,0 }; uint8_t *g = base + 0x1a754c0; // 14 bytes are 3 whole instructions
+    if (o_load && !IsBadReadPtr(g, sizeof FIND) && !memcmp(g, FIND, sizeof FIND)) o_find = (FindFn)hook(g, 14, (void *)h_find); if (!o_find) put("! knocking: animations can't be looked up in this version");
     put(o_load ? "gestures: their poses can be mixed" : "! gestures: their poses can't be mixed in this version (%d)", n);
 }

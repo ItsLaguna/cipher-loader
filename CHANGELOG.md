@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.22.0
+
+- **New:** **customization for your avatar** (Tweaks, Customization), with what Metal Gear Online has: outfits, headgear, eyewear and vests in their colors and patterns. Only your avatar wears them, never Snake. It is read from the copy of Metal Gear Online in your game folder, and changes while you play. Pieces go together as they do there, and an experimental option lets you wear everything with everything.
+- **New:** your avatar can be a **woman**, with Metal Gear Online's faces, hair and voices.
+- **New:** change the **face** of either body: hair, eyes, skin, beard, scars, paint, and sliders for its shape.
+- **New:** four **presets** for each body keep a whole avatar: face, hair, voice, clothes and colors.
+- **New:** your avatar has one of **eight voices** for close combat, getting hurt and so on, and knocks with the knuckles when it has no metal arm.
+- **New:** radio lines are shown at the top right, like the preset texts.
+- **New:** **backups** of the mod list (Mods, Backups). Save only the list, or everything with the mods in one `.zip`, with all mods or just those that are on. Restore all of it, or only what was on and off. Infinite Heaven's settings are in there too.
+- **New:** **search** in the list of mods, by name, file name or author.
+- **New:** show **file names** in the list instead of the mods' names (Settings, Behaviour).
+- **New:** **lock the window**, so it can't be moved or resized by accident (Settings, Behaviour).
+- **Changed:** the Tweaks tab is sorted into Look, Customization, Camera and World, and its explanations are behind a **?**.
+- **Changed:** the reset button in Settings only resets that tab, asks first, and keeps a copy of your settings.
+- **Fixed:** in a narrow window, buttons under the list and text next to it were cut off. They now go to the next line.
+- **Fixed:** the game could hang at the start, before anything was on the screen, when IHHook and its plugins stopped each other.
+
 ## 0.21.0
 
 - **New:** mods with **side ops** no longer need a restart (with Infinite Heaven). Turn one on or off, and its side ops are added or taken out while you are in the Aerial Command Center. If you do it during a mission, it happens when you get back there.

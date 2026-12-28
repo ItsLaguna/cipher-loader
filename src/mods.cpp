@@ -168,38 +168,72 @@ uint8_t *mods_read(const Mod &m, const ModFile &f, size_t *size)
 // where only one mod can be on. Then optional fields after tabs: @folder, =given name, !c centered b bold x closed, #page on Nexus Mods.
 static std::wstring cfg() { return g_home + L"\\mods.cfg"; }
 std::set<std::string> g_exclusive;
+static std::string list_text(bool names, bool only_on = false) // g_mods_mtx held. names: also what the mods call themselves, for backups. only_on: without the mods that are off
+{
+    std::string t; auto clean = [](std::string s) { for (char &c : s) if ((unsigned char)c < 32) c = ' '; return s.substr(0, 300); };
+    for (auto &m : g_mods) {
+        if (only_on && !m->sep && !m->enabled) continue;
+        t += std::string(m->sep ? "=" : m->enabled ? "1" : "0") + "|" + (m->sep ? m->name : m->id);
+        if (!m->folder.empty()) t += "\t@" + m->folder;
+        if (!m->alias.empty()) t += "\t=" + m->alias;
+        if (m->page) t += "\t#" + std::to_string(m->page);
+        if (m->wins) t += "\t^1";
+        if (m->sep_center || m->sep_bold || m->sep_closed) t += std::string("\t!") + (m->sep_center ? "c" : "") + (m->sep_bold ? "b" : "") + (m->sep_closed ? "x" : "");
+        if (names && !m->sep && !m->broken && m->name != m->id) t += "\t~" + clean(m->name);
+        t += "\n";
+    }
+    for (auto &x : g_exclusive) t += "*|" + x + "\n";
+    return t;
+}
 static void save_list() // g_mods_mtx held
 {
-    std::wstring t = cfg() + L".new"; FILE *f = _wfopen(t.c_str(), L"wb"); if (!f) return;
-    for (auto &m : g_mods) {
-        fprintf(f, "%s|%s", m->sep ? "=" : m->enabled ? "1" : "0", (m->sep ? m->name : m->id).c_str());
-        if (!m->folder.empty()) fprintf(f, "\t@%s", m->folder.c_str());
-        if (!m->alias.empty()) fprintf(f, "\t=%s", m->alias.c_str());
-        if (m->page) fprintf(f, "\t#%d", m->page);
-        if (m->wins) fputs("\t^1", f);
-        if (m->sep_center || m->sep_bold || m->sep_closed) fprintf(f, "\t!%s%s%s", m->sep_center ? "c" : "", m->sep_bold ? "b" : "", m->sep_closed ? "x" : "");
-        fputs("\n", f);
-    }
-    for (auto &x : g_exclusive) fprintf(f, "*|%s\n", x.c_str());
+    std::wstring t = cfg() + L".new"; FILE *f = _wfopen(t.c_str(), L"wb"); if (!f) return; const std::string s = list_text(false); fwrite(s.data(), 1, s.size(), f);
     bool ok = !ferror(f); if (fclose(f) || !ok) return;
     MoveFileExW(t.c_str(), cfg().c_str(), MOVEFILE_REPLACE_EXISTING);
 }
-static std::vector<ModP> read_list()
+static std::vector<ModP> list_of(const std::string &all, std::set<std::string> *exclusive)
 {
-    std::vector<ModP> r; FILE *f = _wfopen(cfg().c_str(), L"rb"); if (!f) return r;
-    char l[2400]; while (fgets(l, sizeof l, f)) {
-        l[strcspn(l, "\r\n")] = 0; if (l[0] == '*' && l[1] == '|') { if (l[2]) g_exclusive.insert(l + 2); continue; }
-        if (!strchr("01=", l[0]) || l[1] != '|') continue;
-        auto m = std::make_shared<Mod>(); std::string s = l + 2; size_t t = s.find('\t'); m->sep = l[0] == '='; m->enabled = l[0] == '1'; (m->sep ? m->name : m->id) = s.substr(0, t);
+    std::vector<ModP> r; for (size_t at = 0; at < all.size();) {
+        size_t end = all.find('\n', at); if (end == std::string::npos) end = all.size(); std::string l = all.substr(at, end - at); at = end + 1; while (!l.empty() && l.back() == '\r') l.pop_back();
+        if (l.size() < 2 || l[1] != '|') continue; if (l[0] == '*') { if (l[2]) exclusive->insert(l.substr(2)); continue; }
+        if (!strchr("01=", l[0])) continue;
+        auto m = std::make_shared<Mod>(); std::string s = l.substr(2); size_t t = s.find('\t'); m->sep = l[0] == '='; m->enabled = l[0] == '1'; (m->sep ? m->name : m->id) = s.substr(0, t);
         while (t != std::string::npos) {
             size_t e = s.find('\t', t + 1); std::string v = s.substr(t + 1, e == std::string::npos ? e : e - t - 1); t = e;
             if (v.size() < 2) continue;
-            if (v[0] == '@') m->folder = v.substr(1); else if (v[0] == '=') m->alias = v.substr(1); else if (v[0] == '#') m->page = std::max(0, atoi(v.c_str() + 1)); else if (v[0] == '^') m->wins = true;
+            if (v[0] == '@') m->folder = v.substr(1); else if (v[0] == '=') m->alias = v.substr(1); else if (v[0] == '#') m->page = std::max(0, atoi(v.c_str() + 1)); else if (v[0] == '^') m->wins = true; else if (v[0] == '~') m->name = v.substr(1);
             else if (v[0] == '!') { m->sep_center = v.find('c') != v.npos; m->sep_bold = v.find('b') != v.npos; m->sep_closed = v.find('x') != v.npos; }
         }
         r.push_back(m);
     }
-    fclose(f); return r;
+    return r;
+}
+static std::vector<ModP> read_list()
+{
+    std::string t; FILE *f = _wfopen(cfg().c_str(), L"rb"); if (!f) return {}; char b[4096]; while (size_t n = fread(b, 1, sizeof b, f)) t.append(b, n); fclose(f); return list_of(t, &g_exclusive);
+}
+// Backups (backup.cpp). A mod that has another file name by now is still found by its own name, which is how an update of it looks.
+static ModP same_mod(const std::vector<ModP> &here, const Mod &m, const std::vector<ModP> &want)
+{
+    for (auto &h : here) if (!h->sep && !_stricmp(h->id.c_str(), m.id.c_str())) return h;
+    if (!m.name.empty()) for (auto &h : here) if (!h->sep && h->name == m.name) { bool other = false; for (auto &w : want) other |= !w->sep && !_stricmp(w->id.c_str(), h->id.c_str()); if (!other) return h; } return nullptr;
+}
+std::string mods_list_text(bool only_on) { std::lock_guard<std::mutex> lk(g_mods_mtx); return "# A list of mods, saved by Cipher " CIPHER_VERSION "\n" + list_text(true, only_on); }
+bool mods_list_ok(const std::string &t) { std::set<std::string> x; return !t.empty() && !list_of(t, &x).empty(); }
+std::set<std::string> mods_missing(const std::string &t) { std::set<std::string> x, r; auto w = list_of(t, &x); std::lock_guard<std::mutex> lk(g_mods_mtx); for (auto &m : w) if (!m->sep && !same_mod(g_mods, *m, w)) r.insert(m->id); return r; }
+namespace { struct Apply { std::string text, name; bool all; }; } static std::mutex s_apply_mtx; static std::unique_ptr<Apply> s_apply; // for the next scan
+void mods_apply(const std::string &t, bool all, const std::string &name) { { std::lock_guard<std::mutex> lk(s_apply_mtx); s_apply.reset(new Apply{ t, name, all }); } mods_rescan(); }
+static void take_over(const Apply &a, std::vector<ModP> *list) // g_mods_mtx held
+{
+    std::set<std::string> only; const auto want = list_of(a.text, &only); std::vector<ModP> out; std::set<ModP> seen; std::string missing; int gone = 0;
+    for (auto &w : want) {
+        if (w->sep) { out.push_back(w); continue; } ModP m = same_mod(*list, *w, want); if (!m) { if (gone++ < 5) missing += (missing.empty() ? "" : ", ") + (w->alias.empty() ? w->name.empty() ? w->id : w->name : w->alias); continue; } if (!seen.insert(m).second) continue;
+        m->enabled = w->enabled; m->fresh = false; if (a.all) m->folder = w->folder, m->alias = w->alias, m->page = w->page ? w->page : m->page, m->wins = w->wins; out.push_back(m);
+    }
+    int off = 0; for (auto &m : *list) if (!m->sep && !seen.count(m)) { off += m->enabled; m->enabled = false; m->fresh = false; out.push_back(m); }
+    if (a.all) { *list = out; g_exclusive = only; } else { std::set<std::string> had; for (auto &m : *list) if (!m->sep && m->enabled && !m->folder.empty() && g_exclusive.count(m->folder) && !had.insert(m->folder).second) m->enabled = false; }
+    feed(a.all ? "Restored the list from %s" : "Turned mods on and off as in %s", a.name.c_str()); if (off) feed("%d mod%s not in it, now off", off, off == 1 ? " was" : "s were");
+    if (gone) feed("! %d mod%s of it %s not in your mods folder: %s%s", gone, gone == 1 ? "" : "s", gone == 1 ? "is" : "are", missing.c_str(), gone > 5 ? "..." : "");
 }
 void mods_normalize(std::vector<ModP> &mods) // each folder becomes one block, where its first mod was
 {
@@ -406,6 +440,7 @@ static void take_in(std::vector<ModP> &found)
 
 static void scan()
 {
+    std::unique_ptr<Apply> job; { std::lock_guard<std::mutex> lk(s_apply_mtx); job = std::move(s_apply); } // before looking at the folder, so that the mods that came with it are found
     std::vector<std::wstring> zips;
     std::vector<ModP> old, found; { std::lock_guard<std::mutex> lk(g_mods_mtx); old = g_mods; }
     WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((mods_dir() + L"\\*").c_str(), &d);
@@ -422,7 +457,7 @@ static void scan()
         FindClose(h);
     }
     for (auto &z : zips) { std::lock_guard<std::mutex> lk(s_new_mtx); WIN32_FILE_ATTRIBUTE_DATA a; FILETIME t; GetSystemTimeAsFileTime(&t); if (GetFileAttributesExW((mods_dir() + L"\\" + z).c_str(), GetFileExInfoStandard, &a) && stamp_of(t, 0) - stamp_of(a.ftLastWriteTime, 0) < 2 * 864000000000ull) s_new.insert(z); } // put there by hand: only its own date counts
-    for (auto &z : zips) unpack_zip(mods_dir() + L"\\" + z, narrow(z));
+    for (auto &z : zips) if (const std::wstring p = mods_dir() + L"\\" + z; backup_is(p)) { if (backup_add(p)) DeleteFileW(p.c_str()); } else unpack_zip(mods_dir() + L"\\" + z, narrow(z));
     take_in(found);
     for (auto &m : found) if (std::find(old.begin(), old.end(), m) == old.end()) put("  %s (%s): %d file(s), %d of them packs, %d for the game folder%s%s", m->name.c_str(), m->id.c_str(), (int)m->files.size(), m->packs, (int)m->game.size(), m->is_ih ? ", this is Infinite Heaven" : m->is_ihhook ? ", this is IHHook" : "", m->broken ? ", NOT READABLE" : "");
     // the saved order, then new mods on top (of those, the last by name goes highest)
@@ -439,7 +474,7 @@ static void scan()
     }
     for (auto &m : list) { auto t = s_hints.find(m->id); if (m->sep || t == s_hints.end() || !t->second.page || m->page || t->second.page == nexus_page(m->website)) continue; m->page = t->second.page; put("  %s: page %d on Nexus Mods, from the name of its .zip", m->name.c_str(), m->page); }
     bool recent = false; for (auto &h : s_hints) if (h.second.recent) { recent = true; page_version_set(h.first, "?" + std::to_string((long long)time(nullptr))); }
-    s_hints.clear(); mods_normalize(list); int total = (int)found.size();
+    s_hints.clear(); if (job) take_over(*job, &list); mods_normalize(list); int total = (int)found.size();
     g_mods = list; mods_changed(); int on = 0; for (auto &m : g_mods) on += m->enabled;
     feed("%d mod(s), %d enabled%s", total, on, fresh ? (", " + std::to_string(fresh) + " new").c_str() : "");
     if (recent && updates_state().checked) updates_check();
@@ -473,7 +508,7 @@ static DWORD WINAPI add_thread(void *p)
         std::wstring nm = src.substr(src.find_last_of(L"\\/") + 1), to = mods_dir() + L"\\" + nm; std::string label = narrow(nm); DWORD at = GetFileAttributesW(src.c_str());
         bool folder = at != INVALID_FILE_ATTRIBUTES && (at & FILE_ATTRIBUTE_DIRECTORY); size_t dot = nm.rfind(L'.');
         if (nm.empty() || at == INVALID_FILE_ATTRIBUTES) { feed("Not found: %s", label.c_str()); continue; }
-        const wchar_t *x = dot == std::wstring::npos ? L"" : nm.c_str() + dot; bool mgsv = !folder && !_wcsicmp(x, L".mgsv"), zip = !folder && !_wcsicmp(x, L".zip");
+        const wchar_t *x = dot == std::wstring::npos ? L"" : nm.c_str() + dot; if (!folder && backup_is(src)) { backup_add(src); continue; } bool mgsv = !folder && !_wcsicmp(x, L".mgsv"), zip = !folder && !_wcsicmp(x, L".zip");
         if (!folder && !mgsv && !zip) { feed(!_wcsicmp(x, L".7z") || !_wcsicmp(x, L".rar") ? "%s: this kind of archive has to be extracted first" : "%s: only .mgsv, .zip and folders can be added", label.c_str()); continue; }
         if (!folder && !_wcsicmp(src.c_str(), to.c_str())) { n++; continue; } // picked in the mods folder itself
         if (folder) { if (GetFileAttributesW(to.c_str()) != INVALID_FILE_ATTRIBUTES) feed("%s is already in the mods folder", label.c_str()); else if (copy_tree(src, to) > 0) { n++; feed("Added %s", label.c_str()); } else feed("Could not copy %s", label.c_str()); continue; }
@@ -488,7 +523,7 @@ void mods_add(std::vector<std::wstring> paths) { if (!paths.empty()) run(add_thr
 static volatile LONG s_picking;
 static DWORD WINAPI pick_thread(void *)
 {
-    std::vector<wchar_t> b(65536); OPENFILENAMEW o = {}; o.lStructSize = sizeof o; o.hwndOwner = g_game_hwnd; o.lpstrFilter = L"Mods (*.mgsv, *.zip)\0*.mgsv;*.zip\0All files\0*.*\0"; o.lpstrFile = b.data(); o.nMaxFile = (DWORD)b.size(); o.lpstrTitle = L"Add mods";
+    std::vector<wchar_t> b(65536); OPENFILENAMEW o = {}; o.lStructSize = sizeof o; o.hwndOwner = g_game_hwnd; o.lpstrFilter = L"Mods (*.mgsv, *.zip)\0*.mgsv;*.zip;*.cipherlist\0All files\0*.*\0"; o.lpstrFile = b.data(); o.nMaxFile = (DWORD)b.size(); o.lpstrTitle = L"Add mods";
     o.Flags = OFN_ALLOWMULTISELECT | OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR; std::vector<std::wstring> paths;
     if (GetOpenFileNameW(&o)) { std::wstring first = b.data(); const wchar_t *p = b.data() + first.size() + 1; if (!*p) paths.push_back(first); else for (; *p; p += wcslen(p) + 1) paths.push_back(first + L"\\" + p); }
     InterlockedExchange(&s_picking, 0); mods_add(paths); return 0;

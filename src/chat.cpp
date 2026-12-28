@@ -162,16 +162,24 @@ static void sent_sound() // the one that Metal Gear Online has for your own mess
     static uint32_t id; if (!id) { id = 0x811c9dc5; for (const char *c = RADIO_SENT; *c; c++) id = (id * 0x1000193) ^ (uint8_t)*c; }
     uint32_t playing = 0; const bool ok = s_sound && ((uint8_t (*)(P, uint32_t, uint32_t *, uint8_t))(s_base + 0x1dca160))(s_sound, id, &playing, 0) && playing; static int n; if (n++ < 5) put("preset texts: the sound %s", ok ? "plays" : "is not loaded"); if (!ok) sound(9);
 }
+static void add_line(const std::string &color, const std::string &text) // to the older ones, and at the top right
+{
+    s_log.push_back("<I=C=cmn-col-friend|" + name() + ": ><I=C=" + color + "|" + text + ">"); if (s_log.size() > 100) s_log.erase(s_log.begin()); if (s_log_top) s_log_top++; s_log_new = true; s_new.push_back({ s_log.back(), 0 }); if (s_new.size() > 4) s_new.erase(s_new.begin()); s_shown = -1;
+}
+// Metal Gear Online writes the radio lines there as well, in the color of what is for everybody. They also come while the preset texts are off.
+static std::mutex s_said_mtx; static std::vector<std::string> s_said;
+void chat_said(const std::string &line) { if (line.empty() || !s_made) return; std::lock_guard<std::mutex> lk(s_said_mtx); s_said.push_back(line); }
+static void write_said() { std::vector<std::string> v; { std::lock_guard<std::mutex> lk(s_said_mtx); v.swap(s_said); } for (auto &t : v) { add_line("cmn-col-neutral", t); static int n; if (n++ < 5) put("radio: written: %s", t.c_str()); } }
 static void send()
 {
     const DWORD now = GetTickCount(); if (now - s_sent < 1000) return; s_sent = now; const auto &t = CHAT[std::max(0, std::min(7, s_left.at()))].text; if (s_right.at() >= (int)t.size()) return;
-    const std::string text = label(t[s_right.at()]), who = name(); sent_sound(); s_log.push_back("<I=C=cmn-col-friend|" + who + ": ><I=C=" + (s_all ? "cmn-col-neutral" : "cmn-col-marker-friend") + "|" + text + ">"); if (s_log.size() > 100) s_log.erase(s_log.begin()); if (s_log_top) s_log_top++; s_log_new = true; s_new.push_back({ s_log.back(), 0 }); if (s_new.size() > 4) s_new.erase(s_new.begin()), s_shown = -1; put("preset texts: %s: %s", who.c_str(), text.c_str());
+    const std::string text = label(t[s_right.at()]), who = name(); sent_sound(); add_line(s_all ? "cmn-col-neutral" : "cmn-col-marker-friend", text); put("preset texts: %s: %s", who.c_str(), text.c_str());
 }
 static void messages() // at the top right, for a few seconds
 {
-    static P b[4][2]; const DWORD now = GetTickCount(); for (Message &m : s_new) if (!m.at) m.at = mark(now); while (!s_new.empty() && now - s_new[0].at > 5000) { s_new.erase(s_new.begin()); s_shown = -1; }
+    static P b[4][2]; const DWORD now = GetTickCount(); for (Message &m : s_new) if (!m.at) m.at = mark(now); while (!s_new.empty() && now - s_new[0].at > 4000) { s_new.erase(s_new.begin()); s_shown = -1; }
     if (!s.msg) { s_new.clear(); return; } const int n = (int)s_new.size(); if (n != s_shown) { s_shown = n; show(s.msg, n > 0); for (int i = 0; i < 4; i++) for (int k = 0; k < 2; k++) { P x = s.line[i][k]; if (!b[i][k]) b[i][k] = buffer(16); show_node(x, i < n); if (i < n) { static std::string t[4]; if (!k) t[i] = s_new[i].text; icons(x, b[i][k], 16, t[i].c_str()); } } }
-    for (int i = 0; i < n; i++) { const DWORD age = now - s_new[i].at; const float a = age > 4500 ? std::max(0.f, 1 - (age - 4500) / 500.f) : std::min(1.f, age / 150.f); alpha(s.line[i][0], a); alpha(s.line[i][1], .9f * a); }
+    for (int i = 0; i < n; i++) { const DWORD age = now - s_new[i].at; const float a = age > 3500 ? std::max(0.f, 1 - (age - 3500) / 500.f) : std::min(1.f, age / 150.f); alpha(s.line[i][0], a); alpha(s.line[i][1], .9f * a); }
 }
 static bool move(List &l, int by, bool round)
 {
@@ -217,7 +225,7 @@ static void v_end(View *v, int) { if (v == s_view) { s_view = nullptr; s_window 
 static void v_window(View *v, P w) { v->window = w; }
 static void v_made(View *v) { if (v != s_view) return; s_made = false; s_state = CLOSED; clean(s_left, 8, 10); clean(s_right, 1, 10); s_was_cat = s_was_all = -1; s_was_lang = -2; s_shown = -1; if (make(v->window)) { show(s.in, false); s_made = true; } }
 static void v_start(View *) { static int n; if (n++ < 5) put("preset texts: the window has started"); }
-static void v_frame(View *v) { if (v != s_view) return; s_alive = GetTickCount(); static bool said; if (!said) { said = true; put("preset texts: the window is alive"); } if (s_made) { frame(); messages(); } }
+static void v_frame(View *v) { if (v != s_view) return; s_alive = GetTickCount(); static bool said; if (!said) { said = true; put("preset texts: the window is alive"); } if (s_made) { write_said(); frame(); messages(); } }
 static void *s_table[7] = { (void *)v_end, (void *)v_window, (void *)v_made, (void *)v_start, (void *)v_frame, (void *)v_none, (void *)v_none };
 static View *f_view(void *) { return s_view; } static void f_none(void *) {} static void *s_maker[2] = { (void *)f_none, (void *)f_view };
 struct Layout { const char *path; uint64_t name, first; uint32_t zero; uint8_t one; }; struct Window { uint64_t name; void *files; Layout *list; uint64_t b, c; uint16_t d, count; uint8_t e; };

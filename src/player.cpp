@@ -39,11 +39,12 @@ static void look(uint8_t *me)
     last = now; uint8_t *wrap = *s_blocks, *state = nullptr, *vars = nullptr; uint32_t n = 0;
     if (!wrap || !get(me + 0x228, &n) || !get(me + 0xb0, &state) || !get(me + 0x80, &vars) || !state || !vars) return;
     auto x = mods_index(); std::set<uint64_t> pending; uint32_t *flags = (uint32_t *)(vars + 0x184);
-    static DWORD picked; static int want_was[9]; int w[9] = {}; w[8] = g_set.hat; for (int i = 0; i < 4; i++) { w[i] = g_set.look[i]; w[i + 4] = g_set.look_camo[i]; }
-    if (memcmp(w, want_was, sizeof w)) { memcpy(want_was, w, sizeof w); picked = now; for (auto &c : s_char) c.tries = 0; } // let the choice settle
+    static DWORD picked; static int want_was[10]; int w[10] = {}; w[8] = g_set.hat; for (int i = 0; i < 4; i++) { w[i] = g_set.look[i]; w[i + 4] = g_set.look_camo[i]; }
+    w[9] = want_was[9]; if (memcmp(w, want_was, sizeof w)) { memcpy(want_was, w, sizeof w); picked = now; for (auto &c : s_char) c.tries = 0; } // let the choice settle
     bool waiting = false, held_arm = false, marked = false, loading = false; static DWORD calm; static uint8_t *before;
     if (before != me) { before = me; for (auto &c : s_char) c.st = -1; } // a new player, for example in another mission
     for (uint32_t i = 0; i < n && i < MAX; i++) { uint8_t st; if (get(state + i, &st)) { loading |= st == 1 || st == LEAVING; marked |= (st == 1 || st == LEAVING) && (look_shown(i) || s_char[i].dress || (g_set.avatar > 0 && look_is_played(i))); } }
+    if (!loading) gear_commit(); w[9] = (int)gear_gen(); if (w[9] != want_was[9]) { want_was[9] = w[9]; picked = now - 250; /* it took a while to make, that is enough */ for (auto &c : s_char) c.tries = 0; }
     bool all = true, arm = false; // two characters change together, or one of them waits for ever for a body that the other had
     for (uint32_t i = 0; n > 1 && i < n && i < MAX; i++) { uint8_t st = 0; all &= get(state + i, &st) && (!st || (st == READY && s_char[i].st == st && now - s_char[i].since >= 500 && !s_char[i].asked)); arm |= look_arm_held(vars, i); }
     if (loading || !calm) calm = now;
@@ -61,7 +62,7 @@ static void look(uint8_t *me)
             if (!look_loaded(i)) c.full = 0; else if (!c.full) c.full = now;
             if (((c.full && now - c.full > 5000) || now - c.since > 25000) && !IsBadWritePtr(flags, 4)) {
                 put("! player: character %u is stuck (%s), loading it again", i, c.full ? "its packs are in" : "its packs do not come in"); c.rescued++;
-                if (int r = look_give_up(by >= 0 ? by : i)) { if (r >= 2) { c.rescued--; feed(r == 3 ? "! Skull Face didn't load, trying him without his hat" : "! Skull Face didn't load, trying him with a stiff coat"); } else feed("! That look didn't load, going back to the selected outfit"); } else feed("! The character didn't load, trying again");
+                if (look_wears_new(i) && gear_give_up()) feed("! Your avatar didn't load with that gear, so it's off now"); else if (int r = look_give_up(by >= 0 ? by : i)) { if (r >= 2) { c.rescued--; feed(r == 3 ? "! Skull Face didn't load, trying him without his hat" : "! Skull Face didn't load, trying him with a stiff coat"); } else feed("! That look didn't load, going back to the selected outfit"); } else feed("! The character didn't load, trying again");
                 for (uint32_t k = 0; k < n && k < MAX; k++) { uint8_t ks = 0; if (k != i && look_shown(k) && get(state + k, &ks) && ks == READY) { Char &o = s_char[k]; o.asked = now; o.dress = true; o.want.clear(); InterlockedOr((volatile LONG *)flags, 1l << k); } } // they can share packs
                 state[i] = READY; c.st = -1; c.asked = now; c.dress = true; c.want.clear(); InterlockedOr((volatile LONG *)flags, 1l << i); continue;
             }
@@ -86,7 +87,7 @@ static void look(uint8_t *me)
             memcpy(c.look, p + 0xf0, 3); c.held = held; put("player: character %u is type %d, outfit %d, camo %d", i, c.look[0], c.look[1], c.look[2]);
             for (uint64_t h : held) { std::string was; if (loaded_get(h, was) && !was.empty()) put("    %s  <  %s", rel_of(h).c_str(), was.c_str()); }
         }
-        if (!look_differs(i, p + 0xf0)) { c.tries = 0; c.arm = false; }
+        if (!look_differs(i, p + 0xf0)) { c.tries = 0; c.arm = false; if (now - c.since > 1000 && look_wears_new(i)) gear_proven(); }
         else if (c.tries < 3) { // another look was chosen, or could not be shown before
             waiting = true; if (now - picked < 250 || now - c.since < 500 || (loading && now - picked < 10000) || !all || IsBadWritePtr(flags, 4)) continue; // one at a time
             if (arm || look_arm_held(vars, i)) { if (!c.arm) feed("Put the bionic arm away, then the look changes"); c.arm = held_arm = true; continue; } // its move would never end on another model
@@ -131,7 +132,7 @@ int player_state() { return !s_beat || GetTickCount() - s_beat > 500 ? 0 : s_sel
 bool player_updated() { return !g_player_ok || (s_beat && GetTickCount() - s_beat < 500); } // is there a character that the game works on?
 void player_pulse() // on the thread that draws: says so when the game stops updating the player, and that it goes on again
 {
-    static DWORD said; static bool gone; static LONG opens; DWORD now = GetTickCount(), b = s_beat; if (!b) return;
+    gear_poll(); static DWORD said; static bool gone; static LONG opens; DWORD now = GetTickCount(), b = s_beat; if (!b) return;
     if (gone && now - b < 1000) { gone = false; put("status: the player is updated again"); }
     if (!gone && now - b > 5000) { gone = true; put("status: the game stopped updating the player"); }
     if (now - said < 10000) return;
@@ -140,7 +141,7 @@ void player_pulse() // on the thread that draws: says so when the game stops upd
     if (gone && o != opens) put("status: %ld files opened meanwhile", (long)(o - opens)); 
     opens = o; was = s;
 }
-static void h_frame(uint8_t *me) { look_me(me); look(me); effect_frame(me); self(me); status(me); o_frame(me); }
+static void h_frame(uint8_t *me) { look_me(me); look_faces(); look(me); effect_frame(me); self(me); status(me); lips_frame(); o_frame(me); }
 void player_start(uint8_t *base)
 {
     uint8_t *m = nullptr, *f = nullptr, *info = nullptr, *t; int32_t d; DWORD old, tmp; int a = scan_one(base, SIG_FRAME, sizeof SIG_FRAME, &m), b = scan_one(base, SIG_INFO, sizeof SIG_INFO, &info), ok = 0;

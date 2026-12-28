@@ -3,6 +3,7 @@
 // shared with the game's own swap chain, so no code is patched, and the game's check of the
 // graphics device finds nothing changed.
 #include "common.h"
+#include "sliders.h"
 #include "list.h"
 #include "scan.h"
 #include <math.h>
@@ -379,13 +380,28 @@ static void note(const char *fmt, ...)
     char b[900]; va_list a; va_start(a, fmt); vsnprintf(b, sizeof b, fmt, a); va_end(a);
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); ImGui::TextWrapped("%s", b); ImGui::PopStyleColor();
 }
+static float button_width(const char *label) { return ImGui::CalcTextSize(label, nullptr, true).x + ImGui::GetStyle().FramePadding.x * 2; }
+static void next_button(const char *label) // the next one in a row of buttons: beside the last one, or below if there is no room
+{
+    const float edge = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x; if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + button_width(label) <= edge + .5f) ImGui::SameLine();
+}
+static int button_rows(float first, std::initializer_list<const char *> labels) // how many rows that makes. first: the width of what comes before them
+{
+    const float all = ImGui::GetContentRegionAvail().x + .5f, gap = ImGui::GetStyle().ItemSpacing.x; float x = first; int n = 1; for (auto l : labels) { const float w = button_width(l); if (x + gap + w <= all) x += gap + w; else n++, x = w; } return n;
+}
+static std::string wrapped(const std::string &t, float width) // with line breaks where it would not fit, for what ImGui does not wrap by itself
+{
+    std::string r; ImFont *f = ImGui::GetFont(); const float size = ImGui::GetFontSize(); const char *p = t.c_str(), *end = p + t.size(); width = std::max(width, size * 4);
+    while (p < end) { const char *e = f->CalcWordWrapPositionA(size / f->FontSize, p, end, width); if (e <= p) { unsigned c; e = p + std::max(1, ImTextCharFromUtf8(&c, p, end)); } r.append(p, e); p = e; while (p < end && *p == ' ') p++; if (p < end) r += '\n'; } return r;
+}
 static void tip(const char *t) { if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", t); }
+static void help_text(const std::string &t) { if (!ImGui::IsItemHovered()) return; ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * s_scale, 14 * s_scale)); if (ImGui::BeginTooltip()) { ImGui::PushTextWrapPos(430 * s_scale); ImGui::TextUnformatted(t.c_str()); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); } ImGui::PopStyleVar(); }
 static void help_circle(const char *text) // a small "?" in a circle that shows a tooltip on hover
 {
-    float d = ImGui::GetFrameHeight(); ImGui::InvisibleButton("##help", ImVec2(d, d)); ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax(), c((a.x + b.x) * .5f, (a.y + b.y) * .5f);
+    float d = ImGui::GetFrameHeight(); ImGui::InvisibleButton("##help", ImVec2(d, d), ImGuiButtonFlags_EnableNav); ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax(), c((a.x + b.x) * .5f, (a.y + b.y) * .5f);
     ImU32 col = ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_Text : ImGuiCol_TextDisabled); ImDrawList *dl = ImGui::GetWindowDrawList(); dl->AddCircle(c, d * .40f, col, 0, 1.5f * s_scale);
     ImFont *f = ImGui::GetFont(); float fs = ImGui::GetFontSize() * .85f; ImVec2 ts = f->CalcTextSizeA(fs, FLT_MAX, 0, "?");
-    dl->AddText(f, fs, ImVec2(floorf(c.x - ts.x * .5f + .5f), floorf(c.y - ts.y * .5f + fs * .06f + .5f)), col, "?"); tip(text);
+    dl->AddText(f, fs, ImVec2(floorf(c.x - ts.x * .5f + .5f), floorf(c.y - ts.y * .5f + fs * .06f + .5f)), col, "?"); if (text) tip(text);
 }
 
 // ---- updates ----
@@ -588,9 +604,10 @@ static bool last_row(int from, int to, const std::string &folder, RowY *r) // th
     }
     return any;
 }
+static char s_find[100]; static bool s_found; // what is searched for in the list of mods, and if it was the last time
 static void drag_source(int i)
 {
-    if (!ImGui::BeginDragDropSource()) return;
+    if (s_find[0] || !ImGui::BeginDragDropSource()) return; // not while searching: what is between the rows is not shown
     const Mod &m = *g_mods[i]; ImGui::SetDragDropPayload("ITEM", &i, sizeof i); if (m.sep) ImGui::Text("--  %s  --", m.name.c_str());
     else { ModList all = held_mods(g_mods[i]); if (all.size() > 1) ImGui::TextDisabled("%d mods", (int)all.size()); int n = 0; for (auto &o : all) { if (n++ == 8 && all.size() > 9) { ImGui::TextDisabled("and %d more", (int)all.size() - 8); break; } ImGui::TextUnformatted(o->shown().c_str()); } }
     ImGui::EndDragDropSource();
@@ -660,14 +677,19 @@ static void item_menu(int i, Later &later)
     if (m.sep && ImGui::MenuItem("Delete separator")) later.push_back([p]() { g_mods.erase(std::remove(g_mods.begin(), g_mods.end(), p), g_mods.end()); });
     ImGui::EndPopup();
 }
+static bool finds(const Mod &m)
+{
+    auto low = [](std::string s) { for (auto &c : s) c = (char)tolower((unsigned char)c); return s; }; const std::string w = low(s_find); if (m.sep) return false;
+    for (auto *s : { &m.name, &m.alias, &m.id, &m.author }) if (low(*s).find(w) != std::string::npos) return true; return false;
+}
 static bool folder_row(const std::string &path, const std::string &leaf, int first, Later &later, bool &changed) // is it open?
 {
     int on = 0; for (auto &m : g_mods) on += !m->sep && m->enabled && in_folder(m->folder, path);
     bool only_one = g_exclusive.count(path) != 0; ImGui::TableNextRow(); ImGui::TableNextColumn();
     Unseen unseen; std::string key = "folder:" + path; auto it = g_set.open.find(key); bool was = it == g_set.open.end() || it->second; // remembered; new folders start open
-    ImGui::SetNextItemOpen(was, ImGuiCond_Once); bool open = node(("f:" + path).c_str(), ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_AllowOverlap | ImGuiTreeNodeFlags_FramePadding, "%s", leaf.c_str()); row_pad(nullptr, path);
-    if (open != was) { g_set.open[key] = open; settings_save(); }
-    if (ImGui::BeginDragDropSource()) { ImGui::SetDragDropPayload("FOLDER", path.c_str(), path.size() + 1); ImGui::Text("%s/", leaf.c_str()); ImGui::EndDragDropSource(); }
+    ImGui::SetNextItemOpen(was || s_find[0], s_find[0] || s_found ? ImGuiCond_Always : ImGuiCond_Once); bool open = node(("f:" + path).c_str(), ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_AllowOverlap | ImGuiTreeNodeFlags_FramePadding, "%s", leaf.c_str()); if (!s_find[0]) row_pad(nullptr, path);
+    if (open != was && !s_find[0]) { g_set.open[key] = open; settings_save(); }
+    if (!s_find[0] && ImGui::BeginDragDropSource()) { ImGui::SetDragDropPayload("FOLDER", path.c_str(), path.size() + 1); ImGui::Text("%s/", leaf.c_str()); ImGui::EndDragDropSource(); }
     { ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax(); s_folder_row_new[path] = { a.x, b.x, a.y, b.y }; }
     drop_target(-1, path, later, first); ImGui::PushID(("m:" + path).c_str());
     if (ImGui::BeginPopupContextItem("ctx")) {
@@ -697,21 +719,58 @@ static void sep_row(Mod &m, bool &save) // a title between two lines. A click hi
     float lx = cx + r + 6 * s_scale, x = m.sep_center ? (a.x + b.x - ts.x) * .5f : lx + 24 * s_scale, ty = y - ts.y * .5f;
     dl->AddLine(ImVec2(lx, y), ImVec2(x - pad, y), lc); dl->AddLine(ImVec2(x + ts.x + pad + m.sep_bold, y), ImVec2(b.x, y), lc); dl->AddText(ImVec2(x, ty), tc, m.name.c_str()); if (m.sep_bold) dl->AddText(ImVec2(x + 1, ty), tc, m.name.c_str());
 }
+static std::string size_text(uint64_t n) { char t[32]; if (n >= 1073741824ull) snprintf(t, sizeof t, "%.1f GB", n / 1073741824.); else if (n >= 1048576) snprintf(t, sizeof t, "%.0f MB", n / 1048576.); else snprintf(t, sizeof t, "%d KB", (int)((n + 1023) / 1024)); return t; }
+static ImVec2 s_win_pos, s_win_size; static bool s_reset_size;
+static void backups_popup()
+{
+    static bool s_ih = true, s_only_on; static char name[80]; static std::string pick; static int ask; const BackupState st = backup_state(); // ask: 1 what to put back, 2 delete, 3 replace a list, 4 replace a full one
+    if (!st.added.empty() && !ImGui::IsPopupOpen("backups")) ImGui::OpenPopup("backups");
+    ImGui::SetNextWindowPos(ImVec2(s_win_pos.x + s_win_size.x * .5f, s_win_pos.y + s_win_size.y * .5f), ImGuiCond_Always, ImVec2(.5f, .5f));
+    ImGui::SetNextWindowSizeConstraints(ImVec2(520 * s_scale, 0), ImVec2(640 * s_scale, 460 * s_scale)); if (!ImGui::BeginPopup("backups")) return;
+    if (ImGui::IsWindowAppearing()) { time_t t = time(nullptr); tm l = *localtime(&t); strftime(name, sizeof name, "%Y-%m-%d %H.%M", &l); ask = 0; backup_refresh(); }
+    if (!st.added.empty()) { pick = st.added; ask = 1; backup_seen(); }
+    const std::string clean = [&] { std::string s = trim(name); for (char &c : s) if (strchr("\\/:*?\"<>|", c) || (unsigned char)c < 32) c = '_'; while (!s.empty() && (s.back() == '.' || s.back() == ' ')) s.pop_back(); return s; }();
+    auto save = [&](bool full) { if (clean.empty()) return; for (auto &b : st.list) if (b.full == full && !_stricmp(b.name.c_str(), clean.c_str())) { ask = full ? 4 : 3; pick = b.file; return; } ask = 0; backup_save(clean, full, s_only_on); };
+    ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Save the mod list"); ImGui::SameLine(0, 8 * s_scale); ImGui::PushID("bh"); help_circle(nullptr); help_text("List only: the order, folders, separators, given names, which mods are on and off, and Infinite Heaven's settings. It is tiny.\n\nWith mods: the same, and all mod files with it, in one .zip. Good for moving to another computer or installing the game again.\n\nTo bring in a backup from somewhere else, drop it onto the game window or use Add mods."); ImGui::PopID();
+    ImGui::BeginDisabled(st.busy); ImGui::SetNextItemWidth(210 * s_scale); ImGui::InputText("##bn", name, sizeof name); ImGui::BeginDisabled(clean.empty()); ImGui::SameLine(); if (ImGui::Button("List only")) save(false); ImGui::SameLine(); if (ImGui::Button(st.mods_size ? ("With mods (" + size_text(s_only_on ? st.on_size : st.mods_size) + ")###full").c_str() : "With mods###full")) save(true); ImGui::EndDisabled(); ImGui::Checkbox("Only the mods that are on", &s_only_on); tip("Leaves out the mods that are turned off, in the list and among the files."); ImGui::EndDisabled();
+    if (st.busy) { ImGui::Spacing(); char t[48]; snprintf(t, sizeof t, st.busy == 1 ? "Saving... %d%%" : st.busy == 3 ? "Infinite Heaven's settings..." : "Putting mods back... %d%%", st.percent); ImGui::ProgressBar(st.percent / 100.f, ImVec2(300 * s_scale, 0), t); ImGui::SameLine(); if (ImGui::Button("Cancel##busy")) backup_cancel(); }
+    ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
+    if (st.list.empty()) note("No backups yet."); ImGui::BeginDisabled(st.busy);
+    for (auto &b : st.list) {
+        ImGui::PushID(b.file.c_str()); const float right = ImGui::GetContentRegionAvail().x, edge = ImGui::GetCursorPosX() + right; ImGui::BeginGroup(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(b.name.c_str()); time_t t = (time_t)b.at; tm l = *localtime(&t); char d[32]; strftime(d, sizeof d, "%Y-%m-%d %H:%M", &l); tip(d); const bool mine = ask && pick == b.file;
+        const float w = ImGui::CalcTextSize("Restore").x + ImGui::CalcTextSize("Delete").x + ImGui::GetStyle().FramePadding.x * 4 + ImGui::GetStyle().ItemSpacing.x; ImGui::SameLine(std::max(250 * s_scale, right - w - 150 * s_scale)); ImGui::TextDisabled("%s", b.full ? ("With mods, " + size_text(b.size)).c_str() : "List only");
+        ImGui::SameLine(right - w); if (ImGui::Button("Restore")) { ask = mine && ask == 1 ? 0 : 1; pick = b.file; } ImGui::SameLine(); if (ImGui::Button("Delete")) { ask = mine && ask == 2 ? 0 : 2; pick = b.file; }
+        if (mine) {
+            ImGui::Spacing(); ImGui::Indent(16 * s_scale); ImGui::PushTextWrapPos(edge);
+            if (ask == 1) {
+                if (b.ih) { ImGui::Checkbox("Infinite Heaven's settings too", &s_ih); ImGui::Spacing(); }
+                if (ImGui::Button("Everything")) { backup_restore(b.file, false, s_ih); ask = 0; } tip(b.full ? "The list as it was, and the mods that are missing." : "The list as it was: order, folders, separators, names, and what is on."); ImGui::SameLine(); if (ImGui::Button("Only turn mods on and off")) { backup_restore(b.file, true, s_ih); ask = 0; } tip("Your list keeps its order and folders."); ImGui::SameLine(); if (ImGui::Button("Cancel")) ask = 0;
+                ImGui::TextDisabled("%s", "Mods that are not in it are turned off, never deleted. Your list of now is kept as \"Before the last restore\".");
+            } else { const char *yes = ask == 2 ? "Delete it" : "Replace it"; ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(ask == 2 ? "Delete this backup for good?" : "There is one with this name."); ImGui::SameLine(0, 14 * s_scale); if (ImGui::Button(yes)) { if (ask == 2) backup_delete(b.file); else backup_save(b.name, ask == 4, s_only_on); ask = 0; } ImGui::SameLine(); if (ImGui::Button("Cancel")) ask = 0; }
+            ImGui::PopTextWrapPos(); ImGui::Unindent(16 * s_scale); ImGui::Spacing();
+        }
+        ImGui::EndGroup(); ImGui::PopID();
+    }
+    ImGui::EndDisabled(); if (!st.list.empty()) { ImGui::Spacing(); if (ImGui::Button("Open folder##b")) ShellExecuteW(NULL, L"open", backup_dir().c_str(), NULL, NULL, SW_SHOWNORMAL); } ImGui::EndPopup();
+}
 static void draw_list()
 {
     static UpdateState up; static DWORD up_at; if (GetTickCount() - up_at > 500) { up_at = GetTickCount(); up = updates_state(); }
     std::map<std::string, const UpdateItem *> newer; auto vs = versions(); { std::vector<const UpdateItem *> l; new_mods(up, vs, &l); for (auto i : l) newer[i->id] = i; }
     std::lock_guard<std::mutex> lk(g_mods_mtx); auto x = mods_index(); count_files(*x); bool changed = false, save = false; Later later;
     auto gd = gamedir_get(); bool ih = false; for (auto &m : g_mods) ih |= m->is_ih && m->enabled;
-    float gap = 6 * s_scale, bar = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y * 3 + gap + 1;
+    float gap = 6 * s_scale, bar = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y * 3 + gap + 1 + (button_rows(ImGui::GetFrameHeight(), { "Add mods", "New folder", "New separator", "Rescan", "Open folder", "Backups" }) - 1) * ImGui::GetFrameHeightWithSpacing();
+    if (!g_mods.empty()) { const float w = ImGui::CalcTextSize("Clear").x + ImGui::GetStyle().FramePadding.x * 2 + ImGui::GetStyle().ItemSpacing.x; ImGui::SetNextItemWidth(s_find[0] ? -w : -1); ImGui::InputTextWithHint("##find", "Search mods", s_find, sizeof s_find); if (s_find[0]) { ImGui::SameLine(); if (ImGui::Button("Clear")) s_find[0] = 0; } ImGui::Spacing(); } else s_find[0] = 0;
+    int found = 0; if (s_find[0]) for (auto &m : g_mods) found += finds(*m);
     ImGui::BeginChild("rows", ImVec2(0, -bar), ImGuiChildFlags_NavFlattened);
     if (g_mods.empty()) { ImGui::Spacing(); note("No mods yet. Use Add mods, drop .mgsv or .zip files onto the game window, or put them in cipher\\mods and press Rescan."); }
+    else if (s_find[0] && !found) { ImGui::Spacing(); note("No mod with that in its name, file name or author."); }
     else if (ImGui::BeginTable("t", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_PadOuterX)) {
         ImGui::TableSetupColumn("Mod (top = highest priority, right-click for options)"); ImGui::TableSetupColumn("Files", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Files").x + 30 * s_scale); ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true); ImGui::TableHeadersRow(); ImGui::PopItemFlag();
         std::vector<std::string> path; std::vector<bool> open; bool hiding = false; std::string hide_in; // hiding: under a closed separator, up to the next one or the end of its folder
         auto visible = [&]() { for (bool o : open) if (!o) return false; return true; };
         for (int i = 0; i < (int)g_mods.size(); i++) {
-            Mod &m = *g_mods[i]; if (hiding && (!in_folder(m.folder, hide_in) || (m.sep && !placeholder(m) && m.folder == hide_in))) hiding = false;
+            Mod &m = *g_mods[i]; if (s_find[0] && !finds(m)) continue; if (hiding && (!in_folder(m.folder, hide_in) || (m.sep && !placeholder(m) && m.folder == hide_in))) hiding = false;
             auto parts = split_folder(m.folder); size_t same = 0; while (same < path.size() && same < parts.size() && path[same] == parts[same]) same++;
             while (path.size() > same) { if (visible()) ImGui::TreePop(); path.pop_back(); open.pop_back(); }
             for (size_t d = same; d < parts.size(); d++) { std::string full; for (size_t k = 0; k <= d; k++) full += (k ? "/" : "") + parts[k]; bool o = visible() && !hiding && folder_row(full, parts[d], i, later, changed); path.push_back(parts[d]); open.push_back(o); }
@@ -737,7 +796,7 @@ static void draw_list()
             if (m.enabled && gd->breaks_ih.count(m.id)) tag(C_BAD, "(breaks Infinite Heaven)", "This mod replaces some of Infinite Heaven's scripts, which may stop it from working.\nMove Infinite Heaven above it, or turn one of them off.");
             if (c.failed) { snprintf(b, sizeof b, "(%d failed)", c.failed); tag(C_BAD, b, "These files could not be used, so the game has its own.\nThe reason is in recent activity and in cipher.log."); }
             if (m.refused) tag(C_WARN, "(incomplete)", "This mod wants to replace some of the game's own files.\nCipher doesn't allow that, so it may not work.");
-            const std::string &name = m.shown();
+            const std::string &name = g_set.file_names ? m.id : m.shown();
             float x0 = ImGui::GetCursorScreenPos().x + ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.x, sp = ImGui::GetStyle().ItemSpacing.x, need = ImGui::GetFrameHeight() + sp + ImGui::CalcTextSize(name.c_str()).x; for (auto &t : tags) need += sp + ImGui::CalcTextSize(t.text.c_str()).x;
             bool two = !tags.empty() && need > ImGui::GetContentRegionAvail().x; float row = ImGui::GetFrameHeight() + (two ? ImGui::GetTextLineHeight() + 4 * s_scale : 0); // the tags go below the name when they don't fit beside it
             if (m.broken) ImGui::BeginDisabled();
@@ -746,7 +805,7 @@ static void draw_list()
             ImGui::SameLine(); ImGui::AlignTextToFramePadding();
             if (ImGui::Selectable((name + "##" + m.id).c_str(), s_sel == m.id || (s_picked.size() > 1 && s_picked.count(m.id)), ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap, ImVec2(0, row))) pick(m.id);
             if (s_sel == m.id) go_row();
-            row_pad(g_mods[i], "", box);
+            if (!s_find[0]) row_pad(g_mods[i], "", box);
             s_rows_new.push_back(m.id);
             { ImVec2 a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax(); s_row_new[&m] = { a.x, b.x, a.y, b.y }; }
             drag_source(i); drop_target(i, m.folder, later); ImVec2 at = ImGui::GetItemRectMin(); item_menu(i, later);
@@ -757,17 +816,18 @@ static void draw_list()
         while (!path.empty()) { if (visible()) ImGui::TreePop(); path.pop_back(); open.pop_back(); }
         ImGui::EndTable();
     }
-    ImGui::EndChild(); ImGui::Separator(); ImGui::Dummy(ImVec2(0, gap * .5f));
+    s_found = s_find[0]; ImGui::EndChild(); ImGui::Separator(); ImGui::Dummy(ImVec2(0, gap * .5f));
     const ImGuiPayload *dp = ImGui::GetDragDropPayload();
     if (dp && (dp->IsDataType("ITEM") || dp->IsDataType("FOLDER"))) { ImGui::Button("Drop here to move to the top level", ImVec2(-1, 0)); drop_target(-1, "", later); }
     else if (s_held.any()) { ImGui::AlignTextToFramePadding(); ImGui::TextColored(C_INFO, "Up / down: move.  Let go of A: done.  B: put back."); }
     else {
         help_circle("Drag a mod onto another row to move it. A line shows where it will go.\nHold Ctrl or Shift and click to select several, then drag one to move them all.\nDrop it on a folder to put it inside, or on this bar to take it out.\nMods higher in the list win when two of them change the same file.\nRight-click one and choose Always win to put it before all others.\nPacks changed by several mods are merged.\n\nClick a separator to hide or show what is under it.\nDrag it to move it with everything under it.\n\nOn a controller, hold A (Cross) on a row and press up or down to move it.\nRight-click a mod, folder or separator for more options.\n\nYou can also drop .mgsv or .zip files, or mod folders, onto the game window.\nA newer version of a mod takes the old one's place.");
-        ImGui::SameLine(); if (ImGui::Button("Add mods")) mods_add_dialog();
-        ImGui::SameLine(); if (ImGui::Button("New folder")) { s_name_buf[0] = 0; ImGui::OpenPopup("newfolder"); }
-        ImGui::SameLine(); if (ImGui::Button("New separator")) { s_name_buf[0] = 0; ImGui::OpenPopup("newsep"); }
-        ImGui::SameLine(); bool busy = g_scanning; if (busy) ImGui::BeginDisabled(); if (ImGui::Button("Rescan")) mods_rescan(); if (busy) ImGui::EndDisabled();
-        ImGui::SameLine(); if (ImGui::Button("Open folder")) ShellExecuteW(NULL, L"open", mods_dir().c_str(), NULL, NULL, SW_SHOWNORMAL); tip("Opens cipher\\mods.");
+        next_button("Add mods"); if (ImGui::Button("Add mods")) mods_add_dialog();
+        next_button("New folder"); if (ImGui::Button("New folder")) { s_name_buf[0] = 0; ImGui::OpenPopup("newfolder"); }
+        next_button("New separator"); if (ImGui::Button("New separator")) { s_name_buf[0] = 0; ImGui::OpenPopup("newsep"); }
+        next_button("Rescan"); bool busy = g_scanning; if (busy) ImGui::BeginDisabled(); if (ImGui::Button("Rescan")) mods_rescan(); if (busy) ImGui::EndDisabled();
+        next_button("Open folder"); if (ImGui::Button("Open folder")) ShellExecuteW(NULL, L"open", mods_dir().c_str(), NULL, NULL, SW_SHOWNORMAL); tip("Opens cipher\\mods.");
+        next_button("Backups"); if (ImGui::Button("Backups")) ImGui::OpenPopup("backups"); tip("Saves the mod list, with or without the mods, and brings it back."); backups_popup();
         if (ImGui::BeginPopup("newfolder")) { ImGui::TextDisabled("Folder name (use / for subfolders), Enter to create:"); if (name_field("##nf", 280, nullptr)) { std::string f = clean_folder(s_name_buf); if (!f.empty()) later.push_back([f]() { g_mods.insert(g_mods.begin(), new_sep("", f)); }); } ImGui::TextDisabled("Then drag mods onto it."); ImGui::EndPopup(); }
         if (ImGui::BeginPopup("newsep")) { ImGui::TextDisabled("Separator title, Enter to create:"); if (name_field("##ns", 280, nullptr)) { std::string t = trim(s_name_buf); if (!t.empty()) later.push_back([t]() { g_mods.insert(g_mods.begin(), new_sep(t, "")); }); } ImGui::EndPopup(); }
     }
@@ -784,10 +844,10 @@ static void draw_clashes(const Mod &m, const GameDir &g) // g_mods_mtx held
     auto show = [&](std::map<std::string, std::vector<const Clash *>> &l, bool won) {
         for (auto &o : l) {
             std::string nm = o.first; for (auto &k : g_mods) if (k->id == o.first) nm = k->shown();
-            ImGui::PushStyleColor(ImGuiCol_Text, won ? C_OK : C_WARN); bool open = node((o.first + (won ? "w" : "l")).c_str(), 0, "%s %s (%d file%s)", won ? "Wins over" : "Loses to", nm.c_str(), (int)o.second.size(), o.second.size() == 1 ? "" : "s"); ImGui::PopStyleColor(); if (!open) continue;
+            ImGui::PushStyleColor(ImGuiCol_Text, won ? C_OK : C_WARN); const std::string line = std::string(won ? "Wins over " : "Loses to ") + nm + " (" + std::to_string(o.second.size()) + (o.second.size() == 1 ? " file)" : " files)"); bool open = node((o.first + (won ? "w" : "l")).c_str(), 0, "%s", wrapped(line, ImGui::GetContentRegionAvail().x - ImGui::GetTreeNodeToLabelSpacing()).c_str()); ImGui::PopStyleColor(); if (!open) continue;
             int n = 0; for (auto c : o.second) {
                 if (n++ == 100) { ImGui::TextDisabled("and %d more", (int)o.second.size() - 100); break; }
-                const std::string &p = c->inner.empty() ? c->path : c->inner; size_t cut = p.find_last_of("/\\"); ImGui::TextUnformatted(p.c_str() + (cut == std::string::npos ? 0 : cut + 1)); tip(c->inner.empty() ? c->path.c_str() : (c->inner + "\nin " + c->path).c_str());
+                const std::string &p = c->inner.empty() ? c->path : c->inner; size_t cut = p.find_last_of("/\\"); ImGui::TextUnformatted(wrapped(p.substr(cut == std::string::npos ? 0 : cut + 1), ImGui::GetContentRegionAvail().x).c_str()); tip(c->inner.empty() ? c->path.c_str() : (c->inner + "\nin " + c->path).c_str());
             }
             ImGui::TreePop();
         }
@@ -808,7 +868,7 @@ static void draw_details()
         ImGui::Spacing();
     }
     draw_clashes(m, *gd);
-    if (int pg = mod_page(m)) { if (ImGui::Button("Nexus Mods page")) open_page(pg); tip(nexus_url(pg).c_str()); ImGui::SameLine(); }
+    if (int pg = mod_page(m)) { if (ImGui::Button("Nexus Mods page")) open_page(pg); tip(nexus_url(pg).c_str()); next_button("Change"); }
     int np; if (page_button(mod_page(m) ? "Change" : "Set Nexus Mods page", m, &np)) page_set(m, np);
     ImGui::Spacing();
     if (!m.about.empty() && header("Description", ImGuiTreeNodeFlags_DefaultOpen)) { ImGui::Spacing(); text_links(m.about); if (!m.website.empty() && !nexus_page(m.website)) { ImGui::Spacing(); text_links(m.website); } ImGui::Spacing(); }
@@ -838,7 +898,6 @@ static void draw_details()
     }
     ImGui::EndChild();
 }
-static ImVec2 s_win_pos, s_win_size; static bool s_reset_size;
 // A question in the middle of Cipher's window, which gets darker behind it. True when the answer is yes.
 static bool confirm(const char *title, const std::string &text, const std::string &more, const char *yes)
 {
@@ -896,14 +955,32 @@ static void draw_mods()
     }
     if (save) settings_save();
 }
-static bool section(const char *name) // collapsible, open by default, remembered
+static void help_at(const char *name, bool framed, const std::string &help, void (*own)()) // the "?" right next to the name of a header
 {
-    std::string k = std::string("set:") + name; auto it = g_set.open.find(k); bool was = it == g_set.open.end() || it->second;
-    ImGui::Spacing(); ImGui::SetNextItemOpen(was, ImGuiCond_Always); bool open = header(name);
-    if (open != was) { g_set.open[k] = open; settings_save(); }
+    if (help.empty() && !own) return; const ImVec2 p = ImGui::GetItemRectMin(); const ImGuiStyle &st = ImGui::GetStyle(); ImGuiContext &g = *ImGui::GetCurrentContext(); ImGuiWindow *w = g.CurrentWindow; const ImGuiID bar = g.LastItemData.ID; const ImRect at = g.LastItemData.NavRect;
+    // The header is as wide as the window, so for ImGui the "?" is to the left of its middle. So on the controller, right goes there and left goes back, and nothing else gets there.
+    const bool move = g.NavMoveScoringItems && !(g.NavMoveFlags & ImGuiNavMoveFlags_IsTabbing) && (g.NavMoveDir == ImGuiDir_Left || g.NavMoveDir == ImGuiDir_Right), right = g.NavMoveDir == ImGuiDir_Right; const bool on_bar = g.NavId == bar;
+    ImGui::SameLine(); ImGui::SetCursorScreenPos(ImVec2(p.x + ImGui::GetFontSize() + st.FramePadding.x * (framed ? 3 : 2) + ImGui::CalcTextSize(name).x + 8 * s_scale, p.y)); ImGui::PushID(name); const bool on_it = g.NavId == ImGui::GetID("##help");
+    ImGui::PushItemFlag(ImGuiItemFlags_NoNav, !on_it); help_circle(nullptr); ImGui::PopItemFlag();
+    if (move && (on_bar || on_it)) { ImGui::NavMoveRequestCancel(); if (on_bar && right) nav_here(); else if (on_it && !right) { ImGui::SetNavID(bar, w->DC.NavLayerCurrent, g.CurrentFocusScopeId, ImGui::WindowRectAbsToRel(w, at)); ImGui::SetNavCursorVisible(true); } }
+    if (own) own(); else help_text(help); ImGui::PopID();
+}
+static bool was_open(const char *name, bool first = true) { auto it = g_set.open.find(std::string("set:") + name); return it == g_set.open.end() ? first : it->second; }
+static void now_open(const char *name, bool open, bool first = true) { if (open != was_open(name, first)) { g_set.open[std::string("set:") + name] = open; settings_save(); } }
+static bool section(const char *name, const std::string &help = "") // collapsible, open by default, remembered
+{
+    ImGui::Spacing(); ImGui::SetNextItemOpen(was_open(name), ImGuiCond_Always); bool open = header(name, help.empty() ? 0 : ImGuiTreeNodeFlags_AllowOverlap); now_open(name, open); help_at(name, true, help, nullptr);
     if (open) ImGui::Spacing();
     return open;
 }
+static bool part(const char *name, const std::string &help = "", void (*own)() = nullptr, bool first = true) // the same inside of a section, a bit to the right, up to part_end. first: open if it was never touched
+{
+    const float in = 16 * s_scale; ImGui::Indent(in); ImGui::SetNextItemOpen(was_open(name, first), ImGuiCond_Always); bool open = header(name, help.empty() && !own ? 0 : ImGuiTreeNodeFlags_AllowOverlap); now_open(name, open, first); help_at(name, true, help, own);
+    if (open) { ImGui::BeginGroup(); ImGui::Spacing(); } else ImGui::Unindent(in);
+    return open;
+}
+static void part_end() { ImGui::Spacing(); ImGui::EndGroup(); ImGui::Unindent(16 * s_scale); ImGui::Spacing(); }
+static float part_x() { return ImGui::GetCurrentWindow()->DC.GroupOffset.x; } // where a part starts. SameLine counts from there
 static bool draw_updates()
 {
     const float gap = 14 * s_scale; bool save = check("Check for updates when the game starts", &g_set.update_check);
@@ -1037,8 +1114,7 @@ static void draw_side_ops() // completed side ops, to do them again as new. Ciph
     s_ih_open.clear(); auto now = ih_state(); const IhState &st = *now; if (!st.all) { note(st.why == "online" ? "Not available online." : st.top.empty() && (st.why == "wait" || st.why == "quiet") ? "Your completed side ops show up here when you are in the game." : "Looking for your completed side ops..."); ih_look(s_ih_open); return; }
     static std::string all; s_ih_open.push_back("@ops"); const bool can = st.ops_now == 'y'; const float gap = 14 * s_scale;
     ih_look(s_ih_open); if (!st.ops_now) { ImGui::TextDisabled("Looking for your completed side ops..."); return; }
-    note("Reset a side op to do it again as if you had never completed it. The game keeps what you got for it."); ImGui::Spacing();
-    if (!can) { ImGui::TextColored(C_INFO, st.ops_now == 'i' ? "Close the iDroid first." : "Go to the Aerial Command Center to reset them."); ImGui::Spacing(); }
+        if (!can) { ImGui::TextColored(C_INFO, st.ops_now == 'i' ? "Close the iDroid first." : "Go to the Aerial Command Center to reset them."); ImGui::Spacing(); }
     for (int mod = 1; mod >= 0; mod--) {
         int n = 0; for (auto &o : st.ops) n += o.mod == (mod != 0); if (!n) continue;
         const char *T = mod ? "From mods" : "The game's own"; ImGui::PushID(mod); if (!node("###group", ImGuiTreeNodeFlags_Framed | ImGuiTreeNodeFlags_SpanAvailWidth, "%s (%d)", T, n)) { ImGui::PopID(); continue; }
@@ -1095,9 +1171,10 @@ static bool tweak_table(const char *id)
     ImGui::TableSetupColumn("n", 0, w + 20 * s_scale); ImGui::TableSetupColumn("v", 0, std::min(330 * s_scale, std::max(120 * s_scale, ImGui::GetContentRegionAvail().x - w - 110 * s_scale))); ImGui::TableSetupColumn("r"); return true;
 }
 static void pad_shortcut(int which, int standard, float button, const char *about, bool &save);
-static void draw_world(bool &save) // the parts of the Tweaks tab that world.cpp does
+static void draw_camera(bool &save)
 {
-    if (section("Camera")) {
+    if (!section("Camera")) return;
+    if (part("FOV and distance", "A higher FOV makes you look smaller. Lower the distance to make up for it, or raise it to move the camera away.")) {
         if (tweak_table("cam")) {
             static const char *const N[] = { "FOV, walking around", "FOV, aiming", "Distance, walking around", "Distance, aiming" }, *const WHY[] = { "How much the camera sees: higher shows more around you.\nAlso behind cover and in close combat.", "The same, over the shoulder. Scopes keep their own zoom.",
                 "How far the camera is from you. The field of view stays the same.\nAlso behind cover and in close combat.", "The same, over the shoulder." };
@@ -1110,10 +1187,11 @@ static void draw_world(bool &save) // the parts of the Tweaks tab that world.cpp
             }
             ImGui::EndTable();
         }
-        ImGui::Spacing(); note(g_fov_ok && g_far_ok ? "A higher FOV makes you look smaller. Lower the distance to make up for it, or raise it to move the camera away." : g_fov_ok ? "The distance can't be changed with this version of the game." : "Not available with this version of the game.");
+        if (!g_fov_ok || !g_far_ok) ImGui::Spacing(), note(g_fov_ok ? "The distance can't be changed with this version of the game." : "Not available with this version of the game.");
+        part_end();
     }
-    if (section("No-clip camera")) {
-        const bool ok = g_fov_ok && g_world_ok; ImGui::BeginDisabled(!ok); if (check("No-clip camera##fly", &g_set.cam_fly)) { save = true; if (!g_set.cam_fly && g_cam_on) cam_toggle(g_cam_keys); } ImGui::EndDisabled(); tip("Leaves your character and flies anywhere, through walls too.\nTurning this on lets the shortcuts below start it.");
+    if (part("No-clip camera", "Leaves your character and flies anywhere, through walls too.\n\nYour character stays where it is and can still be seen and shot. Places far away from it are less detailed.\n\nOff in online missions.")) {
+        const bool ok = g_fov_ok && g_world_ok; ImGui::BeginDisabled(!ok); if (check("Turn on##fly", &g_set.cam_fly)) { save = true; if (!g_set.cam_fly && g_cam_on) cam_toggle(g_cam_keys); } ImGui::EndDisabled(); tip("Lets the shortcuts below start it.");
         if (g_set.cam_fly && ok) {
             ImGui::Spacing(); const float in = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x, col = 110 * s_scale; ImGui::Indent(in);
             ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Speed"); ImGui::SameLine(col); ImGui::SetNextItemWidth(220 * s_scale); slider("##camspeed", &g_set.cam_speed, .5f, 100, "%.3g m/s"); save |= ImGui::IsItemDeactivatedAfterEdit(); tip("Also with the D-pad or the mouse wheel while you fly."); if (g_set.cam_speed != 6) { ImGui::SameLine(); if (ImGui::Button("Default##camspeed")) { g_set.cam_speed = 6; save = true; } }
@@ -1122,11 +1200,15 @@ static void draw_world(bool &save) // the parts of the Tweaks tab that world.cpp
             save |= check("Hide the HUD", &g_set.cam_clean); tip("While it flies: no weapons, markers, notifications or other information on screen.\nThey come back with your character.");
             save |= check("Invert up and down", &g_set.cam_invert); ImGui::Unindent(in);
         }
-        ImGui::Spacing(); if (!ok) note("Not available with this version of the game."); else if (g_set.cam_fly) note("Your character stays where it is and can still be seen and shot. Places far away from it are less detailed. Off in online missions."); else note("Flies away from your character, through everything.");
+        if (!ok) ImGui::Spacing(), note("Not available with this version of the game."); part_end();
     }
+}
+static void draw_world(bool &save)
+{
+    if (!section("World")) return;
     WorldState w = world_state(); const bool in = w.how == WORLD_OK, any = in || w.how == WORLD_ACC; static const char *const SKY[] = { "Sunny", "Cloudy", "Rainy", "Sandstorm", "Foggy" };
-    auto why = [&](bool acc_too) { ImGui::Spacing(); if (!g_world_ok) note("Not available with this version of the game."); else if (w.how == WORLD_ONLINE) note("Not in online missions."); else if (w.how == WORLD_WAIT) note("Not while the game is loading or in a cutscene."); else if (w.how == WORLD_ACC && !acc_too) note("Only in missions, not in the Aerial Command Center."); else return false; return true; };
-    if (section("Time and weather")) {
+    auto why = [&](bool acc_too) { if (g_world_ok && (any || (w.how != WORLD_ONLINE && w.how != WORLD_WAIT)) && (w.how != WORLD_ACC || acc_too)) return false; ImGui::Spacing(); if (!g_world_ok) note("Not available with this version of the game."); else if (w.how == WORLD_ONLINE) note("Not in online missions."); else if (w.how == WORLD_WAIT) note("Not while the game is loading or in a cutscene."); else if (w.how == WORLD_ACC && !acc_too) note("Only in missions, not in the Aerial Command Center."); else return false; return true; };
+    if (part("Time and weather", "What you change here lasts until you close the game.")) {
         if (tweak_table("world")) {
             tweak_row("Time", "The time of day. Guards change shifts and the light changes with it."); ImGui::BeginDisabled(!any); static float at = -1; float h = at >= 0 ? at : std::max(0, w.clock) / 60.f; char t[16]; snprintf(t, sizeof t, "%02d:%02d", (int)h / 60 % 24, (int)h % 60);
             if (slider("##time", &h, 0, 1439, t)) { at = h; world_time((int)h * 60); }
@@ -1152,12 +1234,17 @@ static void draw_world(bool &save) // the parts of the Tweaks tab that world.cpp
             }
             ImGui::EndDisabled(); ImGui::EndTable();
         }
-        if (!why(true)) note("These last until you close the game.");
+        why(true); part_end();
     }
-    if (section("Weapons")) {
+    if (part("Completed side ops", "Reset a side op to do it again as if you had never completed it. The game keeps what you got for it.")) { draw_side_ops(); part_end(); }
+    (void)save;
+}
+static void draw_weapons(bool &save)
+{
+    if (part("Weapons you carry", "Hides the weapons on you. You still carry them, and they show while you aim, shoot or reload with them.")) {
         ImGui::BeginDisabled(!g_world_ok || !g_hide_ok); save |= check("Hide the weapon on your back", &g_set.hide_back); save |= check("Hide the weapon on your hip", &g_set.hide_hip);
         ImGui::BeginDisabled(!g_set.hide_back && !g_set.hide_hip); save |= check("Hide them the moment you stop aiming", &g_set.hide_quick); tip("On: they disappear out of your hands as soon as you let go.\nOff: they stay until they are put away."); ImGui::EndDisabled(); ImGui::EndDisabled();
-        ImGui::Spacing(); if (!g_world_ok || !g_hide_ok) note("Not available with this version of the game."); else note("You still carry it, and it shows while you aim, shoot or reload with it.");
+        if (!g_world_ok || !g_hide_ok) ImGui::Spacing(), note("Not available with this version of the game."); part_end();
     }
 }
 static void pad_shortcut(int which, int standard, float button, const char *about, bool &save) // its name, and at button what changes it
@@ -1182,9 +1269,10 @@ static void pad_shortcut(int which, int standard, float button, const char *abou
 }
 static void draw_gestures(bool &save)
 {
-    if (!section("Gestures")) return;
+    std::string how = "The gestures of Metal Gear Online, for you."; if (g_set.pad_wheel & (g_set.pad_wheel - 1)) how += "\n\nPress " + pad_combo_name(g_set.pad_wheel) + ", keep one of them held, choose with the right stick and let go."; else how += "\n\nHold " + pad_combo_name(g_set.pad_wheel) + ", choose with the right stick and let go."; how += " B cancels.\n\nA gesture is held until you press B, and the left stick changes it.";
+    if (!part("Gestures", how)) return;
     static const char *const AT[] = { "Up", "Up right", "Right", "Down right", "Down", "Down left", "Left", "Up left" }; int from = gesture_state(); bool ok = g_world_ok && (from == GESTURES_IH || from == GESTURES_MGO);
-    ImGui::BeginDisabled(!ok && !g_set.gestures); save |= check("Gesture wheel", &g_set.gestures); ImGui::EndDisabled(); tip("The gestures of Metal Gear Online, for you.");
+    ImGui::BeginDisabled(!ok && !g_set.gestures); save |= check("Gesture wheel", &g_set.gestures); ImGui::EndDisabled();
     if (g_set.gestures && ok) {
         ImGui::Spacing(); const float in = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x; ImGui::Indent(in);
         if (ImGui::BeginTable("wheel", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) {
@@ -1215,7 +1303,8 @@ static void draw_gestures(bool &save)
     }
     ImGui::Spacing();
     if (!g_world_ok) note("Not available with this version of the game."); else if (from == GESTURES_READING) note("Reading Metal Gear Online's files..."); else if (from == GESTURES_NO_MGO) note("These come from Metal Gear Online, which isn't installed. Infinite Heaven has them too: with it in your list, even turned off, they work after a restart."); else if (from == GESTURES_UNKNOWN) note("They were not found in your copy of Metal Gear Online. Infinite Heaven has them too: with it in your list, even turned off, they work after a restart.");
-    else if (g_set.gestures) { WorldState w = world_state(); if (!w.gestures && w.how != WORLD_ONLINE) ImGui::TextColored(C_INFO, "Not loaded yet, they come with the next mission or area you go to."); else if (g_set.pad_wheel & (g_set.pad_wheel - 1)) note("Press %s, keep one of them held, choose with the right stick and let go. B cancels. A gesture is held until you press B, and the left stick changes it.", pad_combo_name(g_set.pad_wheel).c_str()); else note("Hold %s, choose with the right stick and let go. B cancels. A gesture is held until you press B, and the left stick changes it.", pad_combo_name(g_set.pad_wheel).c_str()); }
+    else if (g_set.gestures) { WorldState w = world_state(); if (!w.gestures && w.how != WORLD_ONLINE) ImGui::TextColored(C_INFO, "Not loaded yet, they come with the next mission or area you go to."); }
+    part_end();
 }
 static std::string radio_shown(int line) // in the game's language, if the letters are in the font of this window
 {
@@ -1223,20 +1312,20 @@ static std::string radio_shown(int line) // in the game's language, if the lette
 }
 static void draw_chat(bool &save)
 {
-    ImGui::Spacing(); if (check("Preset texts", &g_set.chat)) save = true; tip("The text messages of Metal Gear Online. They are shown on your screen, nobody else gets them.");
-    if (g_set.chat && !chat_found()) note("Not ready. They are read from Metal Gear Online, which has to be installed."); else if (g_set.chat) note("With the radio lines open, press X. D-pad and A to choose and send, B to go back, X to close. Y is for team or all, R3 for the older messages.");
+    ImGui::Spacing(); if (check("Preset texts", &g_set.chat)) save = true; tip("The text messages of Metal Gear Online. They are shown on your screen, nobody else gets them.\nWith the radio lines open, press X. D-pad and A to choose and send, B to go back, X to close.\nY is for team or all, R3 for the older messages.");
+    if (g_set.chat && !chat_found()) note("Not ready. They are read from Metal Gear Online, which has to be installed.");
 }
 static void draw_radio(bool &save)
 {
-    if (!section("Radio")) return;
-    ImGui::BeginDisabled(!g_world_ok && !g_set.radio); if (check("Radio of Metal Gear Online", &g_set.radio)) { save = true; if (g_set.radio) radio_read(); } ImGui::EndDisabled(); tip("Its radio lines, for your avatar, Snake and Ocelot. Quiet and the soldiers don't have them.");
+    if (!part("Radio", "The radio lines of Metal Gear Online, for your avatar, Snake and Ocelot. Quiet and the soldiers don't have them.\n\nHold LB and press RB: the game's menu then has these lines instead of the commands. Choose with the right stick and let go of LB. Y is for calm or loud.\n\nThey come with the next mission or area you go to.")) return;
+    ImGui::BeginDisabled(!g_world_ok && !g_set.radio); if (check("Radio of Metal Gear Online", &g_set.radio)) { save = true; if (g_set.radio) radio_read(); } ImGui::EndDisabled();
     if (g_set.radio && radio_ready()) {
         static const char *const WHO[] = { "Male A", "Male B", "Male C", "Male D", "Female A", "Female B", "Female C", "Female D" }; static const char *const AT[] = { "Left 1", "Left 2", "Left 3", "Left 4", "Right 1", "Right 2", "Right 3", "Right 4" };
         ImGui::Spacing(); const float in = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x; ImGui::Indent(in);
         if (ImGui::BeginTable("radio", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) {
             for (int c = 0; c < 2; c++) { ImGui::TableSetupColumn(c ? "b" : "a"); ImGui::TableSetupColumn(c ? "d" : "c", 0, 200 * s_scale); }
             auto name = [](const char *t, bool second) { ImGui::TableNextColumn(); if (second) { ImGui::Dummy(ImVec2(8 * s_scale, 0)); ImGui::SameLine(); } ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(t); ImGui::SameLine(0, 10 * s_scale); ImGui::Dummy(ImVec2(0, 0)); ImGui::TableNextColumn(); ImGui::SetNextItemWidth(-1); };
-            ImGui::TableNextRow(); name("Voice", false); if (begin_combo("##voice", WHO[g_set.radio_voice])) { for (int i = 0; i < 8; i++) if (ImGui::Selectable(WHO[i], i == g_set.radio_voice)) { g_set.radio_voice = i; save = true; } ImGui::EndCombo(); } else tip("The voice of your avatar. Snake and Ocelot have their own.");
+            ImGui::TableNextRow(); name("Voice", false); if (begin_combo("##voice", WHO[g_set.radio_voice])) { for (int i = 0; i < 8; i++) if (ImGui::Selectable(WHO[i], i == g_set.radio_voice)) { g_set.radio_voice = i; if (g_set.avatar_voice >= 0) g_set.avatar_voice = i; save = true; } ImGui::EndCombo(); } else tip("The voice of your avatar. Snake and Ocelot have their own.");
             for (int k = 0; k < 8; k++) {
                 const int i = k / 2 + (k & 1) * 4; int &l = g_set.radio_line[i]; ImGui::PushID(i); if (!(k & 1)) ImGui::TableNextRow(); name(AT[i], k & 1);
                 if (begin_combo("##l", l < 0 ? "(empty)" : radio_shown(l).c_str(), ImGuiComboFlags_HeightLarge)) { if (ImGui::Selectable("(empty)", l < 0)) { l = -1; save = true; } for (int n = 0; n < 32; n++) { ImGui::PushID(n); if (ImGui::Selectable(radio_shown(n).c_str(), n == l)) { l = n; save = true; } ImGui::PopID(); } ImGui::EndCombo(); }
@@ -1246,13 +1335,94 @@ static void draw_radio(bool &save)
         }
         draw_chat(save); ImGui::Unindent(in);
     }
-    ImGui::Spacing(); if (g_set.radio && !menu_ok()) note("Not available with this version of the game."); else if (g_set.radio && !radio_ready()) note("Not ready. The lines are read from Metal Gear Online, which has to be installed."); else if (g_set.radio) note("As your avatar, Snake or Ocelot, hold LB and press RB: the game's menu then has these lines instead of the commands. Choose with the right stick and let go of LB. Y is for calm or loud. They come with the next mission or area you go to."); if (g_set.radio && radio_ready() && menu_ok() && !head_there()) note("The title and the buttons in that menu come after a restart.");
+    ImGui::Spacing(); if (g_set.radio && !menu_ok()) note("Not available with this version of the game."); else if (g_set.radio && !radio_ready()) note("Not ready. The lines are read from Metal Gear Online, which has to be installed."); if (g_set.radio && radio_ready() && menu_ok() && !head_there()) note("The title and the buttons in that menu come after a restart.");
+    part_end();
+}
+static bool colour_button(const char *id, const char *c, float size, bool on) // the picture of a colour, or its number
+{
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(3 * s_scale, 3 * s_scale)); if (on) { ImGui::PushStyleColor(ImGuiCol_Button, C_OK); ImGui::PushStyleColor(ImGuiCol_ButtonHovered, C_OK); }
+    void *v = swatch(s_dev, c); const char *n = strrchr(c, '_'); const bool hit = v ? ImGui::ImageButton(id, (ImTextureID)(uintptr_t)v, ImVec2(size, size)) : ImGui::Button((std::string(n ? n + 1 : c) + "##" + id).c_str(), ImVec2(size + 6 * s_scale, size + 6 * s_scale));
+    if (on) ImGui::PopStyleColor(2); ImGui::PopStyleVar(); return hit;
+}
+static const struct { const char *sign, *name; } CLASSES[] = { { "cls_inf", "Infiltrator" }, { "cls_rec", "Scout" }, { "cls_tec", "Enforcer" } };
+static float sign_size() { return ImGui::GetTextLineHeight() + 4 * s_scale; }
+static void draw_sign(int i, bool dim, bool row = false) // row: next to a field, which is higher than text. of a class of Metal Gear Online, or its first letter
+{
+    const float z = sign_size(), up = row ? (z - ImGui::GetFrameHeight()) / 2 : 2 * s_scale; ImVec2 at = ImGui::GetCursorScreenPos(); at.y -= up; const ImVec4 c(1, 1, 1, dim ? .4f : 1); ImGui::Dummy(ImVec2(z, row ? ImGui::GetFrameHeight() : ImGui::GetTextLineHeight())); ImDrawList *d = ImGui::GetWindowDrawList();
+    if (void *v = swatch(s_dev, CLASSES[i].sign)) d->AddImage((ImTextureID)(uintptr_t)v, at, ImVec2(at.x + z, at.y + z), ImVec2(0, 0), ImVec2(1, 1), ImGui::GetColorU32(c));
+    else { const char t[2] = { CLASSES[i].name[0], 0 }; const ImVec2 w = ImGui::CalcTextSize(t); d->AddRect(at, ImVec2(at.x + z, at.y + z), ImGui::GetColorU32(c), 4 * s_scale); d->AddText(ImVec2(at.x + (z - w.x) / 2, at.y + (z - w.y) / 2), ImGui::GetColorU32(c), t); }
+}
+static float signs_width(int which) { int n = 0; for (int i = 0; i < 3; i++) n += which >> i & 1; return n ? n * sign_size() + (n - 1) * 6 * s_scale : 0; }
+static void draw_signs(int which, bool dim, bool row = false) { const float y = ImGui::GetCursorPosY(); bool first = true; for (int i = 0; i < 3; i++) if (which >> i & 1) { if (!first) ImGui::SameLine(0, 6 * s_scale); first = false; ImGui::SetCursorPosY(y); draw_sign(i, dim, row); } }
+static void gear_help() // what the "?" next to Gear says
+{
+    if (!ImGui::IsItemHovered()) return;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * s_scale, 14 * s_scale)); if (ImGui::BeginTooltip()) {
+        auto space = [] { ImGui::Dummy(ImVec2(1, 4 * s_scale)); }; ImGui::PushTextWrapPos(430 * s_scale); ImGui::TextUnformatted("What goes together"); space();
+        for (int i = 0; i < 3; i++) { draw_sign(i, false); ImGui::SameLine(0, 10 * s_scale); ImGui::TextUnformatted(CLASSES[i].name); if (i < 2) ImGui::SameLine(0, 24 * s_scale); } space();
+        ImGui::TextUnformatted(g_set.free_gear ? "Bypass limitations is on, so everything can be worn with everything. The icon next to a vest is the class it was made for." : "As in Metal Gear Online, many pieces belong to one of these three classes. An outfit, a vest and headgear go together if they share an icon. Pieces without one go with all classes, but some outfits only take some of the headgear."); space();
+        if (!g_set.free_gear) { ImGui::TextUnformatted("Outfits with \"no vests\" are complete, nothing goes over the chest."); space(); }
+        if (!g_set.free_gear) { ImGui::TextUnformatted("Grey pieces don't go with what you have picked now. You can still pick one, it shows as soon as it fits."); space(); }
+        ImGui::TextUnformatted(g_set.free_gear ? "Pieces that were not made for each other can clip." : "Masks that belong to a suit are only worn with that suit. Eyewear only goes with hats that leave room for it."); space();
+        ImGui::TextUnformatted("The outfits have their own left arm, so the bionic arm's gadgets are off while you wear one."); ImGui::PopTextWrapPos(); ImGui::EndTooltip(); }
+    ImGui::PopStyleVar();
+}
+static bool gear_item(int slot, const GearPiece &a, bool on) // one line of a list, with the signs on its right
+{
+    const bool dim = slot != 3 && !gear_fits(slot, a.id); const int c = gear_classes(slot, a.id); if (dim) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled)); const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x - 6 * s_scale; const bool hit = ImGui::Selectable(a.name, on, ImGuiSelectableFlags_AllowOverlap); if (dim) ImGui::PopStyleColor();
+    if (c) { ImGui::SameLine(right - signs_width(c)); draw_signs(c, dim); } else if (slot == 3) { ImGui::SameLine(right - ImGui::CalcTextSize("no vests").x); ImGui::TextDisabled("no vests"); } return hit;
+}
+static void draw_face(bool &save) // what is on the avatar's face. Each body has its own
+{
+    if (!part("Details of the face", "", nullptr, false)) return; int *p = g_set.avatar_pick[g_set.woman]; const float x = ImGui::GetCursorPosX() - part_x() + 110 * s_scale;
+    const char *const as = !g_set.woman && !g_set.man_face ? "Your own" : "The one of this face"; char t[40];
+    auto one = [&](const char *what, int i, int n, auto name) {
+        ImGui::PushID(i); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(what); ImGui::SameLine(x); ImGui::SetNextItemWidth(266 * s_scale); std::string now = p[i] < 0 ? as : name(p[i]);
+        if (begin_combo("##d", now.c_str(), ImGuiComboFlags_HeightLarge)) { for (int k = -1; k < n; k++) { ImGui::PushID(k); if (ImGui::Selectable(k < 0 ? as : name(k), k == p[i]) && k != p[i]) { p[i] = k; save = true; } ImGui::PopID(); } ImGui::EndCombo(); }
+        ImGui::Spacing(); ImGui::PopID(); };
+    auto num = [&](const char *w) { return [&t, w](int k) -> const char * { snprintf(t, sizeof t, "%s %d", w, k + 1); return t; }; };
+    auto eye = [&](int k) -> const char * { snprintf(t, sizeof t, "Color %d%c", k / 2 + 1, 'a' + k % 2); return t; };
+    if (!g_set.woman) one("Hair", PICK_CUT, 4, [&](int k) -> const char * { if (k > 2) return "None"; snprintf(t, sizeof t, "Haircut %d", k + 1); return t; });
+    one("Hair color", PICK_HAIR, 5, num("Color")); one("Skin", PICK_SKIN, 5, num("Tone")); one("Eyes", PICK_EYES, 16, eye); one("Second eye", PICK_EYE2, 16, eye); one("Eyebrows", PICK_BROWS, 11, num("Style"));
+    if (!g_set.woman) { one("Beard", PICK_BEARD, 6, [&](int k) -> const char * { if (k > 4) return "None"; snprintf(t, sizeof t, "Style %d", k + 1); return t; }); one("Beard length", PICK_LENGTH, 3, num("Length")); }
+    one("Scars, paint", PICK_MARK, 31, [&](int k) -> const char * { if (!k) return "None"; if (k < 6) snprintf(t, sizeof t, "Scar %d", k); else if (k < 26) snprintf(t, sizeof t, "Paint %d%c", (k - 6) / 2 + 1, 'a' + k % 2); else snprintf(t, sizeof t, "Mark %d", k - 25); return t; });
+    bool any = false; for (int i = 0; i < AVATAR_PICKS; i++) any |= p[i] >= 0; ImGui::BeginDisabled(!any); if (ImGui::Button("Undo these")) { for (int i = 0; i < AVATAR_PICKS; i++) p[i] = -1; save = true; } ImGui::EndDisabled(); part_end();
+}
+static void draw_shape(bool &save) // the sliders for its shape, as in the game's own editor. A change is shown when the slider is let go: the character is loaded again for it
+{
+    if (!part("Shape of the face", "", nullptr, false)) return; static int part, held = -1; static float at; const float left = ImGui::GetCursorPosX() - part_x(); int8_t *v = g_set.avatar_slide[g_set.woman].v;
+    ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Part"); ImGui::SameLine(left + 110 * s_scale); ImGui::SetNextItemWidth(266 * s_scale); if (begin_combo("##part", FACE_PARTS[part].name)) { for (int k = 0; k < 6; k++) if (ImGui::Selectable(FACE_PARTS[k].name, k == part)) part = k; ImGui::EndCombo(); } ImGui::Spacing(); ImGui::Spacing();
+    const FacePart &p = FACE_PARTS[part]; std::string names[12]; float wide = 96 * s_scale; for (int i = 0; i < p.n; i++) { std::string &t = names[i]; t = p.s[i].name; wide = std::max(wide, ImGui::CalcTextSize(t.c_str()).x); } wide += 14 * s_scale;
+    for (int i = 0; i < p.n; i++) {
+        const int k = g_set.woman ? p.s[i].her : p.s[i].at, id = g_set.woman * 60 + k; float x = held == id ? at : v[k] >= 0 ? v[k] : gear_slider(k); ImGui::PushID(id);
+        ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(names[i].c_str()); ImGui::SameLine(left + wide); ImGui::SetNextItemWidth(220 * s_scale); const bool moved = slider("##s", &x, 0, 10, "%.0f"); x = roundf(x); if (moved) held = id, at = x;
+        if (ImGui::IsItemDeactivated() && held == id) { held = -1; if ((int)x != (v[k] >= 0 ? v[k] : gear_slider(k))) { v[k] = (int)x == gear_slider(k) ? -1 : (int8_t)x; save = true; } }
+        ImGui::SameLine(0, 10 * s_scale); ImGui::BeginDisabled(v[k] < 0); if (ImGui::Button("Default")) { v[k] = -1; save = true; } ImGui::EndDisabled(); ImGui::Spacing(); ImGui::PopID();
+    }
+    bool any = false; for (int i = 0; i < 60; i++) any |= v[i] >= 0; ImGui::Spacing(); ImGui::BeginDisabled(!any); if (ImGui::Button("Undo all of them")) { memset(v, -1, 60); save = true; } ImGui::EndDisabled(); part_end();
+}
+static bool draw_colours(const GearPiece &g) // below the piece that they belong to
+{
+    bool save = false; const float x = 110 * s_scale;
+    for (int w = 0; w < 2; w++) {
+        const char *now = nullptr; const auto all = gear_colours(g, w, &now); if (all.empty() || !now) continue; ImGui::PushID(w);
+        static float top; if (!w) { ImGui::Spacing(); top = ImGui::GetCursorPosY(); } else ImGui::SameLine(0, 24 * s_scale); ImGui::SetCursorPosY(top + (32 * s_scale - ImGui::GetTextLineHeight()) / 2); ImGui::TextUnformatted(w ? all.size() > 3 ? "Shirt color" : "Second color" : "Color"); // in the middle of the picture next to it
+        if (w) ImGui::SameLine(0, 12 * s_scale); else ImGui::SameLine(x); ImGui::SetCursorPosY(top);
+        if (colour_button("now", now, 26 * s_scale, false)) ImGui::OpenPopup("colors"); tip("Change the color");
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(16 * s_scale, 14 * s_scale)); if (ImGui::BeginPopup("colors")) {
+            auto put_on = [&](const char *c) { const char *own = w ? g.second : g.colour; if (!strcmp(c, own)) g_set.gear_colour[w].erase(g.id); else g_set.gear_colour[w][g.id] = c; save = true; };
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8 * s_scale, 8 * s_scale)); static const struct { int from; const char *name; } PART[] = { { 0, "Colors" }, { 35, "Metals" }, { 49, "Patterns" } };
+            for (int i = 0, in = 0; i < (int)all.size(); i++, in++) { if (all.size() > 3) for (auto &p : PART) if (p.from == i) { if (i) ImGui::Dummy(ImVec2(1, 6 * s_scale)); ImGui::TextDisabled("%s", p.name); in = 0; } if (in % 12) ImGui::SameLine(); if (colour_button(all[i], all[i], 32 * s_scale, !strcmp(all[i], now))) put_on(all[i]); }
+            ImGui::PopStyleVar(); ImGui::Dummy(ImVec2(1, 6 * s_scale)); if (ImGui::Button("Default")) put_on(w ? g.second : g.colour); ImGui::EndPopup(); }
+        ImGui::PopStyleVar(); ImGui::PopID();
+    }
+    return save;
 }
 static void draw_tweaks()
 {
     bool save = false; ImGui::BeginChild("tweaks", ImVec2(0, 0), ImGuiChildFlags_NavFlattened);
-    if (section("Look")) {
-        note(g_set.look_fx && g_effect_ok ? "Shows another outfit on your character. The one you selected in the game stays selected, but the effects are those of the outfit you pick here. Mods for it show up too." : "Shows another outfit on your character. The one you selected in the game stays selected, with its effects. Mods for the outfit you pick here show up too."); ImGui::Spacing(); ImGui::Spacing();
+    std::string about = "Shows another outfit on your character. The one you selected in the game stays selected, "; about += g_set.look_fx && g_effect_ok ? "but the effects are those of the outfit you pick here. Mods for it show up too." : "with its effects. Mods for the outfit you pick here show up too.";
+    if (section("Look", about + "\n\nWith your own avatar, a look that has its own head can take a moment longer after loading: the game prepares your face first.")) {
         static const char *const WHO[] = { "Snake", "Male soldiers", "Female soldiers", "Quiet" }; int me = look_who(); WorldState w = world_state();
         static const struct { int id, type; const char *name; } PLAY[] = { { 0, -1, "The one you selected" }, { 4, 0, "Snake" }, { 1, 3, "Your avatar" }, { 2, 5, "Ocelot" }, { 3, 6, "Quiet" } }; const int who = std::max(0, g_set.avatar); int at = 0; for (int i = 0; i < 5; i++) if (PLAY[i].id == who) at = i;
         ImGui::BeginDisabled(!g_world_ok || !g_player_ok); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Play as"); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(290 * s_scale);
@@ -1263,7 +1433,7 @@ static void draw_tweaks()
                 if (i == 1 && !w.has_avatar) tip("You haven't made an avatar yet."); ImGui::EndDisabled();
             }
             ImGui::EndCombo();
-        } else tip("The one you selected: who you pick when you prepare a mission. Choose this to play as one of your soldiers.\nThe others are who you are in every mission, whoever you pick there.\nOcelot and Quiet are the real ones from FOBs, with their own voice and abilities, not just a look.");
+        } ImGui::SameLine(0, 10 * s_scale); ImGui::PushID("play as"); help_circle(nullptr); help_text("The one you selected: who you pick when you prepare a mission. Choose this to play as one of your soldiers.\n\nThe others are who you are in every mission, whoever you pick there.\n\nOcelot and Quiet are the real ones from FOBs, with their own voice and abilities, not just a look."); ImGui::PopID();
         ImGui::EndDisabled(); ImGui::Spacing(); ImGui::Spacing();
         ImGui::BeginDisabled(!g_look_ok);
         if (ImGui::BeginTable("look", 3, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX, ImVec2(0, 0))) {
@@ -1291,6 +1461,7 @@ static void draw_tweaks()
         }
         ImGui::Spacing(); ImGui::BeginDisabled(!g_effect_ok); if (check("Effects of the outfit", &g_set.look_fx)) save = true; ImGui::EndDisabled();
         tip("On: a look counts as worn. Raiden is faster, the Battle Dress protects you, and hiding goes by the camo you see.\nOff: only for show, everything goes by the outfit you selected in the game.\nSkull Face has none of his own. Always off in online missions.");
+        if (check("Keep the horn small", &g_set.horn_small)) save = true; tip("For Snake and your avatar. The game makes the shrapnel in the forehead grow with your demon points.\nThe points still count, this only changes how it looks.");
         ImGui::EndDisabled(); ImGui::Spacing();
         if (!g_look_ok) note("Not available with this version of the game.");
         else if (const char *why = g_look_note) ImGui::TextColored(C_WARN, "%s", why);
@@ -1300,9 +1471,52 @@ static void draw_tweaks()
         else if (me >= 0 && look_paused(me)) { ImGui::PushTextWrapPos(0); ImGui::TextColored(C_INFO, "This look comes back in the next mission. It did not load next to your avatar, who is in the Aerial Command Center too."); ImGui::PopTextWrapPos(); }
         else if (look_waiting() && me >= 0) ImGui::TextColored(C_INFO, "Changing... go back to the game if it takes long");
         else if (me >= 0 && me < 3 && look_armless(g_set.look[me])) note("This look has its own left arm, so the bionic arm's gadgets are off while you wear it.");
-        else note("With your own avatar, a look that has its own head can take a moment longer after loading: the game prepares your face first.");
+        ImGui::Spacing(); ImGui::Spacing(); draw_weapons(save);
     }
-    draw_gestures(save); draw_radio(save); draw_world(save); if (section("Completed side ops")) draw_side_ops(); ImGui::EndChild(); if (save) settings_save();
+    const bool custom = section("Customization");
+    if (custom && part("Avatar", "For your own avatar, Snake never wears any of it. Everything is read from your copy of Metal Gear Online.")) {
+        static const char *const SLOT[GEAR_SLOTS] = { "Headgear", "Eyes", "Chest", "Outfit" };
+        auto voice = [&] {
+        if (g_voice_ok) {
+            static const char *const VOICE[] = { "Male A", "Male B", "Male C", "Male D", "Female A", "Female B", "Female C", "Female D" }; const int v = g_set.avatar_voice;
+            ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Voice"); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(290 * s_scale);
+            if (begin_combo("##avatar voice", v < 0 ? "Not picked yet" : VOICE[v])) { for (int k = 0; k < 8; k++) if (ImGui::Selectable(VOICE[k], k == v) && k != v) { g_set.avatar_voice = g_set.radio_voice = k; save = true; } ImGui::EndCombo(); } else tip("Who your avatar sounds like in close combat, when hurt and so on.\nThe radio lines use the same voice."); ImGui::Spacing();
+        }
+        };
+        if (gear_can_woman()) {
+            static bool put_on; const float x = 110 * s_scale; auto choose = [&](const char *what, const char *id, const char *const *names, int n, int &v) { ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(what); ImGui::SameLine(x); ImGui::SetNextItemWidth(290 * s_scale); bool hit = false; if (begin_combo(id, names[v])) { for (int k = 0; k < n; k++) if (ImGui::Selectable(names[k], k == v)) hit |= k != v, v = k; ImGui::EndCombo(); } ImGui::Spacing(); save |= hit; return hit; };
+            static const char *const BODY[] = { "Male", "Female" }, *const CUT[] = { "The one of this face", "Haircut 1", "Haircut 2", "Haircut 3", "Haircut 4" }; static char face[HER_FACES][12]; static const char *FACE[HER_FACES]; for (int k = 0; k < HER_FACES; k++) { snprintf(face[k], 12, "Face %d", k + 1); FACE[k] = face[k]; } int b = g_set.woman;
+            ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Presets"); tip("Keeps the whole avatar: face, shape, hair, voice, clothes and their colours.\nFour for each body."); static int over = -1, over_b; if (over_b != b) over = -1, over_b = b; // the one that asks before it is replaced
+            for (int i = 0; i < 4; i++) {
+                const bool there = g_set.preset[g_set.woman][i].used; ImGui::PushID(i + 700); if (i) ImGui::SetCursorPosX(part_x() + x); else ImGui::SameLine(x); ImGui::AlignTextToFramePadding(); ImGui::Text("%d", i + 1); ImGui::SameLine(x + 24 * s_scale);
+                if (over == i) { ImGui::TextUnformatted("Replace this one?"); ImGui::SameLine(0, 14 * s_scale); if (ImGui::Button("Replace")) { preset_take(i); over = -1; save = true; } ImGui::SameLine(0, 8 * s_scale); if (ImGui::Button("Cancel")) over = -1; }
+                else { ImGui::BeginDisabled(!there); if (ImGui::Button("Wear", ImVec2(80 * s_scale, 0))) { preset_wear(i); save = true; } ImGui::EndDisabled(); ImGui::SameLine(0, 8 * s_scale); if (ImGui::Button("Save current", ImVec2(120 * s_scale, 0))) { if (there) over = i; else preset_take(i), save = true; } if (!there) { ImGui::SameLine(0, 14 * s_scale); ImGui::TextDisabled("Empty"); } }
+                ImGui::PopID();
+            } ImGui::Spacing(); ImGui::Spacing();
+            if (choose("Body", "##body", BODY, 2, b)) { g_set.woman = b != 0; static bool spoke; if (b && g_set.avatar_voice < 0) { g_set.avatar_voice = g_set.radio_voice = g_set.radio_voice < 4 ? 4 : g_set.radio_voice; spoke = true; } else if (!b && spoke) { g_set.avatar_voice = -1; spoke = false; } if (b && g_set.gear[3].empty()) { g_set.gear[3] = "inb_m03"; put_on = true; } else if (!b && put_on) { g_set.gear[3].clear(); put_on = false; } }
+            voice();
+            static const char *OWN_FACE[HER_FACES + 1] = { "Your own" }; for (int k = 0; k < HER_FACES; k++) OWN_FACE[k + 1] = FACE[k];
+            if (g_set.woman) { choose("Face", "##face", FACE, HER_FACES, g_set.her_face); choose("Hair", "##hair", CUT, 5, g_set.her_hair); } else if (look_can_face()) choose("Face", "##face", OWN_FACE, HER_FACES + 1, g_set.man_face);
+            if (look_can_face()) draw_face(save), draw_shape(save);
+            ImGui::Spacing(); ImGui::Spacing();
+        } else voice();
+        if (part("Gear", "", gear_help)) {
+        for (int i : { 3, 0, 1, 2 }) {
+            ImGui::PushID(i); auto all = gear_list(i); const char *now = "None"; for (auto &a : all) if (g_set.gear[i] == a.id) now = a.name; const float line = ImGui::GetCursorPosY();
+            ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(SLOT[i]); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(290 * s_scale);
+            if (begin_combo("##gear", now, ImGuiComboFlags_HeightLarge)) { if (!(i == 3 && g_set.woman) && ImGui::Selectable("None", g_set.gear[i].empty())) { g_set.gear[i].clear(); save = true; } for (auto &a : all) if (gear_item(i, a, g_set.gear[i] == a.id)) { g_set.gear[i] = a.id; save = true; } ImGui::EndCombo(); }
+            if (const int c = gear_classes(i, g_set.gear[i])) { ImGui::SameLine(0, 14 * s_scale); draw_signs(c, i != 3 && !gear_fits(i), true); } else if (i == 3 && !g_set.gear[3].empty()) { ImGui::SameLine(0, 14 * s_scale); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("no vests"); }
+            if (i == 1 && !g_set.gear[1].empty() && !gear_fits(1)) { ImGui::SameLine(0, 14 * s_scale); ImGui::TextDisabled("%s", gear_why(1)); } else if (i != 1 && !g_set.gear[i].empty() && !gear_fits(i)) { ImGui::SameLine(0, 14 * s_scale); ImGui::SetCursorPosY(line); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", gear_why(i)); } else for (auto &a : all) if (g_set.gear[i] == a.id) save |= draw_colours(a);
+            ImGui::PopID(); ImGui::Spacing();
+        }
+        if (g_set.woman && g_set.gear[3] == "cms_m01" && gear_can_woman()) { ImGui::Spacing(); save |= check("Chest physics for this outfit", &g_set.more_physics); tip("Metal Gear Online made it ready for them, but never turned them on.\nCipher uses the ones of the suits."); ImGui::Spacing(); }
+        save |= check("Bypass limitations (experimental)", &g_set.free_gear); ImGui::SameLine(0, 8 * s_scale); ImGui::PushID("free"); help_circle(nullptr); help_text("Off: gear goes together as in Metal Gear Online.\n\nOn: everything can be worn with everything.\n\nPieces can clip into each other or look wrong with it, above all while you move. Turning it off again takes off what doesn't go together. It stays picked."); ImGui::PopID();
+        bool bad = false; const char *st = gear_state(&bad); ImGui::Spacing(); if (bad) ImGui::TextColored(C_WARN, "%s", st); else note("%s", st); part_end();
+        }
+        part_end();
+    }
+    if (custom) draw_gestures(save), draw_radio(save);
+    draw_camera(save); draw_world(save); ImGui::EndChild(); if (save) settings_save();
 }
 static void draw_settings()
 {
@@ -1354,6 +1568,8 @@ static void draw_settings()
         save |= check("Enable new mods automatically", &g_set.new_mods_enabled);
         save |= check("Show startup popup", &g_set.toast);
         if (g_set.toast) { ImGui::SameLine(0, gap); ImGui::SetNextItemWidth(160 * s_scale); slider("##toastsec", &g_set.toast_seconds, 2, 20, "%.0f s"); save |= ImGui::IsItemDeactivatedAfterEdit(); }
+        save |= check("Show file names in the list", &g_set.file_names); tip("The list of mods shows the names of the files instead of the names of the mods.");
+        save |= check("Lock the window", &g_set.lock_window); tip("Cipher's window can't be moved or resized.\nOtherwise it moves by its title bar and resizes by its edges.");
         save |= check("Show recent activity", &g_set.show_activity); tip("Panel at the bottom of the Mods tab listing what Cipher just did.");
         save |= check("Detailed file logging (for troubleshooting)", &g_set.trace_log); tip("Writes every file the game asks for to cipher.log. Makes the log much bigger.");
     }
@@ -1366,9 +1582,15 @@ static void draw_settings()
     }
     ImGui::Spacing(); ImGui::Separator(); ImGui::Spacing();
     if (ImGui::Button("Open Cipher folder")) ShellExecuteW(NULL, L"open", g_home.c_str(), NULL, NULL, SW_SHOWNORMAL);
-    ImGui::SameLine(); if (ImGui::Button("Reset to defaults")) { Settings d; d.toggle_key = g_set.toggle_key; d.cam_key = g_set.cam_key; d.open = g_set.open; d.ignored = g_set.ignored; d.avatar = g_set.avatar; memcpy(d.look, g_set.look, sizeof d.look); memcpy(d.look_camo, g_set.look_camo, sizeof d.look_camo); g_set = d; s_pad_msg.clear(); look = save = true; }
-    tip("All settings on this tab. The open/close key stays as it is, and so do your mods.");
-    ImGui::SameLine(); restart_button("settings"); ImGui::SameLine(); if (ImGui::Button("Reset window size")) s_reset_size = true;
+    next_button("Reset this tab..."); if (ImGui::Button("Reset this tab...")) ImGui::OpenPopup("Reset this tab?###tabreset");
+    tip("The options on this tab only. Your mods and what you chose in Tweaks stay as they are.");
+    if (confirm("Reset this tab?###tabreset", "Updates, appearance, controls, behaviour and advanced go back to their defaults.", "Your mods, Tweaks, Infinite Heaven's options and the open/close key stay as they are.", "Reset")) {
+        settings_keep(); const Settings d; Settings &g = g_set; g.update_check = d.update_check; g.theme = d.theme; g.font = d.font; g.ui_scale = d.ui_scale; g.opacity = d.opacity; g.rounding = d.rounding; g.custom_accent = d.custom_accent;
+        memcpy(g.accent, d.accent, sizeof g.accent); memcpy(g.custom_part, d.custom_part, sizeof g.custom_part); memcpy(g.part, d.part, sizeof g.part); g.pad_toggle = d.pad_toggle; g.pad_combo = d.pad_combo; g.pad_back = d.pad_back; g.block_input = d.block_input;
+        g.new_mods_enabled = d.new_mods_enabled; g.toast = d.toast; g.toast_seconds = d.toast_seconds; g.show_activity = d.show_activity; g.file_names = d.file_names; g.lock_window = d.lock_window; g.trace_log = d.trace_log; g.live_models = d.live_models; g.live_textures = d.live_textures; g.hide_swaps = d.hide_swaps;
+        s_pad_msg.clear(); look = save = true;
+    }
+    next_button("Restart game"); restart_button("settings"); next_button("Reset window size"); if (ImGui::Button("Reset window size")) s_reset_size = true;
     ImGui::EndChild(); if (look) s_restyle = true;
     if (save) settings_save();
 }
@@ -1389,7 +1611,7 @@ static void draw_ui()
     ImGuiCond when = s_reset_size ? ImGuiCond_Always : ImGuiCond_FirstUseEver; s_reset_size = false;
     ImGui::SetNextWindowSize(ImVec2(900 * s_scale, 600 * s_scale), when); ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * .5f, io.DisplaySize.y * .5f), when, ImVec2(.5f, .5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(520 * s_scale, 380 * s_scale), ImVec2(FLT_MAX, FLT_MAX));
-    if (ImGui::Begin("Cipher " CIPHER_VERSION "###cipher", &s_visible, ImGuiWindowFlags_NoCollapse)) { s_win_pos = ImGui::GetWindowPos(); s_win_size = ImGui::GetWindowSize(); }
+    if (ImGui::Begin("Cipher " CIPHER_VERSION "###cipher", &s_visible, ImGuiWindowFlags_NoCollapse | (g_set.lock_window ? ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize : 0))) { s_win_pos = ImGui::GetWindowPos(); s_win_size = ImGui::GetWindowSize(); }
     if (ImGui::BeginTabBar("tabs")) {
         std::string open = key_name(g_set.toggle_key), t; if (g_set.pad_toggle && s_pads) open += " or " + pad_combo_name(g_set.pad_back); // how to change between the game and this window, at the end of the row of tabs
         if (s_away) t = open + ": use this window"; else if (g_set.pad_toggle && s_pads) t = pad_combo_name(g_set.pad_back) + ": back to the game";
@@ -1416,10 +1638,10 @@ static bool init(IDXGISwapChain *sc)
     DXGI_SWAP_CHAIN_DESC d; if (FAILED(sc->GetDesc(&d)) || !d.OutputWindow || !IsWindowVisible(d.OutputWindow)) return false;
     if (FAILED(sc->GetDevice(__uuidof(ID3D11Device), (void **)&s_dev)) || !s_dev) { s_failed = true; put("! overlay: this is not a Direct3D 11 swap chain"); return false; }
     s_dev->GetImmediateContext(&s_ctx); g_game_hwnd = d.OutputWindow; s_bh = d.BufferDesc.Height ? d.BufferDesc.Height : 1080;
-    IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImGuiIO &io = ImGui::GetIO(); s_ini = narrow(g_home + L"\\imgui.ini"); io.IniFilename = s_ini.c_str(); io.ConfigDebugHighlightIdConflicts = false; /* a message for programmers */ io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange | ImGuiConfigFlags_NavEnableGamepad;
+    IMGUI_CHECKVERSION(); ImGui::CreateContext(); ImGuiIO &io = ImGui::GetIO(); s_ini = narrow(g_home + L"\\imgui.ini"); io.IniFilename = s_ini.c_str(); io.ConfigWindowsMoveFromTitleBarOnly = true; io.ConfigDebugHighlightIdConflicts = false; /* a message for programmers */ io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange | ImGuiConfigFlags_NavEnableGamepad;
     apply_look(); ImGui_ImplWin32_Init(g_game_hwnd); ImGui_ImplDX11_Init(s_dev, s_ctx); DragAcceptFiles(g_game_hwnd, TRUE);
     s_oldproc = (WNDPROC)SetWindowLongPtrW(g_game_hwnd, GWLP_WNDPROC, (LONG_PTR)wndproc); s_toast_until = g_set.toast ? GetTickCount() + (DWORD)(g_set.toast_seconds * 1000) : 0;
-    put("overlay ready: %ux%u, format %d, %u buffer(s), scale %.2f", d.BufferDesc.Width, d.BufferDesc.Height, (int)d.BufferDesc.Format, d.BufferCount, s_scale); return s_init = true;
+    put("threads: %d stops skipped while starting", freeze_skipped()); put("overlay ready: %ux%u, format %d, %u buffer(s), scale %.2f", d.BufferDesc.Width, d.BufferDesc.Height, (int)d.BufferDesc.Format, d.BufferCount, s_scale); return s_init = true;
 }
 // The game's screen is sRGB: it would brighten ImGui's colours a second time and wash them out.
 // Drawn through a plain view of the same buffer where possible, otherwise the colours are converted first.

@@ -1,6 +1,6 @@
 # Cipher documentation
 
-This document covers Cipher 0.11.0.
+This document covers Cipher 0.22.0.
 
 - [Overview](#overview)
 - [Folders and files](#folders-and-files)
@@ -38,16 +38,20 @@ Everything is in a `cipher` folder next to `mgsvtpp.exe`:
 | `mods/` | Your mods: `.mgsv` files, or folders |
 | `mods.cfg` | The list: order, what is on, folders, separators and given names |
 | `settings.ini` | Settings |
+| `settings_before_reset.ini` | Your settings from before you last reset them |
 | `cipher.log` | What happened since the game started |
 | `gamefiles.cfg` | What Cipher has put in the game folder |
 | `backup/` | Files that were in the game folder before a mod replaced them |
 | `leftover/` | Side ops of removed mods, whose files are gone |
 | `side_ops.txt` | How far you got with side ops whose mod is off |
+| `backups/` | [Backups](#backups) of the mod list |
 | `kept/` | Files from a mod that you or the game changed, such as settings |
 | `old/` | Replaced files and deleted `.mgsv` mods, emptied when the game starts |
 | `deleted/` | Mod folders you deleted in the window. Cipher never empties it |
 | `live/`, `live.txt`, `live_ok.txt`, `live_side.txt`, `live_busy.txt` | Scripts being handed to Infinite Heaven, see [Scripts through Infinite Heaven](#scripts-through-infinite-heaven) |
 | `ih_ask.txt`, `ih_say.txt` | Cipher and Infinite Heaven talking about its options, see [Infinite Heaven's options](#infinite-heavens-options) |
+| `gear.tmp` | Only there while your avatar's gear is loading |
+| `ih_restore.txt` | Infinite Heaven's settings from a backup, on their way back |
 | `look.tmp` | Only there while a look is loading, see [Looks](#tweaks) |
 | `incoming/` | Mods being added. Usually not there |
 | `imgui.ini` | Size and position of the window |
@@ -62,6 +66,7 @@ Open it with **F9**, or **Back + Start** on a controller. Both can be changed in
 
 The top of the list has the highest priority. New mods are added at the top.
 
+- **Search** by name, file name or author with the box above the list.
 - **Move a mod** by dragging it onto another row. A line shows where it will go. Drop it on a folder to put it inside, or on the bar under the list to take it out.
 - **Move with a controller** by holding **A** (Cross) on a mod, separator or folder and pressing up or down. Let go to leave it there, or press **B** (Circle) while still holding to put it back. A mod goes into the open folders it meets and out again at the other end. A separator takes everything under it along, and a folder stays in the folder it is in.
 - **Select several** by holding Ctrl or Shift while clicking, then drag one of them to move them all.
@@ -99,6 +104,26 @@ A file shown as **[not needed yet]** is fine: the game just hasn't asked for it.
 - **Folders** with the same layout as the inside of a `.mgsv`, for example `cipher/mods/My mod/Assets/tpp/...`. This is handy while making a mod. Files for the game folder go in `GameDir`, and a `metadata.xml` can hold the name, version and author.
 
 **`.zip` files** can be added as downloaded. Cipher takes the `.mgsv` out and deletes the `.zip`. This only happens to the one in `cipher/mods`: a file you add from somewhere else is copied first, and the original stays where it is. If there is more than one mod in a `.zip`, new ones start turned off so you can pick. `.7z` and `.rar` files have to be extracted first.
+
+### Backups
+
+**Backups** under the list saves how it is now and brings it back later.
+
+- **List only** saves the order, folders, separators, given names, which mods are on and off, and Infinite Heaven's settings. It is a tiny `.cipherlist` file, good for switching between setups.
+- **With mods** saves the same and all mod files in one `.zip`, good for moving to another computer or installing the game again. It is as big as your mods.
+
+With **Only the mods that are on**, the mods that are turned off are left out of either kind.
+
+**Restore** asks what you want back:
+
+- **Everything:** the list as it was. If the backup has the mods, those that are missing are put back too. Mods you still have stay as they are, also when they are a newer version.
+- **Only turn mods on and off:** your list keeps its order and folders.
+
+Mods that are not in the backup are turned off, and never deleted. If the backup has mods that you don't, their names are shown under Recent activity. The list from before, with Infinite Heaven's settings, is always kept as **Before the last restore**.
+
+**Infinite Heaven's settings too** also puts its options back to how they were in the backup, without a restart. If Infinite Heaven isn't running, they come back the next time it does, in a mission or the Aerial Command Center. Options of its add-ons that aren't loaded yet follow after a restart.
+
+To use a backup from somewhere else, drop it onto the game window or use **Add mods**. Backups are files in `cipher/backups`. Cipher's own settings are not part of them.
 
 ### Updating a mod
 
@@ -202,7 +227,35 @@ Shows another outfit on your character while the one you selected in the game st
 - Looks with their own head show in the Aerial Command Center (ACC) too. Your avatar is there with you and borrows its body from the same files, so it wears the same look. If it ever doesn't load, Cipher goes back to your selected outfit there until the next mission.
 - If a look doesn't load, Cipher goes back to the selected outfit by itself. If the game closes while a look is loading, that look is off at the next start.
 
-### Gestures
+#### Weapons you carry
+
+Hides the weapon on your back, the one on your hip, or both. You still carry them. They show while you aim, shoot or reload with them.
+
+With **Hide them the moment you stop aiming** on, which is the default, they disappear out of your hands as soon as you let go. Turn it off to have them stay until they are put away.
+
+### Customization
+
+#### Avatar
+
+For your own avatar. Snake never wears any of it. Everything is read from the copy of Metal Gear Online in your game folder (`mgo`), and nothing is copied or written. What you change shows while you play, after your character is loaded again for a moment.
+
+- **Presets** keep the whole avatar: face, shape, hair, voice, clothes and their colors. There are four for each body.
+- **Body** is male or female. A woman always wears one of the outfits below.
+- **Voice** is one of the eight of Metal Gear Online. It is used in close combat, when you are hurt and so on, and for the [radio lines](#radio).
+- **Face** is your own or one of Metal Gear Online's 28. A woman has 28 of her own, and four haircuts.
+- **Details of the face** has hair, hair color, skin, eyes, eyebrows, beard, scars and paint.
+- **Shape of the face** has sliders for each part of it. A change shows when you let go of the slider. The small ones are easiest to see up close.
+
+**Gear** is the outfit, headgear, eyewear and vest, with the colors and patterns each one has.
+
+- As in Metal Gear Online, many pieces belong to one of three classes. An outfit, a vest and headgear go together if they share an icon. Pieces without one go with all classes, but some outfits only take some of the headgear, and those with **no vests** are complete. Masks that belong to a suit are only worn with that suit.
+- Grey pieces don't go with what you have picked now. You can still pick one, and it shows as soon as it fits.
+- **Bypass limitations** (experimental) lets you wear everything with everything. Pieces that were not made for each other can clip into each other or look wrong, above all while you move.
+- The outfits have their own left arm, so the bionic arm's gadgets are off while you wear one. With **Outfit** on None you keep your own.
+- If your avatar doesn't load with something, Cipher turns the gear off by itself.
+- It can't be changed while you prepare a mission.
+
+#### Gestures
 
 The gestures of Metal Gear Online, for the character you play as. Turn on **Gesture wheel** and pick the 8 that are on it. Their animations load together with every mission, so the wheel works right away.
 
@@ -217,13 +270,14 @@ The gestures of Metal Gear Online, for the character you play as. Turn on **Gest
 - It opens while you stand or crouch, not while you aim, ride, carry someone or do something else, and not in the Aerial Command Center or online missions. It needs a controller.
 - The animations are read from the copy of Metal Gear Online in your game folder (`mgo`). Nothing is copied or written. With Infinite Heaven on, its copy of them is used. That is also where they come from if Metal Gear Online doesn't have them, even with Infinite Heaven turned off.
 
-### Radio
+#### Radio
 
 The radio lines of Metal Gear Online, for your avatar, Snake and Ocelot. Turn on **Radio of Metal Gear Online** and pick the 8 that are in the menu. Quiet and the soldiers don't have them.
 
 - Hold **LB** for the game's command menu, and press **RB** to change between the commands and the lines. It remembers which one you used last. Choose with the right stick and let go of LB. Knock and the sonar are on both.
 - **Y** (Triangle) changes between calm and loud.
-- **Voice** is for your avatar, which has the eight voices of Metal Gear Online. Snake and Ocelot have their own. Each voice has its own texts, in the language of your game.
+- Your avatar uses the voice you picked for it. Snake and Ocelot have their own. Each voice has its own texts, in the language of your game.
+- What you say is shown at the top right for a few seconds, for you only.
 - After you turn it on, the lines come with the next mission or area you go to.
 - It needs a controller. The sounds, the texts and the layout are read from the copy of Metal Gear Online in your game folder (`mgo`). Nothing is copied or written.
 
@@ -236,14 +290,16 @@ The radio lines of Metal Gear Online, for your avatar, Snake and Ocelot. Turn on
 
 ### Camera
 
+#### FOV and distance
+
 - **FOV** is how much the camera sees. Higher values show more around you, lower ones are closer.
 - **Distance** is how far the camera is from you, compared to what the game uses. 100% is normal. The field of view stays the same, and walls still move the camera closer.
 
 Both have one slider for **walking around**, which also counts behind cover and in close combat, and one for **aiming** over the shoulder. Scopes and cutscenes keep their own. A higher FOV makes your character look smaller, a lower distance makes up for that. If Infinite Heaven's player FOV hook is on too, Cipher's sliders win once you move them.
 
-### No-clip camera
+#### No-clip camera
 
-Leaves your character and flies anywhere, through walls and everything else. Turn on **No-clip camera**, go back to the game, and press **R3 + Y** (Triangle) or **F8**. The same buttons or key bring you back. Both can be changed.
+Leaves your character and flies anywhere, through walls and everything else. Tick **Turn on**, go back to the game, and press **R3 + Y** (Triangle) or **F8**. The same buttons or key bring you back. Both can be changed.
 
 | | Controller | Keyboard and mouse |
 | --- | --- | --- |
@@ -259,7 +315,9 @@ Leaves your character and flies anywhere, through walls and everything else. Tur
 - The game only loads what is around your character, so places far away from it are less detailed.
 - It stops by itself when a cutscene or a loading screen starts, and is off in online missions.
 
-### Time and weather
+### World
+
+#### Time and weather
 
 - **Time** moves the clock to any time of day. Guards change shifts and the light changes with it.
 - **Speed of time** goes from stopped to 20 times as fast. Only the clock changes, not the game itself.
@@ -267,13 +325,7 @@ Leaves your character and flies anywhere, through walls and everything else. Tur
 
 These last until you close the game. A mission can still change the weather for something of its own, pick yours again afterwards if you want it back. They wait while the game is loading or in a cutscene, and are off in online missions. The speed of time is only for missions, not the Aerial Command Center.
 
-### Weapons
-
-Hides the weapon on your back, the one on your hip, or both. You still carry them. They show while you aim, shoot or reload with them.
-
-With **Hide them the moment you stop aiming** on, which is the default, they disappear out of your hands as soon as you let go. Turn it off to have them stay until they are put away.
-
-### Completed side ops
+#### Completed side ops
 
 Lists the side ops you have done, with the numbers they have in the iDroid. **Reset** makes one count as not completed, so the game offers it again as new. What you got for it stays yours.
 
@@ -351,13 +403,15 @@ A mod that doesn't say where it comes from can't be checked until you set its pa
 | Controls | Block game input while using Cipher | Keyboard, mouse and controller reach only Cipher while its window is highlighted |
 | Behaviour | Enable new mods automatically | Whether a new mod starts turned on |
 | Behaviour | Show startup popup | The message when the game starts, and for how long |
+| Behaviour | Show file names in the list | The names of the files instead of the names of the mods |
+| Behaviour | Lock the window | It can't be moved or resized. Otherwise it moves by its title bar |
 | Behaviour | Show recent activity | The panel at the bottom of the Mods tab |
 | Behaviour | Detailed file logging | Writes every file the game asks for to the log, which gets much bigger |
 | Advanced | Change your character's model right away | See [Your character's model](#your-characters-model) |
 | Advanced | Swap loaded textures right away | See [Textures](#textures). Turn it off if the game crashes when you change mods |
 | Advanced | Hold the picture still while they load | See [Textures](#textures) |
 
-**Restart game** closes the game and starts it again. Progress since your last save is lost. **Reset to defaults** keeps your mods and the open/close key.
+**Restart game** closes the game and starts it again. Progress since your last save is lost. **Reset this tab** puts only the options of the Settings tab back, after asking. Your mods, Tweaks, Infinite Heaven's options and the open/close key stay as they are. A copy of your settings from before is kept as `settings_before_reset.ini`: with the game closed, rename it to `settings.ini` to have them back.
 
 ## Troubleshooting
 
@@ -418,6 +472,7 @@ IHHook changes some of the same functions. The two are made to work side by side
 | `fpk.c` | Reading and merging packs |
 | `list.h` | The order of the list, with its folders and separators |
 | `gamedir.cpp` | Files in the game folder, `snakebite.xml`, conflicts, Zeta's menu, scripts through Infinite Heaven |
+| `backup.cpp` | Backups of the list, with or without the mods |
 | `updates.cpp` | Looking for new versions of Cipher and the mods |
 | `live.cpp` | Swapping textures the game has loaded |
 | `ihmenu.cpp` | Infinite Heaven's options: asking for them and changing them |
@@ -428,11 +483,16 @@ IHHook changes some of the same functions. The two are made to work side by side
 | `tone.cpp` | The sounds of gestures |
 | `radio.cpp`, `menu.cpp`, `head.cpp` | The radio lines: the sounds and texts, the command menu, and its title and buttons |
 | `chat.cpp` | The preset texts and their screen |
-| `voice.cpp` | The voices of Ocelot and Quiet |
+| `voice.cpp` | The voices of Ocelot, Quiet and the avatar |
 | `extra.cpp` | The looks of Skull Face and Quiet's other outfits |
 | `world.cpp` | Camera, time, weather and hiding weapons |
 | `look.cpp` | Looks |
 | `effect.cpp` | What the outfit of a look does |
+| `gear.cpp`, `lips.cpp` | The avatar's gear, body and face from Metal Gear Online |
+| `surface.cpp`, `swatch.cpp` | Metals and patterns of the gear, and their pictures in the window |
+| `sliders.h` | The sliders for the shape of the face |
+| `arms.cpp` | Keeps the female avatar's elbows bent |
+| `freeze.cpp` | Keeps mods from stopping each other while the game starts |
 | `points.cpp` | Adding the points that weapons and gear hang from to models without them |
 | `ftex.c` | Reading the game's textures |
 | `overlay.cpp` | The window |

@@ -19,8 +19,9 @@ uint8_t *ftex_mip(const uint8_t *d, size_t n, int mip, const uint8_t *p, size_t 
         const uint8_t *c = p + at + i * 8; uint32_t packed = u16(c), plain = u16(c + 2); uint64_t from = (uint64_t)at + (u32(c + 4) & 0x7fffffff);
         if (!plain && packed) plain = 0x10000; // does not fit in 16 bits
         if (from + packed > pn || (uint64_t)done + plain > full) goto bad;
-        if (packed == plain) memcpy(o + done, p + from, plain);
-        else { uLongf got = plain; if (uncompress(o + done, &got, p + from, packed) != Z_OK || got != plain) goto bad; }
+        uLongf got = plain; // the top bit says that it is not packed. A few are packed, but to the same size
+        if (packed != plain) { if (uncompress(o + done, &got, p + from, packed) != Z_OK || got != plain) goto bad; }
+        else if (u32(c + 4) >> 31 || uncompress(o + done, &got, p + from, packed) != Z_OK || got != plain) memcpy(o + done, p + from, plain);
         done += plain;
     }
     if (done == full) { *size = full; return o; }

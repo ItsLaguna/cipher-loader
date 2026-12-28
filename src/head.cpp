@@ -57,9 +57,11 @@ static void *s_word; static bool make(uint8_t *view)
     static const int ROOM[7] = { 16, 16, 6, 1, 6, 1, 16 }; for (int i = 0; i < 7; i++) if (!s_buf[i]) ((void (*)(P, P *, int))table(ui)[BUFFER])(ui, &s_buf[i], ROOM[i]);
     s.view = view; s.menu = menu; s_last = -1; const bool all = s.key[0] && s.key[1] && s.text[0] && s.text[1] && s.title && s.line[0]; put(all ? "radio: the title and the buttons are ready" : "! radio: a part of the title is missing (%d%d%d%d%d%d)", !!s.key[0], !!s.key[1], !!s.text[0], !!s.text[1], !!s.title, !!s.line[0]); return true;
 }
+// The game's option for how a command is confirmed: with the button of the menu, the right stick's cancels. The view keeps which one it wrote last
+static bool cancels(const uint8_t *view) { return view[0xeb] == 2; }
 static void fill(void *ui, int mode)
 {
-    static std::string t[4]; t[3] = radio_label(0x86b73a37); t[0] = radio_label(0x277abe3a); t[1] = radio_label(0x38869e01); t[2] = radio_label(0xb8bc2f76); // Select, Change mode, Switch intensity, Preset radio. Kept, the game may go on using them
+    static std::string t[4]; t[3] = radio_label(cancels(s.view) ? 0x03f44502 : 0x86b73a37); t[0] = radio_label(0x277abe3a); t[1] = radio_label(0x38869e01); t[2] = radio_label(0xb8bc2f76); // Select or Cancel, Change mode, Switch intensity, Preset radio. Kept, the game may go on using them
     if (const size_t x = t[0].find("PAD_X"); x != std::string::npos) t[0].replace(x, 5, mode == 2 && g_set.chat && chat_there() ? "PAD_R1><I=G=PAD_X" : "PAD_R1"); // X is for the text presets in Metal Gear Online
     const char *none = ((const char *(*)(P, uint64_t))table(ui)[TEXT_OF])(ui, 0xb8a0bf169f98); // the game's empty text
     if (mode) { icons(ui, s.text[0], s_buf[0], 16, t[0].c_str(), false); icons(ui, s.text[1], s_buf[1], 16, t[1].c_str(), false); icons(ui, s.line[0], s_buf[2], 6, t[2].c_str(), true); plain(ui, s.line[1], s_buf[3], t[2].c_str()); icons(ui, s.line[2], s_buf[4], 6, none, true); plain(ui, s.line[3], s_buf[5], none); if (s.select) icons(ui, s_word, s_buf[6], 16, t[3].c_str(), true); }
@@ -80,7 +82,7 @@ static void sides(uint8_t *view)
 static void h_frame(uint8_t *view)
 {
     sides(view);
-    if (s.view == view && *(void **)(view + 0x10) == s.menu && s.menu) { const int now = s_mode | (g_set.chat && chat_there()) << 2 | (radio_lang() + 4) << 4; if (now != s_last) { s_last = now; fill(*(void **)(view + 0x48), now & 3); } }
+    if (s.view == view && *(void **)(view + 0x10) == s.menu && s.menu) { const int now = s_mode | (g_set.chat && chat_there()) << 2 | (radio_lang() + 4) << 4 | cancels(view) << 12; if (now != s_last) { s_last = now; fill(*(void **)(view + 0x48), now & 3); } }
     o_view[2](view);
 }
 void head_mode(int mode) { s_mode = mode; } // 0 nothing, 1 the game's commands are there, 2 the radio lines

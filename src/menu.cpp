@@ -20,7 +20,7 @@ static const char *h_text(void *ui, uint64_t id)
 static volatile DWORD s_quiet; void menu_quiet() { s_quiet = GetTickCount(); } // it is about to close, and that is not a choice
 template <int I> static uint8_t say(void *, void *)
 {
-    const int l = g_set.radio_line[I]; static DWORD at; const DWORD now = GetTickCount(), since = now - at; at = now; if (since < 200 || now - s_quiet < 1000) return 1; /* the game does it in two frames */ if (l >= 0 && l < 32) { world_radio(radio_event(l, g_set.radio_loud)); if (InterlockedIncrement(&s_said) <= 20) put("radio: %s", radio_event(l, g_set.radio_loud).c_str()); } return 1;
+    const int l = g_set.radio_line[I]; static DWORD at; const DWORD now = GetTickCount(), since = now - at; at = now; if (since < 200 || now - s_quiet < 1000) return 1; /* the game does it in two frames */ if (l >= 0 && l < 32) { world_radio(radio_event(l, g_set.radio_loud)); chat_said(radio_text(l, g_set.radio_loud, true)); if (InterlockedIncrement(&s_said) <= 20) put("radio: %s", radio_event(l, g_set.radio_loud).c_str()); } return 1;
 }
 static void h_fill(uint8_t *side, uint8_t *menu, uint8_t which)
 {

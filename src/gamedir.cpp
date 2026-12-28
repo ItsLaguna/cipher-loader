@@ -732,6 +732,25 @@ local function answer(checks,time)
   out[#out+1]=".\n"
   write("ih_say.txt",table.concat(out,"\n"))
 end
+-- Infinite Heaven's settings from a backup, see backup.cpp: "all" and a line for each that is not at its default. Those of add-ons that are not running
+-- yet are tried once more after a restart ("some").
+local function put_back(checks)
+  if menu.back_later then return end
+  local text=text_of("ih_restore.txt")
+  local what=text and text:match("^(%a+)")
+  if (what~="all" and what~="some") or not root(checks) then return end
+  local want,left,n={},{},0
+  for name,value in text:gmatch("\n([^=\n]+)=([^\n]+)") do want[name]=tonumber(value) end
+  local function set(name,o,v) if ivars[name]~=nil and ivars[name]~=v then local ok,err=pcall(change,o,v) if ok then n=n+1 else log("settings: "..name..": "..tostring(err)) end end end
+  if what=="all" then
+    for name,o in pairs(Ivars) do if type(o)=="table" and o.save and o.save==IvarProc.CATEGORY_EXTERNAL and want[name]==nil and type(o.default)=="number" then set(name,o,o.default) end end
+  end
+  for name,v in pairs(want) do local o=Ivars[name] if type(o)=="table" and o.save then set(name,o,v) elseif what=="all" then left[#left+1]=name.."="..v end end
+  menu.back_later=#left>0 or nil
+  write("ih_restore.txt",(#left>0 and "some " or "done ")..n.."\n"..table.concat(left,"\n").."\n")
+  menu.changed=menu.asked or 0 menu.seen={}
+  log("settings: "..n.." put back from a backup, "..#left.." wait for a restart")
+end
 local function menu_update(checks,time)
   if menu.changed and (time-menu.changed>1 or time<menu.changed) then -- as when its menu is closed: this saves, and starts the camera or warp mode
     menu.changed=nil
@@ -740,6 +759,7 @@ local function menu_update(checks,time)
   local rate=menu.asked and time-menu.asked<4 and time>=menu.asked and .1 or 1 -- quick only while it is being used
   if menu.next and time<menu.next and menu.next-time<=1 then return end
   menu.next=time+rate
+  local ok,err=pcall(put_back,checks) if not ok then log("settings: "..tostring(err)) write("ih_restore.txt","done 0\n") end
   answer(checks,time)
 end
 function this.Update(checks,time)

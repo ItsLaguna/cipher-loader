@@ -63,20 +63,21 @@ static Stream *new_stream(uint8_t *data, uint64_t size) {
 typedef uint8_t (*FindFn)(uint64_t, void *, uint64_t *, uint64_t *, void *, void **, uint32_t);
 static FindFn s_find; static __thread DWORD s_reading; // this thread, while it is in game_read
 static INIT_ONCE s_once = INIT_ONCE_STATIC_INIT;
-static BOOL CALLBACK setup(PINIT_ONCE, void *, void **) { mods_start(s_game_hash); gesture_start(s_game_hash); voice_start(s_game_hash); radio_start(s_game_hash); head_files(s_game_hash); chat_start(s_game_hash); extra_start(s_game_hash); return TRUE; } // at the first file request, when the game's functions can be used
+static BOOL CALLBACK setup(PINIT_ONCE, void *, void **) { mods_start(s_game_hash); gesture_start(s_game_hash); voice_start(s_game_hash); radio_start(s_game_hash); head_files(s_game_hash); chat_start(s_game_hash); extra_start(s_game_hash); surface_start(s_game_hash); swatch_start(s_game_hash); gear_start(s_game_hash); return TRUE; } // at the first file request, when the game's functions can be used
+static bool gear_body_size(uint64_t h, size_t *n) { const auto *v = gear_body_pack(h); if (v) *n = v->size(); return v; }
 static uint8_t h_first(uint64_t h, void *name, uint64_t *off, uint64_t *size, void *mount, void **st)
 {
     InitOnceExecuteOnce(&s_once, setup, 0, 0);
-    radio_first(h);
+    radio_first(h); if (st) gear_seen(h);
     uint64_t *want = (uint64_t *)TlsGetValue(s_tls); if (want && !*want) *want = h; // tells h_open which file this is
     auto now = mods_index(), x = now; if (st && GetCurrentThreadId() != s_reading) x = tex_index(h, now);
     if (st && g_set.trace_log && GetCurrentThreadId() != s_reading) { int r = x->find(h); put("file %016llx  %s", h, r < 0 ? "" : x->file(r).rel.c_str()); }
     const bool old = x != now; // a part of a texture that Cipher replaced: it has to fit what the game read first, and nobody sees it
     int r = x->find(h);
     if (r >= 0 && !st) { if (off) *off = 0; if (size) *size = x->file(r).size; return 1; } // only asked if it exists
-    if (size_t n = 0; r < 0 && !st && (gesture_pack(h, &n) || voice_pack(h, &n) || extra_pack(h, &n))) { if (off) *off = 0; if (size) *size = n; return 1; }
+    if (size_t n = 0; r < 0 && !st && (gesture_pack(h, &n) || voice_pack(h, &n) || extra_pack(h, &n) || gear_body_size(h, &n))) { if (off) *off = 0; if (size) *size = n; return 1; }
     if (r < 0 && !st && radio_file(h, nullptr)) { if (off) *off = 0; if (size) *size = radio_size(); return 1; }
-    if (r < 0) if (const auto *v = chat_picture(h)) {
+    if (r < 0) if (std::vector<uint8_t> own; const auto *v = chat_picture(h) ? chat_picture(h) : gear_picture(h, &own) || (st && s_reading != GetCurrentThreadId() && surface_file(h, &own)) ? &own : nullptr) {
         if (off) *off = 0; if (size) *size = v->size(); if (!st) return 1;
         if (uint8_t *b = (uint8_t *)malloc(v->size())) { memcpy(b, v->data(), v->size()); if (Stream *s = new_stream(b, v->size())) { *st = s; return 1; } free(b); }
     }
@@ -99,6 +100,7 @@ static uint8_t *read_original(void *st, size_t *size) // reads and unpacks the w
 }
 uint8_t *game_read(uint64_t h, size_t *size)
 {
+    if (!s_find) return nullptr;
     struct { char text[16]; uint64_t len, cap; } name = { {}, 0, 15 }; uint64_t off = 0, n = 0; void *st = nullptr; uint8_t *b = nullptr;
     s_reading = GetCurrentThreadId(); bool ok = s_find(h, &name, &off, &n, nullptr, &st, 1) && st; // 1: with everything OpenRequest asks first, so our own hook too
     s_reading = 0; if (ok) { b = read_original(st, size); s_release(st); }
@@ -154,6 +156,11 @@ static int32_t *h_open(Request *q, int32_t *res, void *path, void *params, uint3
     if (size_t n = 0; h && *r < 0) if (const uint8_t *g = voice_pack(h, &n)) if (uint8_t *b = (uint8_t *)malloc(n)) { memcpy(b, g, n); if (Stream *s = new_stream(b, n)) { q->type = 2; q->stream = s; *r = 0; } }
     if (std::vector<uint8_t> v; h && *r < 0 && radio_file(h, &v)) if (uint8_t *b = (uint8_t *)malloc(v.size())) { memcpy(b, v.data(), v.size()); if (Stream *s = new_stream(b, v.size())) { q->type = 2; q->stream = s; *r = 0; } }
     if (size_t n = 0; h && *r < 0) if (const uint8_t *g = extra_pack(h, &n)) if (uint8_t *b = (uint8_t *)malloc(n)) { memcpy(b, g, n); if (Stream *s = new_stream(b, n)) { q->type = 2; q->stream = s; *r = 0; put("look: the game loads %016llx (%u bytes)", h, (unsigned)n); } }
+    if (h && *r < 0) if (const auto *v = gear_body_pack(h)) if (uint8_t *b = (uint8_t *)malloc(v->size())) { memcpy(b, v->data(), v->size()); if (Stream *s = new_stream(b, v->size())) { q->type = 2; q->stream = s; *r = 0; put("gear: the game loads the outfit, %016llx (%u bytes)", h, (unsigned)v->size()); } }
+    if (std::vector<uint8_t> v; h && *r >= 0 && gear_uses(h)) {
+        if (q->type != 2) put("! gear: %016llx was opened in another way (%d)", h, (int)q->type);
+        else if (size_t n = 0; uint8_t *orig = read_original(q->stream, &n)) { if (gear_pack(h, orig, n, &v)) if (uint8_t *b = (uint8_t *)malloc(v.size())) { memcpy(b, v.data(), v.size()); if (Stream *s = new_stream(b, v.size())) { s_release(q->stream); q->stream = s; put("gear: the game loads %016llx (%u bytes)", h, (unsigned)v.size()); } else free(b); } free(orig); }
+    }
     if (h && *r >= 0 && q->type == 2 && look_uses(h)) add_points(q, h);
     if (h && *r >= 0 && q->type == 2 && head_uses(h)) if (size_t n = 0; uint8_t *orig = read_original(q->stream, &n)) { if (uint8_t *b = head_add(orig, &n)) { if (Stream *s = new_stream(b, n)) { s_release(q->stream); q->stream = s; } else free(b); } free(orig); }
     return r;
@@ -174,7 +181,7 @@ void game_restart()
     wchar_t exe[1024] = {}, dir[1024] = {}, pid[16]; GetModuleFileNameW(0, exe, 1000); GetCurrentDirectoryW(1000, dir); std::wstring cmd = GetCommandLineW(); swprintf(pid, 16, L"%lu", GetCurrentProcessId()); SetEnvironmentVariableW(RESTART, pid);
     STARTUPINFOW si = {}; si.cb = sizeof si; PROCESS_INFORMATION pi = {}; BOOL ok = CreateProcessW(exe, &cmd[0], 0, 0, FALSE, 0, 0, dir, &si, &pi); DWORD e = GetLastError(); SetEnvironmentVariableW(RESTART, 0);
     if (!ok) { feed("! The game could not be started again (error %lu)", e); return; }
-    put("restarting: the new game is process %lu", pi.dwProcessId); TerminateProcess(GetCurrentProcess(), 0);
+    gear_exit(); put("restarting: the new game is process %lu", pi.dwProcessId); TerminateProcess(GetCurrentProcess(), 0);
 }
 static void start()
 {
@@ -184,14 +191,14 @@ static void start()
     g_home = exe.substr(0, cut) + L"cipher"; CreateDirectoryW(g_home.c_str(), 0); log_open(g_home + L"\\cipher.log"); settings_load();
     uint8_t *base = (uint8_t *)GetModuleHandleW(0);
     put("# Cipher " CIPHER_VERSION ", exe stamp %08lx", ((IMAGE_NT_HEADERS64 *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew))->FileHeader.TimeDateStamp);
-    Found fd; s_tls = TlsAlloc();
+    freeze_start(hook); Found fd; s_tls = TlsAlloc();
     if (!scan_game(base, &fd) || s_tls == TLS_OUT_OF_INDEXES || !(g_tramp = (uint8_t *)VirtualAlloc(0, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE))) {
         put("# FAILED: this exe does not match (%d %d %d %d), nothing was changed", fd.nfind, fd.nhash, fd.nrelease, fd.nopen); return;
     }
     s_find = (FindFn)fd.find; s_game_hash = (HashFn)fd.hash; s_release = (ReleaseFn)fd.release;
     o_first = (FirstFn)copy_start(fd.first, 14); o_open = (OpenFn)copy_start(fd.open, 18);
     int a = hook(fd.first, (void *)h_first), b = a && hook(fd.open, (void *)h_open); put(a && b ? "# ready" : "# FAILED: could not hook (%d %d)", a, b);
-    crash_start(base); live_start(base); player_start(base); world_start(base); menu_start(base); head_start(base, hook_both); effect_start(base, hook_both); pose_start(base, hook_both); blend_start(base, hook_both); overlay_start(base);
+    crash_start(base); live_start(base); player_start(base); world_start(base); menu_start(base); head_start(base, hook_both); effect_start(base, hook_both); pose_start(base, hook_both); blend_start(base, hook_both); arms_start(base, hook_both); gear_hook(base, hook_both); look_hook(base, hook_both); if (g_look_ok) knock_start(base, hook_both); lips_start(base, hook_both); overlay_start(base);
 }
 
 // ---- passing the real msacm32 functions through ----
@@ -203,4 +210,4 @@ extern "C" __attribute__((used)) void *acm_resolve(uint32_t i) {
     void *f = m ? (void *)GetProcAddress(m, acm_names[i]) : 0;
     return acm_ptrs[i] = f ? f : (void *)unsupported;
 }
-extern "C" BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID x) { (void)x; if (why == DLL_PROCESS_ATTACH) { g_self = h; DisableThreadLibraryCalls(h); start(); } return TRUE; }
+extern "C" BOOL WINAPI DllMain(HINSTANCE h, DWORD why, LPVOID x) { (void)x; if (why == DLL_PROCESS_ATTACH) { g_self = h; DisableThreadLibraryCalls(h); start(); } else if (why == DLL_PROCESS_DETACH) gear_exit(); return TRUE; }

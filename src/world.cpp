@@ -255,14 +255,14 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
         }
     }
     if (hud) w += "hud=true,";
-    if (hide[0] || hide[1]) w += "hands=true,";
+    if (hide[0] || hide[1] || g_set.woman) w += "hands=true,";
     if (want_pack || s_packs) { w += "pack=\"" + std::string(want_pack ? gesture_pack_path() : "") + "\","; }
     {
         std::lock_guard<std::mutex> lk(s_mtx); if (s_play >= 0 && now - s_play_at > 500) s_play = -1;
         if (s_play >= 0 || s_stop || now - s_wheel < 1000) { snprintf(b, sizeof b, "look=true,state=%d,", player_state()); w += b; }
         if (s_play >= 0) { w += "play={"; for (int i = 0; i < 3; i++) w += "\"" + gesture_clip(s_play, i) + "\","; w += g_pose_ok ? "},hold=true," : "},"; asked_play = true; if (g_pose_ok) pose_ask(s_play); }
         if (s_stop) { w += "stop=true,"; s_stop = false; }
-        if (!s_radio.empty()) { w += "radio=\"" + s_radio + "\","; put("radio: %s", s_radio.c_str()); s_radio.clear(); }
+        if (!s_radio.empty()) { w += "radio=\"" + s_radio + "\","; put("radio: %s", s_radio.c_str()); lips_line(s_radio); s_radio.clear(); }
     }
     static int avatar_was; if (g_set.avatar != avatar_was) { avatar_was = g_set.avatar; avatar_n = 0; }
     static bool who; look_unlock(g_set.avatar != 0); if (g_set.avatar || who) { who = true; w += "who=" + std::to_string(g_set.avatar) + (g_set.acc_direct ? ",direct=true" : "") + sel_text() + ","; }
@@ -278,6 +278,7 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
     if (now_is == 3) { avatar_n = 0; put("world: the player is the selected one while a mission is prepared (type %d)", type); }
     if (now_is == 2 && g_set.avatar < 0) { put("world: the player is the selected one again (type %d)", type); g_set.avatar = 0; settings_save(); }
     if (sel[0] != '-' && g_set.selected != sel) { const std::string old = g_set.selected; g_set.selected = sel; settings_save(); if (old.substr(0, old.rfind(';')) != g_set.selected.substr(0, g_set.selected.rfind(';'))) put("world: who was selected: %s", sel); } // also for after the game is closed
+    g_armed = (use & 63) != 0;
     { static int was = -1, lines; int k = slot * 256 + use; if ((hide[0] || hide[1]) && k != was) { soon = n >= 11; was = k; if (lines++ < 400) put("world: weapon slot %d, in use %02x", slot, use); } }
     static DWORD noted; if ((asked_time || asked_speed || asked_weather) && now - noted > 1000) noted = now, put("world: asked for %s now %s", w.c_str(), say.c_str());
     std::lock_guard<std::mutex> lk(s_mtx); s_state.how = !strcmp(how, "ok") ? WORLD_OK : !strcmp(how, "acc") ? WORLD_ACC : !strcmp(how, "online") ? WORLD_ONLINE : WORLD_WAIT; s_state.at = now;

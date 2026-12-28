@@ -33,7 +33,7 @@ static DWORD WINAPI boot_watch(void *)
 {
     for (int round = 0; round < 2; round++) {
         for (int i = 0; i < 60; i++) { Sleep(500); if (g_shown) return 0; }
-        put("! no first frame after %d s, this is where the game is:", 30 * (round + 1)); tell(s_main_id, s_main, 40);
+        put("! no first frame after %d s, this is where the game is (%d stops skipped):", 30 * (round + 1), freeze_skipped()); tell(s_main_id, s_main, 40);
         HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0); THREADENTRY32 e = {}; e.dwSize = sizeof e; std::vector<DWORD> ids; if (s != INVALID_HANDLE_VALUE) { for (BOOL ok = Thread32First(s, &e); ok; ok = Thread32Next(s, &e)) if (e.th32OwnerProcessID == GetCurrentProcessId() && e.th32ThreadID != GetCurrentThreadId() && e.th32ThreadID != s_main_id) ids.push_back(e.th32ThreadID); CloseHandle(s); }
         for (size_t i = 0; i < ids.size() && i < 60; i++) if (HANDLE t = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, ids[i])) { tell(ids[i], t, 10); CloseHandle(t); }
     }
