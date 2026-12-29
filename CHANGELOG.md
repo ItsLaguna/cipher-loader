@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.23.0
+
+- **New:** the game's **avatar editor** (iDroid, Mother Base, Customize, Avatar) is now a whole customization menu, as in Metal Gear Online, for both bodies. In the helicopter it opens with your avatar at full height and in its clothes, next to the game's own menu: **face, voice, gear in all its colors, gestures, presets, and changing between male and female**. Gear, its colors and the overview of what is on are in Metal Gear Online's own screens, read from your copy of it, and what is under the cursor is tried on. Everything shows on the avatar at once, and if you leave without using the avatar, it is as it was before. The face has a button for **one at random**, with another to undo it. The prologue keeps the game's own editor.
+- **New:** **Bypass limitations** can be turned on and off in the overview of the gear, with X (Square) or C.
+- **New:** the avatar editor first asks **him or her**, on Metal Gear Online's own page. Going back from the menu returns to it.
+- **New:** gear that doesn't go with the rest is taken off in the avatar editor, unless Bypass limitations is on.
+- **New:** him and her each keep their **own last clothes, colors and voice**, and come back in them when you change.
+- **Changed:** another piece of gear comes in its own color. A color that you picked is only remembered by presets.
+- **New:** the avatar editor is on **Metal Gear Online's own stage**, with its floor, lights, shadow and reflection.
+- **New:** **change the name that you gave yourself in the prologue** (avatar editor, Rename). The game saves it like its own.
+- **New:** in the sortie preparation, **Disable Customization** in the lists of uniforms and headgear (Y, Triangle or V) takes off only Metal Gear Online's gear. Your avatar keeps its body, face and voice, and wears what you select there, at once. A woman gets the uniforms of the female soldiers, without the fatigues with a scarf, which the game only has for men. The same is under Tweaks, Customization.
+- **New:** a female avatar can wear **this game's uniforms for women**, and the list of uniforms offers those to her instead of the ones for men.
+- **Fixed:** after another character, the avatar could take more than ten seconds to come back in the sortie preparation, and a chosen look could be turned off by it.
+- **New:** replacing a preset asks first.
+- **New:** **name your presets**, in the same box as in Metal Gear Online (avatar editor, Presets, Rename).
+- **Fixed:** presets lost the **pitch** of the voice when the game was started again.
+- **New:** **Customize your avatar** (Tweaks, Customization) turns all of the avatar's customization off, face, voice and gear, without losing what you picked.
+- **New:** the **pitch** of your avatar's voice, as in Metal Gear Online: up to two semitones higher or lower, for its radio lines. It is in the avatar editor and under Tweaks, Customization, and presets keep it.
+- **New:** your character says a **radio line when you place a marker** with the Int-Scope, as in Metal Gear Online. In the Int-Scope, **X** (Square) or **B** on the keyboard changes between enemy, attack, defend and no line, which is shown below **Change Function**, and the first three have a line of their own (Tweaks, Customization, Radio).
+- Cipher's **hints at the bottom** of the screen look like the game's own, with pictures of the buttons or keys that you use.
+- **Fixed:** a soldier or vehicle that was marked with the Int-Scope got **one more marker** instead of losing it, once it had moved.
+- **Fixed:** the game could crash when the **face of the avatar** changed, such as from male to female.
+- **Fixed:** the game could crash in its own **avatar editor** (iDroid, Mother Base, Customize) with a female avatar.
+- **Fixed:** the hair of a female avatar was cut off under **caps, berets, helmets, the headset and the bandana**. It now shows as in Metal Gear Online, whose haircuts have parts of their own for under a hat.
+- **Fixed:** the **28 faces for women** did not have the shape that Metal Gear Online gives them, because its sliders are in another order for women. They look different now, and so does a shape that you made with the sliders.
+
 ## 0.22.0
 
 - **New:** **customization for your avatar** (Tweaks, Customization), with what Metal Gear Online has: outfits, headgear, eyewear and vests in their colors and patterns. Only your avatar wears them, never Snake. It is read from the copy of Metal Gear Online in your game folder, and changes while you play. Pieces go together as they do there, and an experimental option lets you wear everything with everything.

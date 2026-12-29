@@ -239,12 +239,15 @@ With **Hide them the moment you stop aiming** on, which is the default, they dis
 
 For your own avatar. Snake never wears any of it. Everything is read from the copy of Metal Gear Online in your game folder (`mgo`), and nothing is copied or written. What you change shows while you play, after your character is loaded again for a moment.
 
+- **Customize your avatar** turns all of it on or off, face, voice and gear. While it is off, your avatar is the way the game has him, and so is the game's own avatar editor. What you picked is kept.
 - **Presets** keep the whole avatar: face, shape, hair, voice, clothes and their colors. There are four for each body.
-- **Body** is male or female. A woman always wears one of the outfits below.
+- **Body** is male or female. Each keeps its own last clothes, colors and voice. Without the gear, a woman wears the uniforms of the female soldiers.
 - **Voice** is one of the eight of Metal Gear Online. It is used in close combat, when you are hurt and so on, and for the [radio lines](#radio).
 - **Face** is your own or one of Metal Gear Online's 28. A woman has 28 of her own, and four haircuts.
 - **Details of the face** has hair, hair color, skin, eyes, eyebrows, beard, scars and paint.
 - **Shape of the face** has sliders for each part of it. A change shows when you let go of the slider. The small ones are easiest to see up close.
+
+**In the game** the same is in the iDroid under Mother Base, Customize, Avatar, in the helicopter. It first asks for him or her, and then has the face, voice, gear, gestures and presets. **Rename** there changes the name that you gave yourself in the prologue. Under Gear, the piece under the cursor is tried on, and OK equips it. **LB / RB** (**Q / E**) go to the next kind of gear, and **X** (**C**) opens the colors of a piece that has some. Without **Use This Avatar**, everything is as it was before.
 
 **Gear** is the outfit, headgear, eyewear and vest, with the colors and patterns each one has.
 
@@ -253,7 +256,7 @@ For your own avatar. Snake never wears any of it. Everything is read from the co
 - **Bypass limitations** (experimental) lets you wear everything with everything. Pieces that were not made for each other can clip into each other or look wrong, above all while you move.
 - The outfits have their own left arm, so the bionic arm's gadgets are off while you wear one. With **Outfit** on None you keep your own.
 - If your avatar doesn't load with something, Cipher turns the gear off by itself.
-- It can't be changed while you prepare a mission.
+- It can't be changed while you prepare a mission, but **Disable Customization** in the lists of uniforms and headgear (Y, Triangle or V) takes the gear off, and your avatar wears what you select there. Body, face and voice stay. The game has no scarf for women, so the fatigues with one are left out for her.
 
 #### Gestures
 
@@ -280,6 +283,8 @@ The radio lines of Metal Gear Online, for your avatar, Snake and Ocelot. Turn on
 - What you say is shown at the top right for a few seconds, for you only.
 - After you turn it on, the lines come with the next mission or area you go to.
 - It needs a controller. The sounds, the texts and the layout are read from the copy of Metal Gear Online in your game folder (`mgo`). Nothing is copied or written.
+
+**Say a line for markers** is for the Int-Scope: when you place a marker with it, your character says a line. **X** (Square), or **B** on the keyboard, in the Int-Scope changes between enemy, attack, defend and no line, and the first three have a line of their own. The one that is on shows below **Change Function**. It is on while the radio is.
 
 **Preset texts** are the text messages of Metal Gear Online, on its own screen. They are off until you turn them on, and need the radio to be on.
 
@@ -429,6 +434,8 @@ A mod that doesn't say where it comes from can't be checked until you set its pa
 
 **The game crashes when changing mods.** In Settings, Advanced, turn off **Swap loaded textures right away** and **Change your character's model right away**. The log says where the game crashed.
 
+**The game crashes at the start since I changed my avatar.** Installing Cipher again keeps its settings, so it doesn't help. Open `cipher/settings.ini` with a text editor, change `customize = 1` to `customize = 0` and `avatar = 1` to `avatar = 0`, and save it. The first one turns off the avatar's customization, the second one stops playing as the avatar. Please report it with the log.
+
 **Script mods ask for a restart although Infinite Heaven is on.** The game closed while a script was being loaded, so changing them live is off until the next start. If it happens again with the same mod, leave that one off.
 
 **A look is gone after starting the game.** The game closed while it was loading, so it was turned off. You can pick it again.
@@ -489,6 +496,8 @@ IHHook changes some of the same functions. The two are made to work side by side
 | `look.cpp` | Looks |
 | `effect.cpp` | What the outfit of a look does |
 | `gear.cpp`, `lips.cpp` | The avatar's gear, body and face from Metal Gear Online |
+| `mgo_ui.h` | Names in the layouts of Metal Gear Online's customization screens |
+| `scope.cpp` | The row for markers in the Int-Scope |
 | `surface.cpp`, `swatch.cpp` | Metals and patterns of the gear, and their pictures in the window |
 | `sliders.h` | The sliders for the shape of the face |
 | `arms.cpp` | Keeps the female avatar's elbows bent |

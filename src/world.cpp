@@ -21,7 +21,7 @@ static float focal(float f) // what to use instead of the focal length f
 }
 static void h_view(uint8_t *cam)
 {
-    float *t = (float *)(cam + TARGET), was = *t, now = focal(was);
+    float *t = (float *)(cam + TARGET), was = *t, now = cam_lens(focal(was));
     if (now == was) { cam_view(cam, o_view); return; }
     *t = now; cam_view(cam, o_view); if (*t == now) *t = was;
 }
@@ -136,6 +136,41 @@ local mission=vars.missionCode
 if type(mission)~="number" then return "wait" end
 local on,acc=false,false
 pcall(function() on=tm.IsFOBMission(mission) end) pcall(function() acc=tm.IsHelicopterSpace(mission) end)
+-- The editor for the avatar's face: its mission is loaded once Cipher has taken off what it does to him (gear.cpp)
+if not tm.cipherReload and type(tm.Reload)=="function" then
+  tm.cipherReload=tm.Reload
+  tm.Reload=function(t)
+    if type(t)=="table" and t.missionPackLabelName=="avatarEdit" then tm.cipherEdit=true tm.cipherHold=t return end
+    if tm.cipherAgain and type(t)=="table" and t.missionPackLabelName=="default" then -- its editor is done, but only to open again with the other body. The game reads all files again then
+      tm.cipherAgain=nil tm.cipherSwap=true tm.cipherEdit=true TppSequence.ReserveNextSequence("Seq_Demo_LoadAvatarEdit") pcall(function() TppUI.ShowAccessIconContinue() end)
+      tm.cipherHold={isNoFade=true,missionPackLabelName="avatarEdit",showLoadingTips=false} return
+    end
+    tm.cipherAgain=nil tm.cipherEdit=nil tm.cipherHold=nil tm.cipherOut=true
+    return tm.cipherReload(t)
+  end
+end
+if W.again then tm.cipherAgain=true end
+if W.edit and tm.cipherHold then local t=tm.cipherHold tm.cipherHold=nil tm.cipherSwap=nil pcall(function() TppUI.HideAccessIcon() end) tm.cipherReload(t) end
+-- The other side of the editor, for clothes: the same mission, but with the avatar as he or she is dressed, and without the face editor at work
+tm.cipherDress=W.dress tm.cipherStill=W.still
+local lib=get"TppPlayer"
+if lib and type(lib.RegisterTemporaryPlayerType)=="function" and lib.RegisterTemporaryPlayerType~=lib.cipherTemp then
+  local was=lib.RegisterTemporaryPlayerType
+  lib.cipherTemp=function(t)
+    if tm.cipherDress and not tm.cipherStill and type(t)=="table" and t.partsType==PlayerPartsType.AVATAR_EDIT_MAN then t={playerType=PlayerType.AVATAR,partsType=PlayerPartsType.NORMAL,camoType=PlayerCamoType.OLIVEDRAB,faceEquipId=0} end
+    return was(t)
+  end
+  lib.RegisterTemporaryPlayerType=lib.cipherTemp
+end
+-- The floor of the stage is 13 cm above the place where the editor puts its own character, which doesn't mind. The avatar would fall
+if lib and type(lib.SetInitialPosition)=="function" and lib.SetInitialPosition~=lib.cipherPlace then
+  local was=lib.SetInitialPosition
+  lib.cipherPlace=function(p,r) if tm.cipherDress and type(p)=="table" and p[1]==0 and p[2]==1000 and p[3]==0 then p={0,1000.2,0} end return was(p,r) end
+  lib.SetInitialPosition=lib.cipherPlace
+end
+local edit=tm.cipherEdit and 1 or 0
+pcall(function() if TppPackList.IsMissionPackLabel("avatarEdit") then if not tm.cipherOut then edit=1 end else tm.cipherOut=nil end end)
+if mission==10010 or mission==10280 then edit=3 end -- the prologue, and the same hospital at the end of the story. He makes his face there, so all of it is his own
 local demo=false pcall(function() demo=DemoDaemon.IsDemoPlaying() end)
 local how=on and "online" or (not mvars or mvars.mis_missionStateIsNotInGame==nil or demo) and "wait" or acc and "acc" or mvars.mis_missionStateIsNotInGame and "wait" or "ok" -- the game sets it to false when the player gets control, and it is nil while a mission loads
 if how=="ok" or how=="acc" then
@@ -175,15 +210,31 @@ if ui and W.hud and (how=="ok" or how=="acc") and td and type(td.UI_STATUS_TYPE_
 elseif ui and hid and not W.hud then
   for n,s in pairs(hid) do pcall(ui.UnsetStatus,n,s) end tm.cipherHud=nil
 end
+if W.alone and tm.cipherDress and edit==1 then pcall(function() Player.SetPadMask{settingName="avatarEdit",except=true} end) end -- as the game does it for its own editor, before this avatar is there. Nothing takes it back but the end of the mission
+if W.up and tm.cipherDress and edit==1 then pcall(function() Player.RequestToSetTargetStance(PlayerStance.STAND) end) end
+if W.stand and tm.cipherDress and edit==1 then pcall(function() if W.stand=="stop" then Player.RequestToStopDirectMotion() elseif W.stand=="play" then
+  local t={"cipherStand",{W.base,true,"","","",true}} for i,p in ipairs(W.idles or {}) do t[#t+1]={p,false,"","","",true} end
+  Player.RequestToPlayDirectMotion(t) end end) end
+if W.box~=nil then pcall(function() local u=get"TppUiCommand" -- the name of a preset. The popup takes over another text as long as it shows
+  if W.box then if not tm.cipherBox then u.SetPopupType("POPUP_TYPE_NO_BUTTON") u.SetPopupText(W.box) u.ShowPopup("cipher_name") tm.cipherBox=true end u.SetPopupText(W.box)
+  elseif tm.cipherBox then tm.cipherBox=nil u.ErasePopup() end end) end
+local answer="" if W.ask then pcall(function() local u,p=get"TppUiCommand",get"Popup" -- yes or no
+  if not tm.cipherAsk then u.SetPopupSelectNegative() u.SetPopupText(W.ask) u.ShowPopup("cipher_ask",p.TYPE_TWO_BUTTON) tm.cipherAsk=0
+  elseif u.IsShowPopup() then if tm.cipherAsk<20 then u.SetPopupText(W.ask) end tm.cipherAsk=tm.cipherAsk+1
+  elseif tm.cipherAsk>0 then answer=u.GetPopupSelect()==p.SELECT_OK and ",ask_yes" or ",ask_no" tm.cipherAsk=nil
+  else tm.cipherAsk=tm.cipherAsk-1 if tm.cipherAsk<-60 then answer=",ask_no" tm.cipherAsk=nil end end end) elseif tm.cipherAsk then tm.cipherAsk=nil pcall(function() get"TppUiCommand".ErasePopup() end) end
+if W.bare and tm.cipherDress and edit==1 then pcall(function() Player.SetVisibilityToEquip{slotType=PlayerSlotType.SECONDARY,isVisible=false} end) end -- the handgun, which would be in the hand
 local can,PI,PS=0,get"PlayerInfo",get"PlayerStatus"
+if W.look and edit==1 and tm.cipherDress then can=1 end
 if W.look and how=="ok" and W.state==1 and PI and PS then
   local function any(l) local t={} for _,n in ipairs(l) do local ok,x=pcall(function() return PS[n] end) if ok and x then t[#t+1]=x end end if #t==0 then return false end local ok,x=pcall(PI.OrCheckStatus,t) return ok and x end
   if any{"STAND","SQUAT"} and not any{"CRAWL","PARALLEL_MOVE","ON_HORSE","ON_VEHICLE","ON_HELICOPTER","BINOCLE","SUBJECT","CBOX","CBOX_EVADE","TRASH_BOX","CARRY","CURTAIN","CQC_CONTINUOUS","FALL","DEAD","NEAR_DEATH","CURE","UNCONSCIOUS"} then can=1 end
 end
 if W.play and can==1 then local t={"cipherGesture"} for i,p in ipairs(W.play) do local h=W.hold==true and i==2 t[i+1]={p,h,"","","",h} end Player.RequestToPlayDirectMotion(t) can=2 end
-if W.radio and how=="ok" then local s=get"TppSoundDaemon" if s then pcall(s.PostEvent,W.radio) end end
+if W.radio and (how=="ok" or edit==1) then local s=get"TppSoundDaemon" if s then pcall(s.PostEvent,W.radio) end end
 if W.stop and how=="ok" and W.state==1 then Player.RequestToStopDirectMotion() end
 -- The selected weapon can still be on the back. These say that it is in use: aiming, shooting, reloading, or the button to aim.
+if tm.cipherHold then edit=2 end
 local use=0
 if W.hands then
   local function is(n) local ok,x=pcall(function() return PlayerInfo.OrCheckStatus{n} end) return ok and x end
@@ -191,7 +242,18 @@ if W.hands then
   local ok,x=pcall(function() return bit.band(PlayerVars.scannedButtonsDirect,PlayerPad.HOLD)~=0 end) if ok and x then use=use+32 end
   if is(10) then use=use+64 end -- only for the log
 end
-return string.format("%s %d %d %d %d %d %d %d %d %d %d %s",how,tonumber(vars.clock) or -1,tonumber(vars.weather) or -1,tonumber(vars.currentInventorySlot) or -1,mission,use,tonumber(vars.playerType) or -1,tonumber(has) or 1,new,can,loaded,pp and pp.cipherText and pp.cipherText() or "-")
+if W.scope and PI and PS then local ok,x=pcall(function() return PI.OrCheckStatus{PS.BINOCLE} end) if ok and x then use=use+128 end end
+local where="-" if edit==1 or edit==2 then pcall(function() where=TppSequence.GetCurrentSequenceName() or "-" end) where=string.gsub(tostring(where),"[^%w_]","") if where=="" then where="-" end local ok,x=pcall(function() return avatar_presets.presets.base[1] end) where=where..(ok and x and "" or ",no_presets")..(tm.cipherAgain and ",again" or tm.cipherSwap and ",swap" or "")..answer end
+if tm.cipherDress and string.find(where,"^Seq_Demo_WaitReadyAvatarEdit") then -- should the game wait for the face editor, which is not there
+  tm.cipherWait=(tm.cipherWait or 0)+1
+  if tm.cipherWait==60 then where=where..",late" pcall(function() if not mvars.avatarEditStart then mvars.avatarEditStart=true TppUiCommand.StartAvatarEdit() Player.SetAroundCameraManualMode(true) vars.playerDisableActionFlag=PlayerDisableAction.LOOK_CAMERA_DIR TppUI.FadeIn(TppUI.FADE_SPEED.FADE_HIGHSPEED,"FadeInAvatarEditStart",{exceptGameStatus=Tpp.GetAllDisableGameStatusTable()}) TppSequence.SetNextSequence("Seq_Game_AvatarEdit") end end) end
+else tm.cipherWait=nil end
+if tm.cipherDress and edit==1 and not tm.cipherStill and string.find(where,"^Seq_Game_AvatarEdit$") then -- and should it fall all the same, it is put back
+  local y=tonumber(vars.playerPosY) tm.cipherAir=(tm.cipherAir or 0)-1
+  if y and y~=0 and y<999.9 and tm.cipherAir<=0 and lib then tm.cipherAir=8 pcall(lib.Warp,{pos={0,1000.2,0},rotY=0}) where=where..",fell" end
+end
+if tm.cipherDress and edit==1 then local ok,x=pcall(function() return string.format(" %.3f %.3f %.3f %.2f %d %d",vars.playerPosX,vars.playerPosY,vars.playerPosZ,vars.playerRotY,vars.playerType,vars.playerPartsType) end) if ok and x then where=where..x end end
+return string.format("%s %d %d %d %d %d %d %d %d %d %d %s %d %s",how,tonumber(vars.clock) or -1,tonumber(vars.weather) or -1,tonumber(vars.currentInventorySlot) or -1,mission,use,tonumber(vars.playerType) or -1,tonumber(has) or 1,new,can,loaded,pp and pp.cipherText and pp.cipherText() or "-",edit,where)
 )LUA";
 typedef const char *(*Reader)(void *, void *, size_t *);
 static int (*s_load)(void *, Reader, void *, const char *); static const char *(*s_text)(void *, int, size_t *); static void (*s_top)(void *, int); static int (*s_room)(void *, int);
@@ -227,12 +289,12 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
 {
     static DWORD last, held[2], shown[2]; static void *game; static int seen[2] = { -1, -1 }, bad, mission, tries; static bool was_ready, soon; static DWORD avatar_at; static int avatar_n; static DWORD speed_at, ready_at;
     if (!g_world_ok) return;
-    DWORD now = GetTickCount(); bool hide[2] = { g_set.hide_hip, g_set.hide_back }; void *G = *(void **)((uint8_t *)L + 0x20); if ((!soon && now - last < (g_set.avatar > 0 && s_state.how == WORLD_WAIT ? 10 : hide[0] || hide[1] ? 30 : 100)) || (game && G != game)) return;
+    DWORD now = GetTickCount(); bool hide[2] = { g_set.hide_hip, g_set.hide_back }; void *G = *(void **)((uint8_t *)L + 0x20); if ((!soon && now - last < (g_set.avatar > 0 && s_state.how == WORLD_WAIT ? 10 : hide[0] || hide[1] || g_dress ? 30 : 100)) || (game && G != game)) return;
     static int s_packs; const int from = gesture_state(), want_pack = from == GESTURES_MGO; // in every mission, so they are there when the wheel is turned on. // Infinite Heaven's are loaded by itself
     static bool hud_was; const bool hud = g_cam_on && g_set.cam_clean; std::string w; char b[160]; WorldState st; bool asked_play = false; bool asked_time = false, asked_weather = false, asked_speed = false;
     {
         std::lock_guard<std::mutex> lk(s_mtx); st = s_state; bool looked = now - s_looked < 1000;
-        if (!looked && hud == hud_was && s_want.time < 0 && s_want.weather < 0 && !s_want.new_weather && s_want.speed < 0 && !s_want.new_speed && !g_set.avatar && s_play < 0 && !s_stop && s_radio.empty() && now - s_wheel >= 1000 && s_packs == want_pack && !hide[0] && !hide[1] && seen[0] != 0 && seen[1] != 0) return; // nothing to do
+        if (!looked && hud == hud_was && s_want.time < 0 && s_want.weather < 0 && !s_want.new_weather && s_want.speed < 0 && !s_want.new_speed && !g_set.avatar && s_play < 0 && !s_stop && s_radio.empty() && now - s_wheel >= 1000 && s_packs == want_pack && !hide[0] && !hide[1] && seen[0] != 0 && seen[1] != 0 && !gear_used() && !(gear_can_edit() && mgo_there())) return; // nothing to do
         last = now; soon = false; if (now - st.at > 1000) st.how = WORLD_WAIT; bool ready = st.how == WORLD_OK || st.how == WORLD_ACC, back = ready && !was_ready; if (st.mission != mission) { back = ready; mission = st.mission; avatar_n = 0; } was_ready = ready; if (back || !ready) ready_at = now; // back: just loaded, so everything has to be said again
         if (ready) {
             if (s_want.time >= 0) { snprintf(b, sizeof b, "time=%d,", s_want.time); w += b; s_want.time = -1; asked_time = true; }
@@ -254,32 +316,48 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
             if (!l.empty()) w += "show={" + l + "},";
         }
     }
+    static DWORD held_at; static bool other; if (g_dress) w += g_dress_still ? "dress=true,still=true," : "dress=true,"; if (gear_edit_other() == 1) w += "again=true,"; // the other body, from the page that the editor starts with (gear.cpp)
+    if (held_at) {
+        bool failed = false; const bool ready = g_dress ? gear_dress_ready() : g_edit_her ? gear_edit_ready(&failed) : gear_plain(), late = now - held_at > (g_edit_her ? 20000 : 8000);
+        if (g_edit_her && (failed || (late && !ready))) { put("! gear: her files for the editor are not ready, so it opens for his own face"); gear_edit_her(false); g_edit = true; held_at = now; }
+        else if ((ready && now - held_at > 100 && (other || player_settled())) || late) { w += "edit=true,"; put("gear: the avatar editor opens for %s, after %lu ms%s", g_dress ? "clothes" : g_edit_her ? "her" : "him", now - held_at, ready ? "" : ", but the avatar was not ready"); held_at = 0; other = false; }
+    }
     if (hud) w += "hud=true,";
-    if (hide[0] || hide[1] || g_set.woman) w += "hands=true,";
+    if (hide[0] || hide[1] || g_set.woman) w += "hands=true,"; if (g_set.radio && g_set.ping) w += "scope=true,";
     if (want_pack || s_packs) { w += "pack=\"" + std::string(want_pack ? gesture_pack_path() : "") + "\","; }
     {
         std::lock_guard<std::mutex> lk(s_mtx); if (s_play >= 0 && now - s_play_at > 500) s_play = -1;
         if (s_play >= 0 || s_stop || now - s_wheel < 1000) { snprintf(b, sizeof b, "look=true,state=%d,", player_state()); w += b; }
-        if (s_play >= 0) { w += "play={"; for (int i = 0; i < 3; i++) w += "\"" + gesture_clip(s_play, i) + "\","; w += g_pose_ok ? "},hold=true," : "},"; asked_play = true; if (g_pose_ok) pose_ask(s_play); }
+        if (s_play >= 0) { w += "play={"; for (int i = 0; i < 3; i++) w += "\"" + gesture_clip(s_play, i) + "\","; const bool hold = g_pose_ok && !g_dress; w += hold ? "},hold=true," : "},"; asked_play = true; if (hold) pose_ask(s_play); }
         if (s_stop) { w += "stop=true,"; s_stop = false; }
         if (!s_radio.empty()) { w += "radio=\"" + s_radio + "\","; put("radio: %s", s_radio.c_str()); lips_line(s_radio); s_radio.clear(); }
     }
     static int avatar_was; if (g_set.avatar != avatar_was) { avatar_was = g_set.avatar; avatar_n = 0; }
     static bool who; look_unlock(g_set.avatar != 0); if (g_set.avatar || who) { who = true; w += "who=" + std::to_string(g_set.avatar) + (g_set.acc_direct ? ",direct=true" : "") + sel_text() + ","; }
     if (int a = g_set.avatar) if (a < 0 || !avatar_n || (avatar_n < 5 && now - avatar_at > 5000)) { snprintf(b, sizeof b, "avatar=%d,state=%d,%s", a, player_state(), player_settled() ? "calm=true," : ""); w += b; } // not over and over, should the game keep changing it back
+    static const char *stand; static DWORD bare; if (stand && g_dress) { w += "stand=\"" + std::string(stand) + "\","; if (player_move() == 0x44) w += "up=true,"; const char *base = gesture_base(); w += "base=\"" + std::string(base ? base : "/Assets/tpp/motion/SI_game/fani/bodies/snap/snapnon/snapnon_s_edit_idl.gani") + "\",idles={"; const auto &v = gesture_idles(); for (size_t i = 0; i < v.size() && i < 7; i++) w += "\"" + v[i].path + "\","; w += "},"; }
+    { static std::string box; static DWORD box_at; const std::string t = name_popup(); if (!t.empty() && (t != box || now - box_at > 200)) { w += "box=\""; for (uint8_t c : t) { char d[8]; snprintf(d, sizeof d, "\\%03u", c); w += d; } w += "\","; box_at = now; } else if (t.empty() && !box.empty()) w += "box=false,"; box = t;
+      if (const std::string a = ask_popup(); !a.empty()) { w += "ask=\""; for (uint8_t c : a) { char d[8]; snprintf(d, sizeof d, "\\%03u", c); w += d; } w += "\","; } }
+    if (g_dress && now - bare > 500 && player_state() == 1 && character_there()) { bare = now; w += "bare=true,alone=true,"; }
     std::string say; bool ok = run(L, call, "local W={" + w + "}" + PACKS + SCRIPT, &say);
     if (asked_play && (!ok || say == "?")) pose_ask(-1);
     if (!ok) { if (bad++ < 5) put("! world: %s", say.c_str()); if (bad == 50) { put("! world: turned off"); g_world_ok = false; } return; }
-    char how[16] = ""; int clock = -1, weather = -1, slot = -1, code = 0, use = 0, type = -1, has = 1, now_is = 0, can = 0, loaded = 0; char sel[160] = "-"; if (say == "?") { if (game && ++tries > 50) { game = nullptr; tries = 0; } return; } // not the game's main scripts
+    char how[16] = ""; int clock = -1, weather = -1, slot = -1, code = 0, use = 0, type = -1, has = 1, now_is = 0, can = 0, loaded = 0, edit = 0; char sel[160] = "-", where[80] = "-"; float place[4] = {}; int who_is[2] = {}; if (say == "?") { if (game && ++tries > 50) { game = nullptr; tries = 0; } return; } // not the game's main scripts
     if (hud != hud_was) { hud_was = hud; put("world: the HUD is %s", hud ? "off" : "back"); }
     bad = tries = 0; if (!game) { game = G; put("world: found the game's scripts"); }
-    int n = sscanf(say.c_str(), "%15s %d %d %d %d %d %d %d %d %d %d %159s", how, &clock, &weather, &slot, &code, &use, &type, &has, &now_is, &can, &loaded, sel); s_packs = want_pack;
+    int n = sscanf(say.c_str(), "%15s %d %d %d %d %d %d %d %d %d %d %159s %d %79s %f %f %f %f %d %d", how, &clock, &weather, &slot, &code, &use, &type, &has, &now_is, &can, &loaded, sel, &edit, where, place, place + 1, place + 2, place + 3, who_is, who_is + 1); if (n >= 18 && strstr(where, "Seq_Game_AvatarEdit")) { cam_person(place[0], place[1], place[2], place[3]); static int was = -1; if (n >= 20 && was != who_is[0] * 256 + who_is[1]) { was = who_is[0] * 256 + who_is[1]; put("editor: for clothes, with character %d in %d", who_is[0], who_is[1]); } } if (n >= 13) { static char at[80] = "-"; if (strcmp(at, where)) { strcpy(at, where); put("editor: the game is at %s", at); } stand = gear_stand(g_dress && !g_dress_still && edit == 1 && !strncmp(where, "Seq_Game_AvatarEdit", 19) && where[19] != 'E'); if (stand) last = now - 65; /* without waiting for the next look around */ if (strstr(where, ",again")) gear_edit_go(); if (strstr(where, ",fell")) gear_fell(); if (const char *a = strstr(where, ",ask_")) ask_answer(a[5] == 'y');
+        if (edit == 2 && !held_at && !other && strstr(where, ",swap")) { other = true; gear_edit_swap(); }
+        if (edit == 2 && !held_at && (!other || gear_edit_swapped())) { if (other && g_dress) { gear_edit_her(false); g_edit = false; gear_edit_his(false); put("editor: it opens again, for clothes"); } else if (other) { const bool her = g_set.woman && gear_can_edit() && gear_can_woman(); gear_edit_her(her); g_edit = !her; gear_edit_his(!her); put("editor: it opens again, for %s", her ? "her" : "him"); } held_at = now; }
+        if (!edit) other = false;
+        if ((edit != 0) != (g_edit || g_edit_her || g_dress)) { g_dress = false; if (edit && edit != 3 && gear_dress_can()) { g_dress = g_edit_here = true; g_edit = false; gear_edit_her(false); gear_edit_his(false); gear_edit_shut(true); swatch_tiles(); put("gear: the avatar editor is asked for, it starts with the avatar as it is"); } else {
+            const bool her = edit && edit != 3 && g_set.customize && g_set.woman && gear_can_edit() && gear_can_woman(); gear_edit_her(her); g_edit = edit && !her; gear_edit_his(edit && edit != 3 && !her && g_set.customize);
+            g_edit_here = edit && edit != 3; gear_edit_shut(edit != 0); put("gear: %s", edit == 3 ? "the hospital, the avatar has his own face and clothes there" : her ? "the avatar editor is asked for, for her" : edit ? "the avatar editor is asked for, his own face and clothes come back" : "the avatar is as chosen again"); } } } s_packs = want_pack;
     if (now_is == 1) { avatar_at = now; avatar_n++; put("world: the player is %s now (mission %d, %s, %d)", type == 0 ? "Snake" : type == 3 ? "the avatar" : type == 5 ? "Ocelot" : type == 6 ? "Quiet" : "somebody else", code, how, avatar_n); }
     if (now_is == 3) { avatar_n = 0; put("world: the player is the selected one while a mission is prepared (type %d)", type); }
     if (now_is == 2 && g_set.avatar < 0) { put("world: the player is the selected one again (type %d)", type); g_set.avatar = 0; settings_save(); }
     if (sel[0] != '-' && g_set.selected != sel) { const std::string old = g_set.selected; g_set.selected = sel; settings_save(); if (old.substr(0, old.rfind(';')) != g_set.selected.substr(0, g_set.selected.rfind(';'))) put("world: who was selected: %s", sel); } // also for after the game is closed
     g_armed = (use & 63) != 0;
-    { static int was = -1, lines; int k = slot * 256 + use; if ((hide[0] || hide[1]) && k != was) { soon = n >= 11; was = k; if (lines++ < 400) put("world: weapon slot %d, in use %02x", slot, use); } }
+    { static int was = -1, lines; int k = slot * 256 + (use & 127); if ((hide[0] || hide[1]) && k != was) { soon = n >= 11; was = k; if (lines++ < 400) put("world: weapon slot %d, in use %02x", slot, use); } }
     static DWORD noted; if ((asked_time || asked_speed || asked_weather) && now - noted > 1000) noted = now, put("world: asked for %s now %s", w.c_str(), say.c_str());
     std::lock_guard<std::mutex> lk(s_mtx); s_state.how = !strcmp(how, "ok") ? WORLD_OK : !strcmp(how, "acc") ? WORLD_ACC : !strcmp(how, "online") ? WORLD_ONLINE : WORLD_WAIT; s_state.at = now;
     if (s_state.how != WORLD_OK) { s_want.new_speed |= asked_speed; if (s_state.how != WORLD_ACC) s_want.new_weather |= asked_weather; } // it was not the moment for it

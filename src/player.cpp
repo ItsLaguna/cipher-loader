@@ -123,8 +123,13 @@ static void status(uint8_t *me)
     if (get(me + 0x90, &ids) && get(ids + self * 2, &id) && get(me + 0x98, &who) && get(who + self, &slot) && slot != 0xff && get(me + 0x398, &all) && get(all + slot * 0x6a8 + 0x78, &body) && get(body + 8, &first) && get(body + 0x2d8, &mv) && get(mv + (id - first), &m)) { snprintf(t, sizeof t, ", move %x", m); s += t; }
     static int lines; bool same; { std::lock_guard<std::mutex> lk(s_say); same = s == s_state; s_state = s; } if (!same && lines < 1500) { lines++; put("status: %s", s.c_str()); }
 }
-static volatile int s_self; static volatile DWORD s_calm;
-static void self(uint8_t *me) { uint8_t *vars = nullptr, *state = nullptr, st = 0; uint32_t i = 0; int r = 0; if (get(me + 0x80, &vars) && vars && get(me + 0xb0, &state) && state && get(me + 0x234, &i) && i < 16 && get(state + i, &st)) r = st != READY ? 2 : look_arm_held(vars, i) ? 3 : 1; s_self = r;
+static volatile int s_self, s_move; int player_move() { return s_move; } static volatile DWORD s_calm;
+static int move_of(uint8_t *me) // which movement it is in
+{
+    uint8_t *who = nullptr, *all = nullptr, *mv = nullptr, *ids = nullptr, *body = nullptr; uint16_t id = 0; uint8_t slot = 0xff, m = 0xff; uint32_t first = 0, self = 0;
+    return get(me + 0x234, &self) && self < 16 && get(me + 0x90, &ids) && get(ids + self * 2, &id) && get(me + 0x98, &who) && get(who + self, &slot) && slot != 0xff && get(me + 0x398, &all) && get(all + slot * 0x6a8 + 0x78, &body) && get(body + 8, &first) && get(body + 0x2d8, &mv) && get(mv + (id - first), &m) ? m : -1;
+}
+static void self(uint8_t *me) { if (g_dress) s_move = move_of(me); uint8_t *vars = nullptr, *state = nullptr, st = 0; uint32_t i = 0; int r = 0; if (get(me + 0x80, &vars) && vars && get(me + 0xb0, &state) && state && get(me + 0x234, &i) && i < 16 && get(state + i, &st)) r = st != READY ? 2 : look_arm_held(vars, i) ? 3 : 1; s_self = r;
     uint32_t n = 0, d = 0, step = 1; bool calm = r == 1 && get(me + 0x228, &n) && get(me + 0x284, &d) && d & 1 && get(me + 0x278, &step) && !step; for (uint32_t k = 0; calm && k < n && k < MAX; k++) calm = get(state + k, &st) && st == READY;
     if (!calm) s_calm = 0; else if (!s_calm) s_calm = mark(GetTickCount()); }
 bool player_settled() { DWORD c = s_calm; return player_state() == 1 && c && GetTickCount() - c > 100; }
@@ -141,9 +146,28 @@ void player_pulse() // on the thread that draws: says so when the game stops upd
     if (gone && o != opens) put("status: %ld files opened meanwhile", (long)(o - opens)); 
     opens = o; was = s;
 }
-static void h_frame(uint8_t *me) { look_me(me); look_faces(); look(me); effect_frame(me); self(me); status(me); lips_frame(); o_frame(me); }
+// In the avatar editor, the weapons come and go with the model. The game keeps them while the model is loaded again, so they would hang in the air.
+// This is what Player.SetVisibilityToEquip ends in, but right after the game's update and not whenever a script runs, so it is the same picture
+static uint8_t *s_exe;
+static void weapons(uint8_t *me)
+{
+    if (!g_dress) return; uint8_t *state = nullptr, *all = nullptr, *c = nullptr, *t = nullptr, *u = nullptr, st = 0, slot = 0xff; void **vt = nullptr; uint32_t i = 0; if (!get(me + 0x234, &i) || i >= 16 || !get(me + 0xb0, &state) || !state || !get(state + i, &st)) return;
+    const int want = gear_arms(st == READY); if (want < 0) return; if (!get(me + 0xe8, &c) || !c || !get(c, &vt)) return;
+    static const uint8_t IS[] = { 0x48,0x83,0xec,0x08,0x4d,0x8b,0xd9,0x4c,0x8b,0x49,0x18 }; static void **is = nullptr; static int said; if (is != vt) { if (IsBadReadPtr(vt + 0x32, 8) || IsBadReadPtr(vt[0x32], sizeof IS) || memcmp(vt[0x32], IS, sizeof IS)) { if (said++ < 3) put("! editor: the weapons can't be hidden while the avatar is loaded (%llx)", (unsigned long long)((uint8_t *)vt - s_exe)); return; } is = vt; }
+    if (!get(c + 0x18, &all) || !all || !get(all + 0x78, &t) || !get(t + i, &slot) || slot == 0xff || !get(all + 0x50, &t) || !get(t + slot * 8, &u) || !u || !get(u + 0x78, &u) || !u || !get(u + 0x240, &u) || !u || !get(u + 8, &u) || !u) return;
+    struct { uint64_t name; uint8_t kind, which, on, pad[5]; } say = { 0xb764bcef1e7ull, 2, 0, 0, {} }; for (int k = 0; k < 2; k++) { say.which = (uint8_t)(1 << k); say.on = want && !(k ? g_set.hide_back : g_set.hide_hip); int r = 0; ((int *(*)(void *, int *, uint32_t, const void *))vt[0x32])(c, &r, i, &say); }
+    static int was = -1, n; if (want != was) { was = want; if (n++ < 40) put("editor: the weapons are %s, state %d", want ? "back with the avatar" : "away with the avatar", st); }
+}
+// In the sortie preparation the player sleeps, and only wakes up for another uniform. Then nothing changes on it either, so for this it is woken up until it is there again
+static void awake(uint8_t *me)
+{
+    uint32_t *f = (uint32_t *)(me + 0x284); bool wants = false; static DWORD last; static int said; const DWORD now = GetTickCount(); for (auto &c : s_char) wants |= c.dress || c.asked; if (wants) last = now;
+    if (!gear_flipped() || !(wants || now - last < 1500) || IsBadWritePtr(f, 4) || !(*f & 0x80)) { o_frame(me); return; } if (said++ < 1) put("player: it sleeps, and is woken up for the change"); *f &= ~0x80u; o_frame(me); *f |= 0x80;
+}
+static void h_frame(uint8_t *me) { look_me(me); look_faces(); look(me); effect_frame(me); self(me); status(me); lips_frame(); awake(me); weapons(me); gear_sortie_poll(); }
 void player_start(uint8_t *base)
 {
+    s_exe = base;
     uint8_t *m = nullptr, *f = nullptr, *info = nullptr, *t; int32_t d; DWORD old, tmp; int a = scan_one(base, SIG_FRAME, sizeof SIG_FRAME, &m), b = scan_one(base, SIG_INFO, sizeof SIG_INFO, &info), ok = 0;
     if (a == 1 && b == 1) {
         f = m - 0x2f; ok = !memcmp(f, HEAD, 16) && !memcmp(m - 7, "\x48\x8b\x05", 3) && !memcmp(m + 0x1d0, TEST, sizeof TEST) && !memcmp(m + 0x8a, LIST, sizeof LIST) && m[0x249] == 0xe8 && !memcmp(info - 0xc5, INFO, sizeof INFO);

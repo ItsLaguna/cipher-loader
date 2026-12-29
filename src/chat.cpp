@@ -153,7 +153,7 @@ static void frame_log()
     }
     const float y = (where(s.place).y - 27.296875f) * 0.024394892156124115f * 39.892189025878906f; put_y(s.log_text[0], y - 28.f); put_y(s.log_text[1], y - 28.1f); // they move with the animation
 }
-static std::string name() // as others see you in Metal Gear Online: the one from Steam
+static std::string name() // as others see you in Metal Gear Online: the one of the avatar, or the one from Steam
 {
     static std::string n; if (n.empty()) { typedef P (*Friends)(); Friends f = nullptr; if (HMODULE m = GetModuleHandleA("steam_api64.dll")) f = (Friends)(void *)GetProcAddress(m, "SteamFriends"); P x = f ? f() : nullptr; const char *t = x ? ((const char *(*)(P))table(x)[0])(x) : nullptr; n = t && *t ? t : "Player"; for (char &c : n) if (c == '<' || c == '>' || c == '|' || (uint8_t)c < 32) c = ' '; } return n;
 }

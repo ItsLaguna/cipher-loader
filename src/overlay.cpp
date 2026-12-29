@@ -184,10 +184,10 @@ static void wheel_draw()
     auto lines = wrap(s_wheel_hint ? "Not loaded yet" : there ? gesture_name(rest) : "Gestures", 100 * s_scale); const size_t names = lines.size(); lines.push_back(s_wheel_hint ? "next mission" : "B: cancel");
     float ty = c.y - ImGui::GetTextLineHeight() * lines.size() / 2; for (size_t i = 0; i < lines.size(); i++) { const ImVec2 s = ImGui::CalcTextSize(lines[i].c_str()); d->AddText(ImVec2((float)(int)(c.x - s.x / 2), (float)(int)ty), on ? IM_COL32_WHITE : col(i >= names ? ImGuiCol_TextDisabled : ImGuiCol_Text, 1), lines[i].c_str()); ty += ImGui::GetTextLineHeight(); }
 }
-static void bottom_text(const char *const *text, int n);
 // The radio of Metal Gear Online, for the avatar, Snake and Ocelot. It is in the game's own menu, see menu.cpp. RB changes between the two while the
 // menu is open, and the one that was used last is there the next time. Y is for calm or loud. s_radio: the menu is open, and can have it
-static bool s_radio;
+static bool with_keys(); static bool s_radio, s_scoped; static const char *const PING[] = { "Enemy", "Attack", "Defend", "No line" }; // s_scoped: the Int-Scope is up
+static void ping_next() { g_set.ping_type = (g_set.ping_type + 1) % 4; settings_save(); }
 static WORD chat_poll(WORD all, WORD down, bool busy) // the preset texts, while they are open. Returns the buttons that are not for the game
 {
     enum { UP = XINPUT_GAMEPAD_DPAD_UP, DOWN = XINPUT_GAMEPAD_DPAD_DOWN }; static const struct { WORD pad; int what; } KEYS[] = { { UP, CHAT_UP }, { DOWN, CHAT_DOWN }, { XINPUT_GAMEPAD_DPAD_LEFT, CHAT_LEFT }, { XINPUT_GAMEPAD_DPAD_RIGHT, CHAT_RIGHT }, { XINPUT_GAMEPAD_A, CHAT_YES }, { XINPUT_GAMEPAD_B, CHAT_NO }, { XINPUT_GAMEPAD_X, CHAT_MODE }, { XINPUT_GAMEPAD_Y, CHAT_WHO }, { XINPUT_GAMEPAD_RIGHT_THUMB, CHAT_LOG } };
@@ -202,6 +202,8 @@ static void radio_poll(WORD all, bool busy)
     if (!g_set.radio || !radio_ready() || !menu_ok()) { if (chat_open()) chat_leave(); s_radio = false; menu_radio(false); head_mode(0); g_radio_hide = 0; return; }
     const bool open = menu_open(); if (g_set.radio_side || open || all & LB) world_wheel(); const int who = world_state().type; const bool me = radio_has(who); if (who >= 0) radio_who(who); menu_radio(me && g_set.radio_side);
     const WORD chat = chat_poll(all, down, busy); s_radio = me && open && !chat && !busy && !(s_visible && !s_away); const bool texts = s_radio && g_set.radio_side && g_set.chat && chat_there(); WORD ours = chat | (!s_radio ? 0 : g_set.radio_side ? RB | Y : RB) | (texts ? X : 0);
+    static DWORD scoped; if (world_state().use & 128) scoped = GetTickCount() | 1; const bool may = g_set.ping && me && ping_ok() && !open && !chat && !busy && !(s_visible && !s_away), scope = may && scoped && (int)(GetTickCount() - scoped) < 700 && scope_live(); menu_scope(scope); // X changes what a marker says, as in Metal Gear Online
+    s_scoped = scope; scope_say(may, g_set.ping_type, with_keys() ? g_set.ping_key : 0); if (scope) { ours |= X; if (down & X) ping_next(); }
     if (s_radio && down & RB) { g_set.radio_side = !g_set.radio_side; menu_radio(g_set.radio_side); settings_save(); }
     else if (texts && down & X) { menu_quiet(); chat_ask(); held |= LB; } // the menu closes, because the game thinks that LB is let go
     else if (s_radio && g_set.radio_side && down & Y) { g_set.radio_loud = !g_set.radio_loud; settings_save(); }
@@ -209,24 +211,124 @@ static void radio_poll(WORD all, bool busy)
 }
 static bool cam_hinted() { return g_cam_on && (int)(g_cam_hint - GetTickCount()) > 0 && !g_ui_open; }
 static bool pose_hinted() { return s_pose_hint && (int)(s_pose_hint - GetTickCount()) > 0 && pose_on() && !g_ui_open && s_wheel != 2; }
-static void bottom_text(const char *const *text, int n) // in a box
+static bool ping_hinted() { return s_scoped && !scope_shown() && !g_ui_open; }
+// Whether the hints show keys or buttons: what was used last
+static bool with_keys()
 {
-    ImDrawList *d = ImGui::GetForegroundDrawList(); const ImVec2 size = ImGui::GetIO().DisplaySize, pad(16 * s_scale, 11 * s_scale); const float line = ImGui::GetTextLineHeight(), gap = 7 * s_scale; float wide = 0; for (int i = 0; i < n; i++) wide = std::max(wide, ImGui::CalcTextSize(text[i]).x);
-    const ImVec2 s(wide, line * n + gap * (n - 1)), at((float)(int)((size.x - s.x) / 2), (float)(int)(size.y - s.y - 64 * s_scale)); ImVec4 b = ImGui::GetStyle().Colors[ImGuiCol_WindowBg]; b.w = .8f;
-    d->AddRectFilled(ImVec2(at.x - pad.x, at.y - pad.y), ImVec2(at.x + s.x + pad.x, at.y + s.y + pad.y), ImGui::ColorConvertFloat4ToU32(b), ImGui::GetStyle().WindowRounding);
-    for (int i = 0; i < n; i++) d->AddText(ImVec2((float)(int)((size.x - ImGui::CalcTextSize(text[i]).x) / 2), (float)(int)(at.y + i * (line + gap))), ImGui::GetColorU32(ImGuiCol_Text), text[i]);
+    static bool keys; const XINPUT_GAMEPAD &p = s_pad; if (!s_pads) return keys = true;
+    if (p.wButtons || p.bLeftTrigger > 60 || p.bRightTrigger > 60 || abs(p.sThumbLX) > 12000 || abs(p.sThumbLY) > 12000 || abs(p.sThumbRX) > 12000 || abs(p.sThumbRY) > 12000) return keys = false;
+    for (int k : { (int)'W', (int)'A', (int)'S', (int)'D', (int)'E', (int)'F', (int)'Q', (int)'R', (int)VK_LBUTTON, (int)VK_RBUTTON, (int)VK_SHIFT, (int)VK_CONTROL, (int)VK_SPACE, (int)VK_TAB, g_set.ping_key }) if (GetAsyncKeyState(k) & 0x8000) keys = true; return keys;
+}
+// The game sees every controller as an Xbox one. So this asks Windows for the maker, and looks for a mod that changes the game's pictures of buttons
+static bool with_shapes(); int pad_kind() { return with_keys() ? 0 : with_shapes() ? 2 : 1; }
+static bool with_shapes()
+{
+    static bool ps; static DWORD at; if (g_set.pad_icons) return g_set.pad_icons == 1; const DWORD now = GetTickCount(); if (at && now - at < 5000) return ps; at = now | 1; ps = false;
+    UINT n = 0; if (GetRawInputDeviceList(nullptr, &n, sizeof(RAWINPUTDEVICELIST)) != (UINT)-1 && n) {
+        std::vector<RAWINPUTDEVICELIST> v(n); n = GetRawInputDeviceList(v.data(), &n, sizeof v[0]); if (n == (UINT)-1) n = 0;
+        for (UINT i = 0; i < n && i < v.size(); i++) if (v[i].dwType == RIM_TYPEHID) { RID_DEVICE_INFO d = {}; UINT z = d.cbSize = sizeof d; if ((int)GetRawInputDeviceInfoW(v[i].hDevice, RIDI_DEVICEINFO, &d, &z) > 0 && d.hid.dwVendorId == 0x054c) ps = true; }
+    }
+    std::unique_lock<std::mutex> lk(g_mods_mtx, std::try_to_lock); if (!lk) { at = now - 4000; return ps; }
+    for (auto &m : g_mods) if (m->enabled && !ps) { std::string s = m->name + " " + m->id; for (char &c : s) c = (char)tolower((unsigned char)c); if (s.find("button") == std::string::npos && s.find("icon") == std::string::npos) continue; for (auto w : { "dualshock", "dualsense", "ds4", "ds5", "ps4", "ps5", "playstation" }) ps |= s.find(w) != std::string::npos; }
+    return ps;
+}
+// Hints at the bottom, in the way the game shows its own: light text on a dark band that fades out to the sides, and buttons as pictures. {X} is a button, {#B} a key
+struct HintBit { std::string text; int kind; float wide; }; // 0 text, 1 round, 2 shoulder, 3 key
+static ImFont *s_hint_font; static float hint_px() { return floorf(std::max(12.f, s_bh * .0165f) + .5f); } // for the hints: in the size that they are shown in, or they are blurred, and close to the letters of the game
+static std::vector<HintBit> hint_bits(const std::string &t, float px, bool shapes)
+{
+    std::vector<HintBit> v; ImFont *f = s_hint_font ? s_hint_font : ImGui::GetFont(); auto wide = [&](const std::string &x, float z) { return f->CalcTextSizeA(z, FLT_MAX, 0, x.c_str()).x; };
+    for (size_t i = 0; i < t.size();) {
+        const size_t a = t.find('{', i), b = a == std::string::npos ? a : t.find('}', a); if (b == std::string::npos) { v.push_back({ t.substr(i), 0, wide(t.substr(i), px) }); break; }
+        if (a > i) v.push_back({ t.substr(i, a - i), 0, wide(t.substr(i, a - i), px) });
+        std::string k = t.substr(a + 1, b - a - 1); i = b + 1; if (k.empty()) continue;
+        if (k[0] == '#') { k.erase(0, 1); v.push_back({ k, 3, std::max(px * 1.15f, wide(k, px * .8f) + px * .6f) }); continue; }
+        if (k.size() == 1) { v.push_back({ k, 1, px * 1.2f }); continue; }
+        if (shapes) k = k == "LB" ? "L1" : k == "RB" ? "R1" : k == "LT" ? "L2" : k == "RT" ? "R2" : k; v.push_back({ k, 2, px * 1.5f });
+    }
+    return v;
+}
+static void bottom_text(const char *const *text, int n, float left = -1, float under = .972f) // left: where it starts, as a part of the width, or in the middle
+{
+    ImDrawList *d = ImGui::GetForegroundDrawList(); ImFont *f = s_hint_font ? s_hint_font : ImGui::GetFont(); const ImVec2 size = ImGui::GetIO().DisplaySize; const float px = hint_px(), line = floorf(px * 1.55f), bottom = floorf(size.y * under); const bool shapes = with_shapes();
+    const ImU32 light = IM_COL32(226, 246, 243, 255), dark = IM_COL32(38, 46, 46, 255), shade = IM_COL32(0, 0, 0, 190); float wide = 0; std::vector<std::vector<HintBit>> rows;
+    for (int i = 0; i < n; i++) { rows.push_back(hint_bits(text[i], px, shapes)); float w = 0; for (auto &b : rows.back()) w += b.wide; wide = std::max(wide, w); }
+    const float top = bottom - line * n - px * .3f, fade = px * 5, l = left >= 0 ? floorf(size.x * left) : (size.x - wide) / 2 - px, r = l + wide + px * 2; const ImU32 in = IM_COL32(0, 0, 0, 140), out = IM_COL32(0, 0, 0, 0);
+    if (left < 0) d->AddRectFilledMultiColor(ImVec2(l - fade, top), ImVec2(l, bottom), out, in, in, out); d->AddRectFilled(ImVec2(l, top), ImVec2(r, bottom), in); d->AddRectFilledMultiColor(ImVec2(r, top), ImVec2(r + fade, bottom), in, out, out, in);
+    for (int i = 0; i < n; i++) {
+        float x = size.x / 2, w = 0; for (auto &b : rows[i]) w += b.wide; x = left >= 0 ? l + px : floorf(x - w / 2); const float y = top + px * .15f + line * i, mid = floorf(y + line / 2) + .5f;
+        for (auto &b : rows[i]) {
+            const float z = b.kind ? px * (b.kind == 1 ? .85f : .8f) : px; const ImVec2 t = f->CalcTextSizeA(z, FLT_MAX, 0, b.text.c_str()), at(floorf(x + (b.wide - t.x) / 2), floorf(mid - t.y / 2)); const float c = x + b.wide / 2, e = px * .56f;
+            if (!b.kind) { d->AddText(f, z, ImVec2(floorf(x) + 1, at.y + 1), shade, b.text.c_str()); d->AddText(f, z, ImVec2(floorf(x), at.y), light, b.text.c_str()); }
+            else if (b.kind == 1) {
+                d->AddCircleFilled(ImVec2(c, mid), e, light, 32); const float k = px * .27f, th = std::max(1.5f, px * .09f);
+                if (!shapes) d->AddText(f, z, at, dark, b.text.c_str());
+                else if (b.text == "X") d->AddRect(ImVec2(c - k, mid - k), ImVec2(c + k, mid + k), dark, 0, 0, th);
+                else if (b.text == "B") d->AddCircle(ImVec2(c, mid), k * 1.1f, dark, 24, th);
+                else if (b.text == "A") { d->AddLine(ImVec2(c - k, mid - k), ImVec2(c + k, mid + k), dark, th); d->AddLine(ImVec2(c + k, mid - k), ImVec2(c - k, mid + k), dark, th); }
+                else d->AddTriangle(ImVec2(c, mid - k * 1.25f), ImVec2(c + k * 1.2f, mid + k * .8f), ImVec2(c - k * 1.2f, mid + k * .8f), dark, th);
+            } else { const float h = b.kind == 2 ? e * .95f : e; d->AddRectFilled(ImVec2(x + px * .04f, mid - h), ImVec2(x + b.wide - px * .04f, mid + h), light, b.kind == 2 ? px * .4f : px * .2f, b.kind == 2 ? ImDrawFlags_RoundCornersBottom : 0); d->AddText(f, z, at, dark, b.text.c_str()); }
+            x += b.wide;
+        }
+    }
+}
+static void fit_take(Settings::Fit &f) { f.there = true; f.voice = g_set.avatar_voice; f.pitch = g_set.voice_pitch; for (int k = 0; k < GEAR_SLOTS; k++) { f.gear[k] = g_set.gear[k]; for (int c = 0; c < 2; c++) { const auto i = g_set.gear_colour[c].find(f.gear[k]); f.colour[k][c] = i == g_set.gear_colour[c].end() ? "" : i->second; } } }
+static void fit_wear(const Settings::Fit &f) { g_set.avatar_voice = f.voice; if (f.voice >= 0) g_set.radio_voice = f.voice; g_set.voice_pitch = f.pitch; for (auto &m : g_set.gear_colour) m.clear(); for (int k = 0; k < GEAR_SLOTS; k++) { g_set.gear[k] = f.gear[k]; if (!f.gear[k].empty()) for (int c = 0; c < 2; c++) if (!f.colour[k][c].empty()) g_set.gear_colour[c][f.gear[k]] = f.colour[k][c]; } }
+static bool put_on_for_her; // the outfit that she got because she had none
+void set_body(bool woman)
+{
+    static bool spoke; if (g_set.woman != woman) { // each body has its own clothes and voice, and comes back as it was. The first time it gets those of the other
+        fit_take(g_set.fit[!woman]); if (g_set.fit[woman].there) { g_set.woman = woman; fit_wear(g_set.fit[woman]); spoke = put_on_for_her = false; if (woman && g_set.gear[3].empty()) g_set.gear[3] = "inb_m03"; return; } }
+    g_set.woman = woman; if (woman && g_set.avatar_voice < 0) { g_set.avatar_voice = g_set.radio_voice = g_set.radio_voice < 4 ? 4 : g_set.radio_voice; spoke = true; } else if (!woman && spoke) { g_set.avatar_voice = -1; spoke = false; }
+    if (woman && g_set.gear[3].empty()) { g_set.gear[3] = "inb_m03"; put_on_for_her = true; } else if (!woman && put_on_for_her) { g_set.gear[3].clear(); put_on_for_her = false; }
 }
 static void pose_draw()
 {
-    const int w = g_set.pad_wheel; std::string one = "Left stick: other gestures"; if (pose_mixed() && !(w & XINPUT_GAMEPAD_LEFT_SHOULDER)) one += "    LB: mirror"; one += w & XINPUT_GAMEPAD_B ? "    A: stop" : "    B: stop";
-    const char *t[] = { one.c_str(), "RT with the left stick: play a note    LT: higher" }; bottom_text(t, g_set.tone ? 2 : 1);
+    const int w = g_set.pad_wheel; std::string one = "Left stick  Other gestures"; if (pose_mixed() && !(w & XINPUT_GAMEPAD_LEFT_SHOULDER)) one += "      {LB}  Mirror"; one += w & XINPUT_GAMEPAD_B ? "      {A}  Stop" : "      {B}  Stop";
+    const char *t[] = { one.c_str(), "{RT} with the left stick  Play a note      {LT}  Higher" }; bottom_text(t, g_set.tone ? 2 : 1);
+}
+// In the avatar editor, where Metal Gear Online has them: a face at random at the bottom right, and the voice below its list
+static bool sortie_hinted() { return gear_sortie() && !g_ui_open && !g_typing; }
+static void sortie_draw() // next to the game's own "Viewer ON/OFF"
+{
+    const bool keys = with_keys(), front = GetForegroundWindow() == g_game_hwnd, on = front && GetAsyncKeyState('V') & 0x8000; static bool held; if (on && !held) gear_flip(); held = on;
+    const std::string t = std::string(keys ? "{#V}" : "{Y}") + (gear_worn() ? "  Disable Customization" : "  Enable Customization"); const char *one = t.c_str(); bottom_text(&one, 1, .248f, .925f);
+}
+static bool edit_hinted() { return gear_edit_hint() && !g_ui_open && !g_typing; }
+static void edit_poll(WORD all, bool no) { static WORD was; const WORD down = all & ~was; was = all; if (g_typing == 1 && !no) { if (down & XINPUT_GAMEPAD_A) name_end(true); else if (down & XINPUT_GAMEPAD_B) name_end(false); } if (g_typing) name_let_go(all || GetAsyncKeyState(VK_RETURN) & 0x8000 || GetAsyncKeyState(VK_ESCAPE) & 0x8000);
+    if (!no && !g_ui_open && !g_typing && gear_sortie() && down & XINPUT_GAMEPAD_Y) gear_flip(); const int h = no || g_ui_open || g_typing ? 0 : gear_edit_hint(); if (h & 2048 && down & XINPUT_GAMEPAD_Y) gear_edit_press(2048); if (h & 1 && down & XINPUT_GAMEPAD_X) gear_edit_press(1); if (h & 2 && down & XINPUT_GAMEPAD_Y) gear_edit_press(2); if (h & 20 && down & XINPUT_GAMEPAD_Y) gear_edit_press(h & 20); if (h & 8 && down & XINPUT_GAMEPAD_X) gear_edit_press(8); if (h & 32 && down & XINPUT_GAMEPAD_X) gear_edit_press(32); if (h & 64) { if (down & XINPUT_GAMEPAD_LEFT_SHOULDER) gear_edit_press(64); if (down & XINPUT_GAMEPAD_RIGHT_SHOULDER) gear_edit_press(128); } if (h & 512 && down & XINPUT_GAMEPAD_RIGHT_THUMB) gear_edit_press(512); }
+int gear_held() // up, down, left and right, as long as they are held
+{
+    int r = 0; const WORD b = s_pad.wButtons; const int x = s_pad.sThumbLX, y = s_pad.sThumbLY; if (b & XINPUT_GAMEPAD_DPAD_UP || y > 16000) r |= 1; if (b & XINPUT_GAMEPAD_DPAD_DOWN || y < -16000) r |= 2; if (b & XINPUT_GAMEPAD_DPAD_LEFT || x < -16000) r |= 4; if (b & XINPUT_GAMEPAD_DPAD_RIGHT || x > 16000) r |= 8;
+    static const int K[8] = { VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, 'W', 'S', 'A', 'D' }; if (GetForegroundWindow() == g_game_hwnd) for (int i = 0; i < 8; i++) if (GetAsyncKeyState(K[i]) & 0x8000) r |= 1 << (i & 3); return r;
+}
+static void edit_tabs(bool keys) // the kinds of gear above the list, the one that is open is light
+{
+    static const char *const T[4] = { "OUTFIT", "HEADGEAR", "EYEWEAR", "CHEST" }; ImDrawList *d = ImGui::GetForegroundDrawList(); ImFont *f = s_hint_font ? s_hint_font : ImGui::GetFont(); const ImVec2 size = ImGui::GetIO().DisplaySize; const float px = hint_px(), z = floorf(px * .8f), h = floorf(px * 1.5f), y = floorf(size.y * .185f), gap = std::max(2.f, floorf(px * .12f)); float x = floorf(size.x * .085f);
+    auto key = [&](const char *t) { const float w = f->CalcTextSizeA(z, FLT_MAX, 0, t).x + px * .7f; d->AddRectFilled(ImVec2(x, y + h * .14f), ImVec2(x + w, y + h * .86f), IM_COL32(226, 246, 243, 255), px * .3f); const ImVec2 s = f->CalcTextSizeA(z, FLT_MAX, 0, t); d->AddText(f, z, ImVec2(floorf(x + (w - s.x) / 2), floorf(y + (h - s.y) / 2)), IM_COL32(38, 46, 46, 255), t); x += w; };
+    key(keys ? "Q" : with_shapes() ? "L1" : "LB"); x += px * .5f; const int on = gear_edit_tab();
+    for (int i = 0; i < 4; i++) { const ImVec2 s = f->CalcTextSizeA(z, FLT_MAX, 0, T[i]); const float w = floorf(s.x + px * 1.1f); d->AddRectFilled(ImVec2(x, y), ImVec2(x + w, y + h), i == on ? IM_COL32(240, 244, 244, 245) : IM_COL32(20, 24, 26, 130)); d->AddText(f, z, ImVec2(floorf(x + (w - s.x) / 2), floorf(y + (h - s.y) / 2)), i == on ? IM_COL32(24, 28, 30, 255) : IM_COL32(200, 208, 208, 200), T[i]); x += w + gap; }
+    x += px * .5f - gap; key(keys ? "E" : with_shapes() ? "R1" : "RB");
+}
+static void edit_draw()
+{
+    const int h = gear_edit_hint(); const bool keys = with_keys(); static bool was[8]; static const int K[8] = { 'R', 'U', 'V', 'C', 'V', 'C', 'Q', 'E' }; /* not W, A, S or D, they move in the menu */ const bool front = GetForegroundWindow() == g_game_hwnd; for (int i = 0; i < 8; i++) { const bool on = front && GetAsyncKeyState(K[i]) & 0x8000; if (on && !was[i] && (i == 7 ? h >> 6 : h >> i) & 1) gear_edit_press(1 << i); was[i] = on; }
+    if (h & 512) { static bool held; const bool on = front && GetAsyncKeyState('R') & 0x8000; if (on && !held) gear_edit_press(512); held = on; } if (h & 2048) { static bool held; const bool on = front && GetAsyncKeyState('R') & 0x8000; if (on && !held) gear_edit_press(2048); held = on; } if (h & 256) return; if (h & 64) { edit_tabs(keys); if (h & 32) { const char *t = keys ? "{#C}  Colors" : "{X}  Colors"; bottom_text(&t, 1, .082f, .925f); } return; }
+    if (h & 4) { const char *t = keys ? "{#V}  Preview voice" : "{Y}  Preview voice"; bottom_text(&t, 1, .082f, .925f); return; }
+    if (h & 16) { const char *t = keys ? "{#V}  Preview gesture" : "{Y}  Preview gesture"; bottom_text(&t, 1, .082f, .925f); return; } if (h & 8) { const std::string s = std::string(keys ? "{#C}" : "{X}") + "  Save this avatar here" + (h & 2048 ? std::string(keys ? "      {#R}  " : "      {Y}  ") + name_word() : ""); const char *t = s.c_str(); bottom_text(&t, 1, .082f, .925f); return; }
+    if (h == 2048) { const std::string s = std::string(keys ? "{#R}  " : "{Y}  ") + name_word(); const char *t = s.c_str(); bottom_text(&t, 1, .082f, .925f); return; }
+    const std::string t = std::string(keys ? "{#R}" : "{X}") + "  Randomize" + (h & 2 ? keys ? "      {#U}  Undo" : "      {Y}  Undo" : ""); const char *one = t.c_str(); bottom_text(&one, 1, .777f, .925f);
+}
+static void ping_draw() // as long as the Int-Scope is up
+{
+    const int k = g_set.ping_type, l = k > 2 ? -1 : g_set.ping_line[k]; const std::string t = (with_keys() ? "{#" + key_name(g_set.ping_key) + "}" : std::string("{X}")) + "  Marker: " + PING[k] + (l < 0 ? "" : "  \"" + radio_text(l, g_set.radio_loud) + "\""); const char *one = t.c_str(); bottom_text(&one, 1);
 }
 static void cam_draw() // how the no-clip camera works, at the bottom
 {
-    char t[400]; const std::string key = key_name(g_set.cam_key);
-    if (!g_cam_keys && s_pads) snprintf(t, sizeof t, "Left stick: fly    Right stick: look    RT / LT: up / down    LB / RB: slow / fast\nD-pad up / down: speed, now %.3g m/s    B: back to your character", g_set.cam_speed);
-    else snprintf(t, sizeof t, "WASD: fly    Mouse: look    E / Q: up / down    Shift / Alt: fast / slow\nMouse wheel: speed, now %.3g m/s    %s: back to your character", g_set.cam_speed, key.c_str());
-    char *two = strchr(t, '\n'); *two++ = 0; const char *both[] = { t, two }; bottom_text(both, 2);
+    char a[200], b[200]; const std::string key = key_name(g_set.cam_key); const char *t[] = { a, b };
+    if (!g_cam_keys && s_pads) { snprintf(a, sizeof a, "Left stick  Fly      Right stick  Look      {RT} {LT}  Up / down      {LB} {RB}  Slow / fast"); snprintf(b, sizeof b, "D-pad up / down  Speed, now %.3g m/s      {B}  Back to your character", g_set.cam_speed); }
+    else { snprintf(a, sizeof a, "{#W} {#A} {#S} {#D}  Fly      Mouse  Look      {#E} {#Q}  Up / down      {#Shift} {#Alt}  Fast / slow"); snprintf(b, sizeof b, "Mouse wheel  Speed, now %.3g m/s      {#%s}  Back to your character", g_set.cam_speed, key.c_str()); }
+    bottom_text(t, 2);
 }
 static void pad_poll() // the controller shortcut opens and closes the window
 {
@@ -260,7 +362,7 @@ static void pad_poll() // the controller shortcut opens and closes the window
     const bool combo3 = (all & g_set.pad_cam) == g_set.pad_cam; if (g_set.cam_fly && combo3 && !held3 && !release && (!s_visible || s_away)) { cam_toggle(false); release = true; }
     held = combo; held2 = combo2; held3 = combo3; if (!all) release = false;
     if (cam_poll(s_pad, release ? 0 : all)) release = all != 0;
-    pose_poll(all, release || g_cam_on); wheel_poll(all, release || g_cam_on); radio_poll(all, release || g_cam_on);
+    const bool no = release || g_cam_on; pose_poll(all, no); wheel_poll(all, no); radio_poll(all, no); edit_poll(all, no);
     if (release) s_pad = {}; // and do nothing in the window that just opened
     g_pad_hold = release; // the shortcut's own buttons don't reach the game
 }
@@ -312,8 +414,13 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         for (UINT k = 0; k < n; k++) { UINT len = DragQueryFileW(d, k, NULL, 0); std::wstring s(len, 0); DragQueryFileW(d, k, &s[0], len + 1); v.push_back(s); }
         DragFinish(d); mods_add(v); return 0;
     }
+    if (g_typing && (msg == WM_KEYDOWN || msg == WM_CHAR)) { // a name is typed
+        if (msg == WM_KEYDOWN && !(lp & 0x40000000)) { if (wp == VK_RETURN) name_end(true); else if (wp == VK_ESCAPE) name_end(false); }
+        if (msg == WM_CHAR) { wchar_t c = (wchar_t)wp; if (!IsWindowUnicode(h) && wp < 256) { const char one = (char)wp; if (MultiByteToWideChar(CP_ACP, 0, &one, 1, &c, 1) != 1) c = 0; } if (c) name_char(c, (lp & 0x40000000) != 0); } return 0;
+    }
     bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-    if (s_capture_key && down) { int &k = s_capture_key == 2 ? g_set.cam_key : g_set.toggle_key, other = s_capture_key == 2 ? g_set.toggle_key : g_set.cam_key; if (wp != VK_ESCAPE && (int)wp != other) { k = (int)wp; settings_save(); } s_capture_key = 0; return 0; }
+    if (s_capture_key && down) { int *const K[] = { &g_set.toggle_key, &g_set.cam_key, &g_set.ping_key }; bool free = wp != VK_ESCAPE; for (int i = 0; i < 3; i++) if (i != s_capture_key - 1 && *K[i] == (int)wp) free = false; if (free) { *K[s_capture_key - 1] = (int)wp; settings_save(); } s_capture_key = 0; return 0; }
+    if (s_scoped && down && (int)wp == g_set.ping_key && !(lp & 0x40000000) && (!s_visible || s_away)) ping_next();
     if (down && (int)wp == g_set.toggle_key && !(lp & 0x40000000)) { if (s_visible && s_away) show(true); else toggle(); return 0; } // the only key there is, so it also highlights the window
     if (g_set.cam_fly && down && (int)wp == g_set.cam_key && !(lp & 0x40000000) && (!s_visible || s_away)) { cam_toggle(true); return 0; }
     if (s_visible && !s_away && s_init) {
@@ -356,6 +463,7 @@ static void apply_look()
     }
     if (!f && g_set.font == 2) { ImFontConfig c; c.SizePixels = floorf(px * 13 / 15 + .5f); f = io.Fonts->AddFontDefault(&c); }
     if (!f) f = io.Fonts->AddFontFromMemoryCompressedTTF(roboto_compressed_data, roboto_compressed_size, px, nullptr, R);
+    s_hint_font = nullptr; { char win[MAX_PATH] = {}; GetWindowsDirectoryA(win, MAX_PATH); ImFontConfig c; c.OversampleH = 3; c.OversampleV = 2; c.PixelSnapH = true; for (auto n : { "arial.ttf", "segoeui.ttf" }) { const std::string p = std::string(win) + "\\Fonts\\" + n; if (!s_hint_font && GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES) s_hint_font = io.Fonts->AddFontFromFileTTF(p.c_str(), hint_px(), &c, R); } if (!s_hint_font) s_hint_font = io.Fonts->AddFontFromMemoryCompressedTTF(roboto_compressed_data, roboto_compressed_size, hint_px(), &c, R); }
     ImGuiStyle &st = ImGui::GetStyle(); st = ImGuiStyle(); if (g_set.theme == 1) ImGui::StyleColorsLight(); else if (g_set.theme == 2) ImGui::StyleColorsClassic(); else ImGui::StyleColorsDark();
     if (g_set.theme == 1) { C_OK = ImVec4(.10f, .50f, .15f, 1); C_INFO = ImVec4(.10f, .35f, .75f, 1); C_WARN = ImVec4(.62f, .38f, 0, 1); C_BAD = ImVec4(.78f, .15f, .10f, 1); }
     else { C_OK = ImVec4(.45f, .85f, .45f, 1); C_INFO = ImVec4(.5f, .75f, 1, 1); C_WARN = ImVec4(1, .8f, .3f, 1); C_BAD = ImVec4(1, .5f, .4f, 1); }
@@ -1333,6 +1441,12 @@ static void draw_radio(bool &save)
             }
             ImGui::EndTable();
         }
+        ImGui::Spacing(); if (ping_ok()) { save |= check("Say a line for markers", &g_set.ping); tip("When you place a marker with the Int-Scope, as in Metal Gear Online.\nIn the Int-Scope, X (Square) or the key below changes between enemy, attack, defend and no line.");
+            if (g_set.ping) { ImGui::Indent(in); for (int i = 0; i < 3; i++) { int &l = g_set.ping_line[i]; ImGui::PushID(900 + i); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(PING[i]); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(200 * s_scale);
+                if (begin_combo("##p", l < 0 ? "(nothing)" : radio_shown(l).c_str(), ImGuiComboFlags_HeightLarge)) { if (ImGui::Selectable("(nothing)", l < 0)) { l = -1; save = true; } for (int n = 0; n < 32; n++) { ImGui::PushID(n); if (ImGui::Selectable(radio_shown(n).c_str(), n == l)) { l = n; save = true; } ImGui::PopID(); } ImGui::EndCombo(); } ImGui::PopID(); }
+                ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Key"); ImGui::SameLine(110 * s_scale); if (ImGui::Button(s_capture_key == 3 ? "Press a key... (Esc cancels)###pingkey" : (key_name(g_set.ping_key) + "###pingkey").c_str())) s_capture_key = 3; tip("Changes what a marker says, while you look through the Int-Scope.\nTake one that the game doesn't use there, because it gets it too.");
+                static const char *const ICONS[] = { "As the controller", "PlayStation", "Xbox" }; ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Buttons"); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(200 * s_scale); if (begin_combo("##icons", ICONS[g_set.pad_icons], 0)) { for (int i = 0; i < 3; i++) if (ImGui::Selectable(ICONS[i], g_set.pad_icons == i)) { g_set.pad_icons = i; save = true; } ImGui::EndCombo(); } tip("The buttons in Cipher's hints at the bottom of the screen.");
+                ImGui::Unindent(in); } }
         draw_chat(save); ImGui::Unindent(in);
     }
     ImGui::Spacing(); if (g_set.radio && !menu_ok()) note("Not available with this version of the game."); else if (g_set.radio && !radio_ready()) note("Not ready. The lines are read from Metal Gear Online, which has to be installed."); if (g_set.radio && radio_ready() && menu_ok() && !head_there()) note("The title and the buttons in that menu come after a restart.");
@@ -1476,27 +1590,31 @@ static void draw_tweaks()
     const bool custom = section("Customization");
     if (custom && part("Avatar", "For your own avatar, Snake never wears any of it. Everything is read from your copy of Metal Gear Online.")) {
         static const char *const SLOT[GEAR_SLOTS] = { "Headgear", "Eyes", "Chest", "Outfit" };
+        ImGui::BeginDisabled(g_edit_here); save |= check("Customize your avatar", &g_set.customize); ImGui::EndDisabled(); tip("Off: your avatar looks and sounds the way the game has him, and the game's own avatar editor is unchanged.\nWhat you picked is kept for when you turn it on again.");
+        if (g_edit_here) note("Close the avatar editor to change this."); if (g_set.customize) { bool on = !g_set.no_gear; if (check("Wear the gear", &on)) g_set.no_gear = !on, save = true; tip("Off: your avatar keeps its body, face and voice, and wears the uniform and headgear that you select in Sortie Prep.\nThe same as \"Disable Customization\" there."); } ImGui::Spacing(); if (g_set.customize) {
         auto voice = [&] {
         if (g_voice_ok) {
             static const char *const VOICE[] = { "Male A", "Male B", "Male C", "Male D", "Female A", "Female B", "Female C", "Female D" }; const int v = g_set.avatar_voice;
             ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Voice"); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(290 * s_scale);
             if (begin_combo("##avatar voice", v < 0 ? "Not picked yet" : VOICE[v])) { for (int k = 0; k < 8; k++) if (ImGui::Selectable(VOICE[k], k == v) && k != v) { g_set.avatar_voice = g_set.radio_voice = k; save = true; } ImGui::EndCombo(); } else tip("Who your avatar sounds like in close combat, when hurt and so on.\nThe radio lines use the same voice."); ImGui::Spacing();
+            ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Pitch"); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(290 * s_scale); ImGui::BeginDisabled(v < 0); static int pitch = 99; if (pitch == 99) pitch = g_set.voice_pitch; { Tint t(1); ImGui::SliderInt("##pitch", &pitch, -4, 4); } if (ImGui::IsItemDeactivatedAfterEdit()) g_set.voice_pitch = std::max(-4, std::min(4, pitch)), save = true; else if (!ImGui::IsItemActive()) pitch = g_set.voice_pitch; ImGui::EndDisabled(); tip("Makes the radio lines higher or lower, by up to two semitones, as in Metal Gear Online."); ImGui::Spacing();
         }
         };
         if (gear_can_woman()) {
-            static bool put_on; const float x = 110 * s_scale; auto choose = [&](const char *what, const char *id, const char *const *names, int n, int &v) { ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(what); ImGui::SameLine(x); ImGui::SetNextItemWidth(290 * s_scale); bool hit = false; if (begin_combo(id, names[v])) { for (int k = 0; k < n; k++) if (ImGui::Selectable(names[k], k == v)) hit |= k != v, v = k; ImGui::EndCombo(); } ImGui::Spacing(); save |= hit; return hit; };
+            const float x = 110 * s_scale; auto choose = [&](const char *what, const char *id, const char *const *names, int n, int &v) { ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(what); ImGui::SameLine(x); ImGui::SetNextItemWidth(290 * s_scale); bool hit = false; if (begin_combo(id, names[v])) { for (int k = 0; k < n; k++) if (ImGui::Selectable(names[k], k == v)) hit |= k != v, v = k; ImGui::EndCombo(); } ImGui::Spacing(); save |= hit; return hit; };
             static const char *const BODY[] = { "Male", "Female" }, *const CUT[] = { "The one of this face", "Haircut 1", "Haircut 2", "Haircut 3", "Haircut 4" }; static char face[HER_FACES][12]; static const char *FACE[HER_FACES]; for (int k = 0; k < HER_FACES; k++) { snprintf(face[k], 12, "Face %d", k + 1); FACE[k] = face[k]; } int b = g_set.woman;
             ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Presets"); tip("Keeps the whole avatar: face, shape, hair, voice, clothes and their colours.\nFour for each body."); static int over = -1, over_b; if (over_b != b) over = -1, over_b = b; // the one that asks before it is replaced
             for (int i = 0; i < 4; i++) {
                 const bool there = g_set.preset[g_set.woman][i].used; ImGui::PushID(i + 700); if (i) ImGui::SetCursorPosX(part_x() + x); else ImGui::SameLine(x); ImGui::AlignTextToFramePadding(); ImGui::Text("%d", i + 1); ImGui::SameLine(x + 24 * s_scale);
                 if (over == i) { ImGui::TextUnformatted("Replace this one?"); ImGui::SameLine(0, 14 * s_scale); if (ImGui::Button("Replace")) { preset_take(i); over = -1; save = true; } ImGui::SameLine(0, 8 * s_scale); if (ImGui::Button("Cancel")) over = -1; }
-                else { ImGui::BeginDisabled(!there); if (ImGui::Button("Wear", ImVec2(80 * s_scale, 0))) { preset_wear(i); save = true; } ImGui::EndDisabled(); ImGui::SameLine(0, 8 * s_scale); if (ImGui::Button("Save current", ImVec2(120 * s_scale, 0))) { if (there) over = i; else preset_take(i), save = true; } if (!there) { ImGui::SameLine(0, 14 * s_scale); ImGui::TextDisabled("Empty"); } }
+                else { ImGui::BeginDisabled(!there); if (ImGui::Button("Wear", ImVec2(80 * s_scale, 0))) { preset_wear(i); save = true; } ImGui::EndDisabled(); ImGui::SameLine(0, 8 * s_scale); if (ImGui::Button("Save current", ImVec2(120 * s_scale, 0))) { if (there) over = i; else preset_take(i), save = true; } if (const std::string &l = g_set.preset[g_set.woman][i].label; !there || !l.empty()) { ImGui::SameLine(0, 14 * s_scale); ImGui::TextDisabled("%s", there ? l.c_str() : "Empty"); } }
                 ImGui::PopID();
             } ImGui::Spacing(); ImGui::Spacing();
-            if (choose("Body", "##body", BODY, 2, b)) { g_set.woman = b != 0; static bool spoke; if (b && g_set.avatar_voice < 0) { g_set.avatar_voice = g_set.radio_voice = g_set.radio_voice < 4 ? 4 : g_set.radio_voice; spoke = true; } else if (!b && spoke) { g_set.avatar_voice = -1; spoke = false; } if (b && g_set.gear[3].empty()) { g_set.gear[3] = "inb_m03"; put_on = true; } else if (!b && put_on) { g_set.gear[3].clear(); put_on = false; } }
+            if (choose("Body", "##body", BODY, 2, b)) { set_body(b != 0); }
             voice();
-            static const char *OWN_FACE[HER_FACES + 1] = { "Your own" }; for (int k = 0; k < HER_FACES; k++) OWN_FACE[k + 1] = FACE[k];
-            if (g_set.woman) { choose("Face", "##face", FACE, HER_FACES, g_set.her_face); choose("Hair", "##hair", CUT, 5, g_set.her_hair); } else if (look_can_face()) choose("Face", "##face", OWN_FACE, HER_FACES + 1, g_set.man_face);
+            static const char *OWN_FACE[HER_FACES + 2] = { "Your own" }; static const char *HER_FACE[HER_FACES + 1]; for (int k = 0; k < HER_FACES; k++) OWN_FACE[k + 1] = HER_FACE[k] = FACE[k]; HER_FACE[HER_FACES] = OWN_FACE[HER_FACES + 1] = "Made in the editor";
+            if (g_set.woman) { choose("Face", "##face", HER_FACE, HER_FACES + g_set.her_own.there, g_set.her_face); choose("Hair", "##hair", CUT, 5, g_set.her_hair); } else if (look_can_face()) choose("Face", "##face", OWN_FACE, HER_FACES + 1 + g_set.man_own.there, g_set.man_face);
+            if (gear_can_edit()) note("Make your own in the game: iDroid > Mother Base > Customize > Avatar. It starts with the face that you have on.");
             if (look_can_face()) draw_face(save), draw_shape(save);
             ImGui::Spacing(); ImGui::Spacing();
         } else voice();
@@ -1504,7 +1622,7 @@ static void draw_tweaks()
         for (int i : { 3, 0, 1, 2 }) {
             ImGui::PushID(i); auto all = gear_list(i); const char *now = "None"; for (auto &a : all) if (g_set.gear[i] == a.id) now = a.name; const float line = ImGui::GetCursorPosY();
             ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(SLOT[i]); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(290 * s_scale);
-            if (begin_combo("##gear", now, ImGuiComboFlags_HeightLarge)) { if (!(i == 3 && g_set.woman) && ImGui::Selectable("None", g_set.gear[i].empty())) { g_set.gear[i].clear(); save = true; } for (auto &a : all) if (gear_item(i, a, g_set.gear[i] == a.id)) { g_set.gear[i] = a.id; save = true; } ImGui::EndCombo(); }
+            if (begin_combo("##gear", now, ImGuiComboFlags_HeightLarge)) { if (!(i == 3 && g_set.woman) && ImGui::Selectable("None", g_set.gear[i].empty())) { g_set.gear[i].clear(); gear_tidy(); save = true; } for (auto &a : all) if (gear_item(i, a, g_set.gear[i] == a.id)) { g_set.gear[i] = a.id; gear_tidy(); save = true; } ImGui::EndCombo(); }
             if (const int c = gear_classes(i, g_set.gear[i])) { ImGui::SameLine(0, 14 * s_scale); draw_signs(c, i != 3 && !gear_fits(i), true); } else if (i == 3 && !g_set.gear[3].empty()) { ImGui::SameLine(0, 14 * s_scale); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("no vests"); }
             if (i == 1 && !g_set.gear[1].empty() && !gear_fits(1)) { ImGui::SameLine(0, 14 * s_scale); ImGui::TextDisabled("%s", gear_why(1)); } else if (i != 1 && !g_set.gear[i].empty() && !gear_fits(i)) { ImGui::SameLine(0, 14 * s_scale); ImGui::SetCursorPosY(line); ImGui::AlignTextToFramePadding(); ImGui::TextDisabled("%s", gear_why(i)); } else for (auto &a : all) if (g_set.gear[i] == a.id) save |= draw_colours(a);
             ImGui::PopID(); ImGui::Spacing();
@@ -1512,6 +1630,7 @@ static void draw_tweaks()
         if (g_set.woman && g_set.gear[3] == "cms_m01" && gear_can_woman()) { ImGui::Spacing(); save |= check("Chest physics for this outfit", &g_set.more_physics); tip("Metal Gear Online made it ready for them, but never turned them on.\nCipher uses the ones of the suits."); ImGui::Spacing(); }
         save |= check("Bypass limitations (experimental)", &g_set.free_gear); ImGui::SameLine(0, 8 * s_scale); ImGui::PushID("free"); help_circle(nullptr); help_text("Off: gear goes together as in Metal Gear Online.\n\nOn: everything can be worn with everything.\n\nPieces can clip into each other or look wrong with it, above all while you move. Turning it off again takes off what doesn't go together. It stays picked."); ImGui::PopID();
         bool bad = false; const char *st = gear_state(&bad); ImGui::Spacing(); if (bad) ImGui::TextColored(C_WARN, "%s", st); else note("%s", st); part_end();
+        }
         }
         part_end();
     }
@@ -1683,7 +1802,7 @@ static void render(IDXGISwapChain *sc)
     DXGI_SWAP_CHAIN_DESC d; if (FAILED(sc->GetDesc(&d)) || d.OutputWindow != g_game_hwnd) return;
     { static DWORD at, n; DWORD now = GetTickCount(); n++; if (now - at >= 1000) { s_fps = at ? n * 1000 / (now - at) : 0; at = now; n = 0; } }
     inside = true; pad_poll(); pad_hold(); live_frame(s_dev, s_ctx); hold_picture(sc);
-    if (s_visible || GetTickCount() < s_toast_until || s_wheel == 2 || cam_hinted() || pose_hinted()) {
+    if (s_visible || GetTickCount() < s_toast_until || s_wheel == 2 || cam_hinted() || pose_hinted() || ping_hinted() || edit_hinted() || sortie_hinted()) {
         if (d.BufferDesc.Height && d.BufferDesc.Height != s_bh) { s_bh = d.BufferDesc.Height; s_restyle = true; }
         if (s_restyle) { s_restyle = false; ImGui_ImplDX11_InvalidateDeviceObjects(); apply_look(); }
         { int &f = ImGui::GetIO().ConfigFlags; if (s_pad_capture || s_away) f &= ~ImGuiConfigFlags_NavEnableGamepad; else f |= ImGuiConfigFlags_NavEnableGamepad; if (s_away) f |= ImGuiConfigFlags_NoMouse; else f &= ~ImGuiConfigFlags_NoMouse; }
@@ -1700,7 +1819,7 @@ static void render(IDXGISwapChain *sc)
             io.ConfigInputTrickleEventQueue = !late; ImGui::NewFrame(); if (s_visible && !s_away && (opened || !g.NavWindow)) ImGui::SetNextWindowFocus();
             if (s_leaving) { s_leaving = false; if (s_away) { ImGui::ClosePopupsExceptModals(); ImGui::ClearActiveID(); ImGui::FocusWindow(nullptr); } }
         }
-        draw_ui(); if (s_wheel == 2) wheel_draw(); if (cam_hinted()) cam_draw(); else if (pose_hinted()) pose_draw();
+        draw_ui(); if (s_wheel == 2) wheel_draw(); if (cam_hinted()) cam_draw(); else if (pose_hinted()) pose_draw(); else if (ping_hinted()) ping_draw(); if (edit_hinted()) edit_draw(); else if (sortie_hinted()) sortie_draw();
         if (s_visible && !s_away && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem | ImGuiHoveredFlags_AllowWhenBlockedByPopup)) leave();
         if (!s_visible && g_ui_open) { g_ui_open = s_away = false; ImGui::GetIO().MouseDrawCursor = false; } // closed with X
         ImGui::Render(); ID3D11Texture2D *bb = nullptr; ID3D11RenderTargetView *rt = nullptr;

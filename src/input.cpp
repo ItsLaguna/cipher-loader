@@ -10,7 +10,7 @@
 #define DIRECTINPUT_VERSION 0x0800
 #include <dinput.h>
 volatile bool g_ui_open, g_pad_hold, g_pad_wheel; volatile WORD g_radio_hide;
-static bool keys_off() { return (g_ui_open && g_set.block_input) || g_cam_on; }
+static bool keys_off() { return (g_ui_open && g_set.block_input) || g_cam_on || g_typing; }
 static bool pad_off() { return keys_off() || g_pad_hold; }
 static BOOL (WINAPI *o_SetCursorPos)(int, int);
 static BOOL (WINAPI *o_GetCursorPos)(POINT *);

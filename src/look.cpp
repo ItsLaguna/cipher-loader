@@ -59,17 +59,27 @@ static bool company() { uint32_t n = 0; return s_me && get(s_me + 0x228, &n) && 
 static int s_never = -1; // the look that was tried there, and did not load
 bool look_paused(int who) { return who == 0 && g_set.look[0] >= 0 && HEADLESS(g_set.look[0]) && company() && s_never == g_set.look[0]; }
 struct Dress { bool set; uint8_t type, parts, camo, as_type, as_parts, as_camo; }; // what was selected, and what is shown for it
-static int s_dress_type0();
-static void choose(int k, Dress *d) // from type and parts
+static int s_dress_type0(), type_now(); static bool s_dds; // the uniforms of female soldiers can be worn
+static void choose_look(int k, Dress *d) // from type and parts
 {
-    d->as_type = d->type; d->as_parts = d->parts; int g = group(d->type), p = d->parts; if (g == 3 && p == QUIET && base_of(g_set.look[3]) == QUIET) { d->as_parts = g_set.look[3]; return; }
-    if (d->type == 3 && p != 3 && p != 14 && p < OCELOT && gear_body() && !(k > 0 && company() && s_dress_type0() != 3)) { d->as_parts = LOOK_BODY; return; } // next to Snake, the avatar takes its body out of his packs
+    d->as_type = d->type; d->as_parts = d->parts; if (g_dress && d->type == 0 && d->parts == 14 && gear_body()) { d->as_parts = LOOK_BODY; return; } if (g_edit || d->parts == 14) return; int g = group(d->type), p = d->parts; if (g == 3 && p == QUIET && base_of(g_set.look[3]) == QUIET) { d->as_parts = g_set.look[3]; return; }
+    if (d->type == 3 && p != 3 && p != 14 && p < OCELOT && gear_body() && !(k > 0 && company() && (type_now() < 0 ? s_dress_type0() : type_now()) != 3)) { d->as_parts = LOOK_BODY; return; } // next to Snake, the avatar takes its body out of his packs. Who is played counts, as this one can be loaded before the other
     if (g < 0 || g == 3 || p == 3 || p == 14 || p >= OCELOT) return; // the prologue, the avatar editor, Ocelot, Quiet
     int l = g_set.look[g]; if (l < 0 || (l != p && look_paused(g)) || (d->type == 3 && HEADLESS(l) && !(k > 0 && company()) && !face_done(k))) return;
     d->as_parts = l == LOOK_SKULL && g_set.hat ? LOOK_SKHAT : l; if (base_of(l) == OCELOT) d->as_type = 5; else if (base_of(l) == QUIET) d->as_type = 6; // to the game they are characters, not outfits
 }
+// A woman as the avatar, without an outfit from Metal Gear Online. The game has most uniforms for its female soldiers too, so she wears those, with her
+// own head on them. What there is only for men becomes the fatigues. An outfit that brings its own head stays as it is.
+static bool her_uniform(const Dress &d) { return d.type == 3 && d.as_type == 2; }
+static bool for_women(uint32_t p) { return p < 2 || (p >= 8 && p <= 10) || (p >= 19 && p <= 25); }
+static void choose(int k, Dress *d)
+{
+    choose_look(k, d); const uint32_t p = d->as_parts; if (d->type != 3 || d->as_type != 3 || p >= OCELOT || (p >= 3 && p <= 6) || p == 14 || !gear_her_uniform() || !s_dds || (k > 0 && company() && (type_now() < 0 ? s_dress_type0() : type_now()) != 3)) return;
+    d->as_type = 2; if (!for_women(p)) d->as_parts = 0;
+}
 static uint8_t choose_camo(const Dress &d, uint8_t camo) // no choice made: the one that is worn, if this outfit comes in it
 {
+    if (her_uniform(d) && !d.as_parts && !fatigues(d.parts)) return 0; // these come from an outfit that is only for men
     int g = group(d.type), l = d.as_parts, p = d.parts, c = g < 0 ? -1 : g_set.look_camo[g]; if (g < 0 || g == 3 || p == 3 || p == 14 || p >= OCELOT || g_set.look[g] != l) return camo;
     if (c >= 0 && camo_fits(c, l)) return c;
     if (l == p || (fatigues(l) && fatigues(p))) return camo;
@@ -90,7 +100,7 @@ bool look_wears() { for (auto &w : s_wear) if (w.on && w.gen == gear_gen()) retu
 bool look_wears_new(uint32_t i) { int k = look_slot(i); return k >= 0 && s_wear[k].on && s_wear[k].gen == gear_gen(); }
 bool look_differs(uint32_t i, const uint8_t *info) // would this character look different if it were loaded now?
 {
-    int k = look_slot(i); if (k < 0 || !g_look_ok) return false;
+    int k = look_slot(i); if (k < 0 || !g_look_ok || (g_edit_here && !g_dress)) return false; // never under the hands of the editor, nor on the way there: everything is loaded again then
     if (horn_differs(k, info[0]) || wear_differs(k)) return true;
     Dress d = { true, info[0], info[1], info[2] }, was = s_dress[k]; choose(k, &d); d.as_camo = choose_camo(d, d.camo);
     if (!was.set || was.type != d.type || was.parts != d.parts) { was = d; was.as_type = d.type; was.as_parts = d.parts; was.as_camo = d.camo; }
@@ -195,6 +205,7 @@ bool look_can_face(); template <int N> static uint64_t via(void *out, uint32_t t
     if ((d = dress(k == AVATAR ? 3 : type, parts))) {
         if (k == CAMO && x != 0xff) { if ((uintptr_t)TlsGetValue(s_tls) & LOADING) { d->camo = x; d->as_camo = choose_camo(*d, x); } if (d->camo == x) x = d->as_camo; }
         if (k == HAND && !x && d->as_parts != d->parts && ARMLESS(d->parts)) x = 1; // the selected outfit has its own arm, so there is none chosen: the usual one
+        if (k == AVATAR && her_uniform(*d)) { s_path(out, 0); return (uint64_t)(uintptr_t)out; } // the skin of his bodies. Hers comes from the uniform (her_skin)
         if (k != AVATAR) type = d->as_type;
         parts = d->as_parts;
         if (parts >= LOOK_SKULL) { if (N < 2) if (uint64_t h = parts == LOOK_BODY ? body_file(N ? 3 : 0) : extra_file(parts, N)) { s_path(out, h); return (uint64_t)(uintptr_t)out; } parts = base_of(parts); }
@@ -210,6 +221,7 @@ static void renew(int k, const uint8_t *want)
 {
     uint8_t *c = control(), *p = nullptr, now[2]; int st = 0; if (k < 0 || k > 15 || !s_dress[k].set || !c || !get(c + 0x17c + k * 4, &st) || st != 3) return;
     if (!get(c + 0x1100 + k * 8, &p) || !p || !get(want, &now) || IsBadWritePtr(p, 3) || p[0] != now[0] || p[1] != now[1]) return;
+    if (now[0] == 0 && now[1] == 14 && g_edit_here) { put("look: slot %d is loaded again for the editor", k); p[0] = 0xff; return; } // it can be the other body
     Dress &was = s_dress[k], d = { true, now[0], now[1] }; if (was.type != d.type || was.parts != d.parts) return;
     choose(k, &d); if (d.as_type == was.as_type && d.as_parts == was.as_parts) { if (horn_differs(k, now[0])) { put("look: slot %d is loaded again for the horn", k); p[0] = 0xff; } else if (wear_differs(k)) { put("look: slot %d is loaded again for the gear", k); p[0] = 0xff; } return; }
     put("look: slot %d holds outfit %d for %d, now %d is needed", k, was.as_parts, d.parts, d.as_parts); p[0] = 0xff;
@@ -227,14 +239,33 @@ static void reface(int k, const uint8_t *want)
 }
 // Before that, the game checks whether the face that a character has is still the wanted one, by the same choices. So it has to see the changed ones there too.
 typedef uint64_t (*SameFn)(void *, uint32_t, const uint8_t *); static SameFn o_same;
-static uint64_t h_same(void *c, uint32_t k, const uint8_t *want) { uint8_t other[96] = {}; if (!at_fob() && gear_look(want, other)) want = other; return o_same(c, k, want); }
+// The character of the avatar editor counts as Snake and shapes its own face, but the game does this with the avatar's face there too. If that is of
+// another body or was changed, it would put the avatar in the place of that character to make it again, and the editor loses the body that it works on.
+// So it is left alone there, and made again when the avatar comes back.
+static uint64_t h_same(void *c, uint32_t k, const uint8_t *want)
+{
+    uint8_t other[96] = {}; const bool editor = g_edit_here && !g_dress && want[0] == 0 && want[1] == 14 && k < 16; if (!at_fob() && gear_look(want, other)) want = other; if (!editor) return o_same(c, k, want);
+    uint8_t *f = (uint8_t *)c + 0x1180 + k; const uint8_t a = f[0], b = f[0x10]; const uint64_t r = o_same(c, k, want); if (f[0] != a || f[0x10] != b) { f[0] = a; f[0x10] = b; s_head[k] = -1; static int said; if (said++ < 20) put("look: the avatar's face is another one than in the editor, it is made again after it"); } return r;
+}
+// The second character takes its face over from the first, if both have the same choices. When both change at once, it can be its turn before the first
+// one has a face, and the game closes: it doesn't look. So here it does, and until then the second one makes its own, as it does with other choices.
+static uint8_t h_share(uint8_t *c)
+{
+    static bool own; static int said; const uint8_t *a = *(uint8_t **)(c + 0x1100), *b = *(uint8_t **)(c + 0x1108); if (!a || !b || a[7] != b[7] || a[8] != b[8]) return 0;
+    void *const *f = (void *const *)(c + 0x228); if (!f[0] || !f[1] || !f[2] || !f[10]) { if (!own && said++ < 10) put("look: slot 0 has no face to share yet, slot 1 makes its own"); own = true; return 0; }
+    if (own && c[0x1181] && c[0x1191]) return 0; // in the middle of it
+    own = false; return 1;
+}
 void look_hook(uint8_t *base, void *(*hook)(uint8_t *, int, const void *))
 {
     static const uint8_t WAS[20] = { 0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x48, 0x89, 0x7c, 0x24, 0x20 }; if (!g_look_ok) return;
     if (memcmp(base + 0x9b7e90, WAS, 20)) put("! look: the avatar's face can't be changed in this version"); else o_same = (SameFn)hook(base + 0x9b7e90, 20, (void *)h_same);
+    static const uint8_t SHARE[] = { 0x48, 0x8b, 0x91, 0x00, 0x11, 0x00, 0x00, 0x48, 0x85, 0xd2, 0x74, 0x21 }; if (memcmp(base + 0x9b1fb0, SHARE, sizeof SHARE) || !hook(base + 0x9b1fb0, 10, (void *)h_share)) put("! look: sharing the face is another one in this version");
 }
 bool look_can_face() { return o_same; }
-bool look_own_arms() { return look_body() && look_is_avatar() && !at_fob(); } // the avatar is played, in an outfit that has no metal arm
+static bool look_dds() { for (auto &d : s_dress) if (d.set && her_uniform(d)) return true; return false; }
+bool look_neck() { for (auto &d : s_dress) if (d.set && her_uniform(d) && !(d.as_parts >= 8 && d.as_parts <= 10)) return true; return false; } // the uniforms of female soldiers have no neck, but for those that are closed up to the chin
+bool look_own_arms() { return (look_body() || look_dds()) && look_is_avatar() && !at_fob(); } // the avatar is played, in an outfit that has no metal arm
 void look_faces() // every frame
 {
     knock_moves(look_own_arms());
@@ -253,7 +284,7 @@ static uint64_t c_load(uint8_t *w, uint64_t i, uint64_t c, uint64_t d, uint64_t 
 // The outfit the model is built as. It decides if the face moves, which needs the bones of a separate
 // head, and how the cloth looks. Characters of their own are built the way Raiden is.
 #define RAIDEN 6
-static uint32_t built(const Dress &d) { return d.as_type != d.type || (d.type == 3 && d.as_parts == 3) ? RAIDEN : base_of(d.as_parts); }
+static uint32_t built(const Dress &d) { return her_uniform(d) ? d.as_parts : d.as_type != d.type || (d.type == 3 && d.as_parts == 3) ? RAIDEN : base_of(d.as_parts); }
 typedef uint64_t (*BuildFn)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 // The game asks each frame if the character has the bionic arm, going by the selected outfit. The arm's
 // gadgets are only there if so. On a model without it they would start and wait for ever for an arm that
@@ -319,12 +350,12 @@ static void lock_start(uint8_t *b, uint8_t *t)
 }
 #define ARM_SITE 0x9cdd3e // call qword ptr [rax + 0x1f8]
 bool look_armless(int o) { return o >= 0 && OWN_ARM(o); }
-static bool armless(uint32_t i) { int k = look_slot(i); return k >= 0 && look_shown(i) && OWN_ARM(s_dress[k].as_parts); }
+static bool armless(uint32_t i) { int k = look_slot(i); return k >= 0 && look_shown(i) && (OWN_ARM(s_dress[k].as_parts) || her_uniform(s_dress[k])); }
 static uint64_t c_arm(void *o, uint32_t i, uint8_t has) { return (*(ArmFn **)o)[0x1f8 / 8](o, i, has && !armless(i)); }
 bool look_arm_held(const uint8_t *vars, uint32_t i) { uint8_t *e, s; return get(vars + 0xc0, &e) && e && get(e + i * 0x3a + 0x36, &s) && (s & 15) == 6; } // what is in hand: 6 is the arm
 static uint64_t c_build(void *m, uint64_t i, uint64_t type, uint64_t parts, uint64_t camo, uint64_t hand, uint64_t face, uint64_t avatar)
 {
-    int k = look_slot((uint32_t)i); if (k >= 0) { const Dress &d = s_dress[k]; if (d.set && look_shown((uint32_t)i) && d.type == (uint8_t)type && d.parts == (uint32_t)parts) { parts = built(d); if (OWN_ARM(d.as_parts)) hand = 0; } }
+    int k = look_slot((uint32_t)i); if (k >= 0) { const Dress &d = s_dress[k]; if (d.set && look_shown((uint32_t)i) && d.type == (uint8_t)type && d.parts == (uint32_t)parts) { parts = built(d); if (OWN_ARM(d.as_parts) || her_uniform(d)) hand = 0; } }
     return ((BuildFn)s_ctx[2])(m, i, type, parts, camo, hand, face, avatar);
 }
 static uint64_t c_model(uint8_t *w, uint64_t i, uint64_t c, uint64_t d, uint64_t e)
@@ -340,12 +371,37 @@ static uint64_t c_model(uint8_t *w, uint64_t i, uint64_t c, uint64_t d, uint64_t
 }
 // Finds the files in the packs of a character. For the avatar's head and hair it goes by the face in what the game keeps about the players (79 bytes
 // for each). They have to be the ones that were loaded, so it gets those choices, from the notes of what was loaded.
-static uint64_t c_files(uint8_t *w, uint64_t o, uint64_t v, uint64_t i, uint64_t e)
+static uint64_t files_of(uint8_t *w, uint64_t o, uint64_t v, uint64_t i, uint64_t e)
 {
     const int k = look_slot((uint32_t)i); Busy b(k, 0); enum { VARS = 0x188, EACH = 0x4f, REAL = 0x4d }; uint8_t *c = control(), *p, *was, copy[VARS], face[EACH];
     if (k < 0 || k > 15 || i > 15 || !c || !get(c + 0x1100 + k * 8, &p) || !p || IsBadReadPtr(p, 7 + EACH) || p[0] != 3 || IsBadReadPtr((void *)v, VARS) || !get((uint8_t *)v + 0xe8, &was) || !was || IsBadReadPtr(was + i * EACH, EACH) || (i == 0 && !at_fob() && (gear_own(was), false)) || !memcmp(p + 7, was + i * EACH, REAL)) return s_ctx[3](w, o, v, i, e);
     memcpy(face, was + i * EACH, EACH); memcpy(face, p + 7, REAL); memcpy(copy, (void *)v, VARS); uint8_t *at = (uint8_t *)((uintptr_t)face - i * EACH); memcpy(copy + 0xe8, &at, 8);
     static int said; if (said < 6) { said++; put("look: character %u has the head %d and haircut %d in its packs, not %d and %d", (uint32_t)i, face[1], face[4], was[i * EACH + 1], was[i * EACH + 4]); } return s_ctx[3](w, o, (uint64_t)copy, i, e);
+}
+// The uniforms of soldiers come with a file for the skin that they show, in five colours, which the game picks by the soldier's face. For the avatar it doesn't
+// look for it, so that is done here. The colours of an avatar go from light to dark, those are numbered in another way.
+static uint8_t *s_exe, *s_as_dds, *s_her_list; enum { SKIN_FILE = 8 };
+static void her_skin(uint8_t *w, uint8_t *o, uint32_t i, int k)
+{
+    if (!s_as_dds || i > 15) return; s_as_dds[i] = 0; if (k < 0 || k > 15 || !s_dress[k].set || !her_uniform(s_dress[k])) return; s_as_dds[i] = 1;
+    uint32_t mine = 0, n = 0; uint8_t *list = nullptr, *files = nullptr, *c = control(), *p = nullptr; uint64_t path = 0; const Dress &d = s_dress[k]; if (!get(w + 0x168, &mine) || !get(w + (i < mine ? 0x148 : 0x150), &list) || !list || !get(list + 0x50, &files) || !files) return;
+    uint8_t *b = ((uint8_t *(*)(uint8_t *, uint64_t))(s_exe + 0x9b3670))(list, i < mine ? 0x298f727bc63bull + i : 0x5b7bbff0fe05ull + i - mine); if (!b || !get(b + 0xe0, &n)) return; uint8_t *in = ((uint8_t *(*)(uint8_t *, uint32_t))(s_exe + 0x6d790))(files, n); if (!in) return;
+    static const uint32_t TONE[5] = { 0, 2, 1, 3, 4 }; int tone = 0; if (c && get(c + 0x1100 + k * 8, &p) && p && !IsBadReadPtr(p, 12)) tone = std::min<int>(4, p[10]);
+    s_fn[SKIN_FILE](&path, 2, d.as_parts, 0, 0); uint64_t file = path ? ((uint64_t (*)(uint8_t *, const uint64_t *))(s_exe + 0x6d990))(in, &path) : 0; ((void (*)(uint64_t *))(s_exe + 0x85760))(&path); if (IsBadWritePtr(o, 0xbc)) return;
+    const uint32_t t[3] = { 0, TONE[tone], 0 }; memcpy(o + 0x38, &file, 8); memcpy(o + 0xb0, t, 12); static int said; if (said++ < 12) put("look: she wears uniform %d (of %d) with camouflage %d, skin %d%s", d.as_parts, d.parts, d.as_camo, tone, file ? "" : ", which has no file for it");
+}
+static uint64_t c_files(uint8_t *w, uint64_t o, uint64_t v, uint64_t i, uint64_t e) { const uint64_t r = files_of(w, o, v, i, e); if ((uint8_t)r) her_skin(w, (uint8_t *)o, (uint32_t)i, look_slot((uint32_t)i)); return r; }
+static void dds_start(uint8_t *b, uint8_t *t) // where the model is put together: for her uniform the avatar counts as a female soldier, but only for the skin and the camouflage
+{
+    static const uint8_t WAS[8] = { 0x44, 0x0f, 0xb6, 0x86, 0x23, 1, 0, 0 }, FIND[8] = { 0x48, 0x8b, 0x12, 0xe9, 0x08, 0, 0, 0 }, LIST[10] = { 0x48, 0x89, 0x54, 0x24, 0x10, 0x4c, 0x8b, 0xdc, 0x57, 0x48 }, FILES[5] = { 0x3b, 0x51, 0x1c, 0x73, 0x0e }; uint8_t *at = b + 0xaed6ec; s_exe = b;
+    if (memcmp(at, WAS, 8) || memcmp(b + 0x6d990, FIND, 8) || memcmp(b + 0x9b3670, LIST, 10) || memcmp(b + 0x6d790, FILES, 5)) { put("! look: a woman can't wear this game's uniforms in this version"); return; }
+    static const uint8_t CODE[] = { 0x44, 0x0f, 0xb6, 0x86, 0x23, 1, 0, 0, /* cmp r8b, 3 */ 0x41, 0x80, 0xf8, 3, /* jne out */ 0x75, 0x1f, /* push rax */ 0x50, /* movzx eax, [rsi + 0x120] */ 0x0f, 0xb6, 0x86, 0x20, 1, 0, 0, /* and eax, 15 */ 0x83, 0xe0, 0x0f, /* lea rcx, [the list] */ 0x48, 0x8d, 0x0d, 0, 0, 0, 0, /* cmp byte [rcx + rax], 0 */ 0x80, 0x3c, 1, 0, /* pop rax */ 0x58, /* je out */ 0x74, 6, /* mov r8d, 2 */ 0x41, 0xb8, 2, 0, 0, 0, /* out: ret */ 0xc3 };
+    memcpy(t, CODE, sizeof CODE); const int32_t to = 128 - 32; memcpy(t + 28, &to, 4); memset(t + 128, 0, 16); s_as_dds = t + 128;
+    uint8_t c[8] = { 0xe8, 0, 0, 0, 0, 0x0f, 0x1f, 0 }; const int32_t d = (int32_t)(t - (at + 5)); memcpy(c + 1, &d, 4); DWORD old, tmp; if (!VirtualProtect(at, 8, PAGE_EXECUTE_READWRITE, &old)) return; memcpy(at, c, 8); VirtualProtect(at, 8, old, &tmp); FlushInstructionCache(GetCurrentProcess(), at, 8); s_dds = true;
+    // The list of uniforms offers fatigues with a scarf and without the upper part to Snake and the avatar. There are none of these for women
+    static const uint32_t ASKS[4] = { 0x16a0bc0, 0x16a0be0, 0x16a0cc5, 0x16a0ce5 }; for (int i = 0; i < 4; i++) { const uint8_t was[7] = { 0x0f, 0xb6, (uint8_t)(i ? 0x88 : 0x8a), 0xfb, 0, 0, 0 }; if (memcmp(b + ASKS[i], was, 7)) { put("! look: the list of uniforms offers her a scarf in this version"); return; } }
+    uint8_t *k = t + 160, *on = t + 144; for (int v = 0; v < 2; v++) { uint8_t x[22] = { 0x0f, 0xb6, (uint8_t)(v ? 0x88 : 0x8a), 0xfb, 0, 0, 0, /* cmp cl, 3 */ 0x80, 0xf9, 3, /* jne out */ 0x75, 11, /* cmp byte [on], 0 */ 0x80, 0x3d, 0, 0, 0, 0, 0, /* je out */ 0x74, 2, 0 }; const int32_t to_on = (int32_t)(on - (k + v * 32 + 19)); memcpy(x + 14, &to_on, 4); memcpy(k + v * 32, x, 21); static const uint8_t END[3] = { 0xb1, 2, 0xc3 }; /* mov cl, 2; out: ret */ memcpy(k + v * 32 + 21, END, 3); }
+    *on = 0; s_her_list = on; for (int i = 0; i < 4; i++) { uint8_t *q = b + ASKS[i], y[7] = { 0xe8, 0, 0, 0, 0, 0x66, 0x90 }; const int32_t far_ = (int32_t)(k + (i ? 32 : 0) - (q + 5)); memcpy(y + 1, &far_, 4); if (!VirtualProtect(q, 7, PAGE_EXECUTE_READWRITE, &old)) continue; memcpy(q, y, 7); VirtualProtect(q, 7, old, &tmp); } FlushInstructionCache(GetCurrentProcess(), b + 0x16a0b00, 0x200);
 }
 static uint64_t c_block(uint8_t *w, uint64_t a, uint64_t b, uint64_t d, uint64_t e) // -> the packs of a character. What follows, until this is called again, is about that one
 {
@@ -379,5 +435,19 @@ void look_start(uint8_t *anchor, uint8_t **wrap) // anchor: 0x9cd05f into the ex
     for (auto &s : SITES) { DWORD old, tmp; int32_t d = (int32_t)(t + s.fn * 16 - (b + s.at + 5)); if (!VirtualProtect(b + s.at, 5, PAGE_EXECUTE_READWRITE, &old)) continue; memcpy(b + s.at + 1, &d, 4); VirtualProtect(b + s.at, 5, old, &tmp); }
     { uint8_t c[6] = { 0xe8, 0, 0, 0, 0, 0x90 }; DWORD old, tmp; int32_t d = (int32_t)(t + (NFN + NCTX) * 16 - (b + ARM_SITE + 5)); memcpy(c + 1, &d, 4); if (VirtualProtect(b + ARM_SITE, 6, PAGE_EXECUTE_READWRITE, &old)) { memcpy(b + ARM_SITE, c, 6); VirtualProtect(b + ARM_SITE, 6, old, &tmp); } }
     { int32_t d; memcpy(&d, b + NAMES_SITE + 1, 4); if (b[NAMES_SITE] == 0xe8 && (uint32_t)(NAMES_SITE + 5 + d) == NAMES_FN) { static const uint8_t j[6] = { 0xff, 0x25, 0, 0, 0, 0 }; void *f = (void *)c_names; uint8_t *x = t + (NFN + NCTX + 1) * 16; s_names = (NamesFn)(b + NAMES_FN); memcpy(x, j, 6); memcpy(x + 6, &f, 8); d = (int32_t)(x - (b + NAMES_SITE + 5)); DWORD old, tmp; if (VirtualProtect(b + NAMES_SITE, 5, PAGE_EXECUTE_READWRITE, &old)) { memcpy(b + NAMES_SITE + 1, &d, 4); VirtualProtect(b + NAMES_SITE, 5, old, &tmp); g_voice_ok = true; } } if (!g_voice_ok) put("! voice: the avatar keeps Snake's in this version"); }
-    notes_start(b); lock_start(b, t + 2048); FlushInstructionCache(GetCurrentProcess(), b + 0x9b0000, 0x20000); FlushInstructionCache(GetCurrentProcess(), b + GUNS_SITE, 5); g_look_ok = true; put("character looks ready");
+    notes_start(b); lock_start(b, t + 2048); dds_start(b, t + 1024); FlushInstructionCache(GetCurrentProcess(), b + 0x9b0000, 0x20000); FlushInstructionCache(GetCurrentProcess(), b + GUNS_SITE, 5); g_look_ok = true; put("character looks ready");
+}
+
+// ---- which uniforms the avatar can choose ----
+// The game goes by the kind of character: Snake and the avatar get those for men, and a list says which ones a soldier can have. A woman gets those of the
+// female soldiers. What was selected before stays valid, or the game would put something else in its place.
+typedef uint8_t (*ItemFn)(void *, uint32_t, uint16_t); typedef uint8_t (*WearFn)(void *, uint32_t, uint32_t); typedef uint8_t (*SwimFn)(void *, uint16_t); static ItemFn o_item; static WearFn o_wear; static SwimFn o_swim;
+static uint8_t h_item(void *m, uint32_t type, uint16_t id) { if (s_her_list) *s_her_list = gear_woman(); return o_item(m, (uint8_t)type == 3 && gear_woman() ? 2 : type, id); }
+static uint8_t h_wear(void *m, uint32_t type, uint32_t camo) { const uint8_t r = o_wear(m, type, camo); return r || type != 3 || !gear_woman() ? r : o_wear(m, 2, camo); }
+static uint8_t h_swim(void *m, uint16_t id) { return look_is_avatar() && gear_woman() ? 0 : o_swim(m, id); } // only for soldiers: left out of the list for Snake and the avatar
+void wear_rules(uint8_t *b, void *(*hook)(uint8_t *, int, const void *))
+{
+    static const uint8_t ITEM[15] = { 0x48, 0x89, 0x5c, 0x24, 8, 0x57, 0x48, 0x83, 0xec, 0x20, 0x48, 0x8b, 1, 0x8b, 0xda }, WEAR[15] = { 0x48, 0x89, 0x5c, 0x24, 8, 0x57, 0x48, 0x83, 0xec, 0x20, 0x41, 0x8b, 0xf8, 0x8b, 0xda }, SWIM[18] = { 0x48, 0x83, 0xec, 0x28, 0x48, 0x8b, 1, 0xff, 0x90, 0x28, 1, 0, 0, 0xb9, 0xcf, 0x4a, 0, 0 };
+    if (memcmp(b + 0xf6d010, ITEM, 15) || memcmp(b + 0xf6d050, WEAR, 15) || memcmp(b + 0xf6dbe0, SWIM, 18)) { put("! look: a woman gets the list of uniforms for men in this version"); return; }
+    if (!s_dds) return; o_item = (ItemFn)hook(b + 0xf6d010, 15, (void *)h_item); o_wear = (WearFn)hook(b + 0xf6d050, 15, (void *)h_wear); o_swim = (SwimFn)hook(b + 0xf6dbe0, 18, (void *)h_swim); if (!o_item || !o_wear || !o_swim) put("! look: the list of uniforms could not be changed");
 }

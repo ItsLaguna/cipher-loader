@@ -10,7 +10,7 @@ static V rotate(const V &q, const V &v) { const float x = 2 * (q.y * v.z - q.z *
 static float length(const V &v) { return sqrtf(v.x * v.x + v.y * v.y + v.z * v.z); }
 static void h_arm(const uint8_t *unit, uint8_t *at, uint8_t *to) // to: +0x10 where the hand goes
 {
-    o_arm(unit, at, to); int16_t b[4], hand; memcpy(b, unit + 0x30, 8); memcpy(&hand, unit + 0x3c, 2); if (*(const int32_t *)unit != TWO_BONES || g_armed) return; const int16_t *map = *(int16_t **)(at + 0x38);
+    o_arm(unit, at, to); int16_t b[4], hand; memcpy(b, unit + 0x30, 8); memcpy(&hand, unit + 0x3c, 2); if (*(const int32_t *)unit != TWO_BONES || g_armed || (g_dress && gesture_stands())) return; /* in the editor she moves as in Metal Gear Online, and that is made for her already */ const int16_t *map = *(int16_t **)(at + 0x38);
     auto bone = [&](int i) { return i < 0 ? -1 : map ? map[i] : i; }; const int neck = bone(b[0]), upper = bone(b[1]), lower = bone(b[2]), h = bone(hand); if (!((neck == 5 && upper == UPPER) || (neck == 9 && upper == 10)) || lower != upper + 1 || h != upper + 2) return;
     const uint8_t *bones = *(uint8_t **)(at + 0x30); float mark; memcpy(&mark, bones + UPPER * 32 + 16, 4); if (mark != HER_ARM) return; // Cipher's own bodies for her, nobody else
     const int32_t from = *(int32_t *)(at + 0x68), up = *(const int32_t *)(bones + neck * 32); const V *turn = *(V **)(at + 0x50), *pos = *(V **)(at + 0x58); if (from > 0) return;

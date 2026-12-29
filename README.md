@@ -29,7 +29,7 @@ I've also tried to keep it as compatible as possible with what already existed, 
 - **Looks:** wear one outfit and show another, with the effects of the one you see or just for show. Skull Face and the hospital patient are in there too.
 - **Field of view, camera distance, time, weather and hidden weapons** in the Tweaks tab, without needing Infinite Heaven.
 - **No-clip camera:** leave your character and fly anywhere, through walls too.
-- **Customization for your avatar** with Metal Gear Online's outfits, headgear, vests and colours, as a man or a woman, with faces, hair, voices and presets. It needs Metal Gear Online to be installed.
+- **Customization for your avatar** with Metal Gear Online's outfits, headgear, vests and colours, as a man or a woman, with faces, hair, voices and presets. It is all in the game's own avatar editor, on Metal Gear Online's screens. It needs Metal Gear Online to be installed.
 - **Metal Gear Online's gestures** on a wheel, and playing as your avatar, Ocelot or Quiet.
 - **Metal Gear Online's radio lines** in the game's own command menu, for your avatar, Snake and Ocelot.
 - **Packs are merged:** when several mods change different files in the same `.fpk` or `.fpkd`, all of them work together.

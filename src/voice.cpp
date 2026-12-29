@@ -38,7 +38,7 @@ static bool make(Voice &v) // s_mtx held
 }
 uint64_t voice_for(uint32_t type) // 5 Ocelot, 6 Quiet, and with the radio lines 0 Snake and 3 the avatar. 0: leave it to the game
 {
-    const bool radio = g_set.radio && radio_ready() && radio_has((int)type); if (const int d = type == 3 ? gear_voice() : -1; d >= 0) { std::lock_guard<std::mutex> lk(s_mtx); return s_dd[d][0] && radio && make(s_voice[4 + d]) ? s_voice[4 + d].hash[0] : s_dd[d][0]; } // one of the soldiers' for the avatar
+    const bool radio = (g_set.radio || g_edit_here) /* the editor plays them to choose a voice */ && radio_ready() && radio_has((int)type); if (const int d = type == 3 ? gear_voice() : -1; d >= 0) { std::lock_guard<std::mutex> lk(s_mtx); return s_dd[d][0] && radio && make(s_voice[4 + d]) ? s_voice[4 + d].hash[0] : s_dd[d][0]; } // one of the soldiers' for the avatar
     if (type != 5 && type != 6 && !radio) return 0; const int i = !radio ? type - 5 : type == 5 ? 3 : 2;
     std::lock_guard<std::mutex> lk(s_mtx); return s_snake[0] && make(s_voice[i]) ? s_voice[i].hash[0] : 0;
 }
@@ -56,8 +56,13 @@ static uint32_t h_post(uint32_t event, uint64_t who, uint32_t flags, void *back,
     if (event == 0x3eb838c4 && look_own_arms()) { const uint32_t r = o_post(0x5671d953, who, flags, back, cookie, n, more, id); static volatile LONG said; if (InterlockedIncrement(&said) <= 4) put("%svoice: the avatar knocks like a soldier%s", r ? "" : "! ", r ? "" : ": the game doesn't have that sound now"); if (r) return r; }
     return o_post(event, who, flags, back, cookie, n, more, id);
 }
+// The pitch of the voice, as in Metal Gear Online: up to two semitones up or down, in steps of a half. Its radio lines come with a curve that follows a
+// parameter of its sound engine, which only these lines have here. The other sounds have none, and the soldiers use them too, so they stay as they are.
+typedef uint32_t (*ParamFn)(uint32_t, float, uint64_t, uint32_t, uint32_t); static ParamFn s_param;
+void voice_tune(int pitch) { if (s_param) s_param(0x415d4b34, std::max(-4, std::min(4, pitch)) * .5f, ~0ull, 0, 4); }
 void knock_start(uint8_t *base, void *(*hook)(uint8_t *, int, const void *))
 {
     static const uint8_t WAS[15] = { 0x48, 0x89, 0x5c, 0x24, 0x08, 0x48, 0x89, 0x6c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18 };
+    static const uint8_t PARAM[10] = { 0x48, 0x83, 0xec, 0x68, 0xf3, 0x0f, 0x11, 0x4c, 0x24, 0x2c }; if (memcmp(base + 0x33d090, PARAM, 10)) put("! voice: the pitch of the radio lines can't be changed in this version"); else s_param = (ParamFn)(base + 0x33d090);
     if (memcmp(base + 0x33c050, WAS, 15)) put("! voice: the knocking can't be changed in this version"); else o_post = (PostFn)hook(base + 0x33c050, 15, (void *)h_post);
 }

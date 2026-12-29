@@ -198,7 +198,7 @@ static void start()
     s_find = (FindFn)fd.find; s_game_hash = (HashFn)fd.hash; s_release = (ReleaseFn)fd.release;
     o_first = (FirstFn)copy_start(fd.first, 14); o_open = (OpenFn)copy_start(fd.open, 18);
     int a = hook(fd.first, (void *)h_first), b = a && hook(fd.open, (void *)h_open); put(a && b ? "# ready" : "# FAILED: could not hook (%d %d)", a, b);
-    crash_start(base); live_start(base); player_start(base); world_start(base); menu_start(base); head_start(base, hook_both); effect_start(base, hook_both); pose_start(base, hook_both); blend_start(base, hook_both); arms_start(base, hook_both); gear_hook(base, hook_both); look_hook(base, hook_both); if (g_look_ok) knock_start(base, hook_both); lips_start(base, hook_both); overlay_start(base);
+    crash_start(base); live_start(base); player_start(base); world_start(base); menu_start(base); scope_start(base, hook_both); head_start(base, hook_both); effect_start(base, hook_both); pose_start(base, hook_both); blend_start(base, hook_both); arms_start(base, hook_both); wear_rules(base, hook_both); line_start(base, hook_both); gear_hook(base, hook_both); look_hook(base, hook_both); if (g_look_ok) knock_start(base, hook_both); lips_start(base, hook_both); overlay_start(base);
 }
 
 // ---- passing the real msacm32 functions through ----

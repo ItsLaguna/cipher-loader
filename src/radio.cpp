@@ -119,7 +119,7 @@ static void every_text(void *to, const char *, const uint8_t *d, uint32_t n)
     const uint32_t c = be(d + 12), v = be(d + 16), k = be(d + 20); if (k > n || c > (n - k) / 8) return;
     for (uint32_t i = 0; i < c; i++) { const uint32_t at = v + be(d + k + i * 8 + 4) + 2; if (at >= n) continue; const uint8_t *e = (const uint8_t *)memchr(d + at, 0, n - at); if (e) (*(Texts *)to)[be(d + k + i * 8)] = std::string((const char *)d + at, (const char *)e); }
 }
-static void texts(void *to, const char *name, const uint8_t *d, uint32_t n) { if (strstr(name, "mgo_presetRadio") || strstr(name, "mgo_menu") || strstr(name, "mgo_steam")) every_text(to, name, d, n); }
+static void texts(void *to, const char *name, const uint8_t *d, uint32_t n) { if (strstr(name, "mgo_presetRadio") || strstr(name, "mgo_menu") || strstr(name, "mgo_gears") || strstr(name, "mgo_common") || strstr(name, "mgo_steam")) every_text(to, name, d, n); }
 static std::mutex s_game_mtx; static Texts s_game;
 void game_texts(const uint8_t *pack, size_t size) { Texts t; fpk_list({ pack, size }, every_text, &t); std::lock_guard<std::mutex> lk(s_game_mtx); if (!t.empty()) s_game.swap(t); }
 std::string game_text(uint32_t id) { std::lock_guard<std::mutex> lk(s_game_mtx); auto f = s_game.find(id); return f == s_game.end() ? "" : f->second; }
@@ -157,6 +157,7 @@ bool radio_file(uint64_t h, std::vector<uint8_t> *out) // the package, when the 
     std::lock_guard<std::mutex> lk(s_mtx); *out = s_made; put("radio: the game loads the lines, %u bytes", (unsigned)s_made.size()); return true;
 }
 size_t radio_size() { std::lock_guard<std::mutex> lk(s_mtx); return s_made.size(); }
+std::string radio_event_of(int voice, int line, bool loud) { return event(voice, line, loud); }
 std::string radio_event(int line, bool loud) { return event(radio_voice(), line, loud); }
 std::string radio_text(int line, bool loud, bool here) { return radio_text_of(radio_voice(), line, loud, here); }
 std::string radio_text_of(int voice, int line, bool loud, bool here)

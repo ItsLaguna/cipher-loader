@@ -11,6 +11,7 @@ static volatile bool s_want, s_open; static volatile DWORD s_seen; static volati
 static int s_show; // s_show: what the menu was filled for last. 0: the game's own
 static const uint64_t OURS = 0xc1f4e2a00000ull; // names of texts that the game doesn't have: + voice, loud and line
 static uint64_t text_id(int line, bool loud) { return OURS + radio_voice() * 64 + loud * 32 + line; }
+static uint8_t *s_exe;
 static const char *h_text(void *ui, uint64_t id)
 {
     const uint64_t n = (id & 0xffffffffffffull) - OURS; if (n >= RADIO_VOICES * 64) return o_text(ui, id);
@@ -20,8 +21,35 @@ static const char *h_text(void *ui, uint64_t id)
 static volatile DWORD s_quiet; void menu_quiet() { s_quiet = GetTickCount(); } // it is about to close, and that is not a choice
 template <int I> static uint8_t say(void *, void *)
 {
-    const int l = g_set.radio_line[I]; static DWORD at; const DWORD now = GetTickCount(), since = now - at; at = now; if (since < 200 || now - s_quiet < 1000) return 1; /* the game does it in two frames */ if (l >= 0 && l < 32) { world_radio(radio_event(l, g_set.radio_loud)); chat_said(radio_text(l, g_set.radio_loud, true)); if (InterlockedIncrement(&s_said) <= 20) put("radio: %s", radio_event(l, g_set.radio_loud).c_str()); } return 1;
+    const int l = g_set.radio_line[I]; static DWORD at; const DWORD now = GetTickCount(), since = now - at; at = now; if (since < 200 || now - s_quiet < 1000) return 1; /* the game does it in two frames */ if (l >= 0 && l < 32) { voice_tune(g_set.customize && radio_voice() < 8 ? g_set.voice_pitch : 0), world_radio(radio_event(l, g_set.radio_loud)); chat_said(radio_text(l, g_set.radio_loud, true)); if (InterlockedIncrement(&s_said) <= 20) put("radio: %s", radio_event(l, g_set.radio_loud).c_str()); } return 1;
 }
+// Markers from the Int-Scope: L2 in it. The same functions take a marker away when the player aims at one, or call for support when that was chosen in the
+// scope. One is for places, the other for somebody or something, and has its number.
+enum { MARK = 0x94c470, MARK_AT = 0x2278f60, STICK = 0x94c560 }; typedef void (*MarkFn)(uint8_t *, const uint8_t *, uint16_t); static MarkFn o_mark, o_stick; static volatile DWORD s_scope; void menu_scope(bool on) { s_scope = on ? GetTickCount() | 1 : 0; }
+static uint8_t *mark_state(uint8_t *me) { return (*(uint8_t *(***)(uint8_t *))me)[0](me); }
+static bool mark_support(uint8_t *me) { const uint8_t *s = mark_state(me); const uint16_t kind = s ? *(uint16_t *)(s + 0x32a) : 0; return (kind & 0xff00) && !(kind & 0x100); }
+// Somebody who has a marker walks on, and the game looks for it where he was marked. So it isn't found, and he gets one more. Here it is found by his number.
+static bool unstick(uint8_t *me, uint16_t who)
+{
+    uint8_t *g = ((uint8_t *(*)())(s_exe + 0xbff050))(), *m = g ? *(uint8_t **)(g + 0x98) : nullptr; m = m ? *(uint8_t **)(m + 0x80) : nullptr; if (!m || who == 0xffff) return false; bool any = false;
+    for (int i = 4; i >= 0; i--) {
+        const uint8_t *list = *(uint8_t **)(m + 0x90), *ids = *(uint8_t **)(m + 0xa0); if (!list || !ids) break; const uint8_t *e = *(uint8_t **)(list + 0x10) + (size_t)*(uint32_t *)(list + 0x18) * 0x30 + i * 0x30;
+        if (*(uint16_t *)(ids + i * 16 + 8) != who || !(e[0x1f] & 2)) continue; ((void (*)(uint8_t *, uint32_t))(*(void ***)m)[0x68 / 8])(m, i); any = true;
+    }
+    if (!any) return false; if (uint8_t *st = mark_state(me)) st[0x2ce] = 0;
+    typedef void *(*Get)(); typedef void *(*Of)(void *); void *a = ((Get)(s_exe + 0x85fd00))(); ((void (*)(void *, uint32_t))(s_exe + 0x91b8e0))(((Of)(s_exe + 0x3139e0))(a), 10); // what the game does after it: the sound
+    if (void *b = ((Of)(s_exe + 0x4b27b0))(((Get)(s_exe + 0x85fd00))())) ((void (*)(void *, uint8_t))(*(void ***)b)[3])(b, 1); return true;
+}
+static void mark(uint8_t *me, const uint8_t *at, uint16_t who, MarkFn game, bool on)
+{
+    float p[3] = {}; if (at && !IsBadReadPtr(at, 12)) memcpy(p, at, 12); const bool support = mark_support(me), off = !support && on && unstick(me, who); if (!off) game(me, at, who);
+    const uint8_t *st = mark_state(me); const bool placed = !support && !off && st && st[0x2ce] == 1, scope = s_scope && (int)(GetTickCount() - s_scope) < 700; const int l = g_set.ping_type > 2 ? -1 : g_set.ping_line[g_set.ping_type];
+    static int n; if (n++ < 60) put("ping: %s at %.1f %.1f %.1f%s%s", support ? "support" : placed ? "a marker" : off ? "no marker on it any more" : "no marker any more", p[0], p[1], p[2], on ? (" on " + std::to_string(who)).c_str() : "", !scope ? ", not said" : l < 0 ? ", silent" : "");
+    static DWORD last; const DWORD now = GetTickCount(); if (!placed || !scope || l < 0 || l > 31 || (last && now - last < 800)) return; last = now;
+    voice_tune(g_set.customize && radio_voice() < 8 ? g_set.voice_pitch : 0), world_radio(radio_event(l, g_set.radio_loud)); chat_said(radio_text(l, g_set.radio_loud, true));
+}
+static void h_mark(uint8_t *me, const uint8_t *at, uint16_t) { mark(me, at, 0, o_mark, false); }
+static void h_stick(uint8_t *me, const uint8_t *at, uint16_t who) { mark(me, at, who, o_stick, true); }
 static void h_fill(uint8_t *side, uint8_t *menu, uint8_t which)
 {
     o_fill(side, menu, which); if (which != 1 && which != 3) return; // 1: right, 3: left
@@ -50,8 +78,16 @@ static void h_sense(uint8_t *me) // each frame, before the game looks at the but
     static LONG before; if (open && !s_open) before = s_asked; else if (!open && s_open && show) { static int n; if (n++ < 5) put("radio: the menu was open, %ld texts asked for", s_asked - before); }
     s_open = open;
 }
+static void mark_start(uint8_t *base)
+{
+    static const uint8_t A[] = { 0x48,0x89,0x5c,0x24,0x08,0x57,0x48,0x83,0xec,0x20,0x48,0x8b,0x01,0x48,0x8b,0xfa }, B[] = { 0x48,0x89,0x5c,0x24,0x08,0x66,0x44,0x89,0x44,0x24,0x18,0x57,0x48,0x83,0xec,0x20 }; void **t = (void **)(base + MARK_AT); DWORD old; uint8_t *a = base + MARK, *b = base + STICK;
+    if (IsBadReadPtr(t, 16) || t[0] != (void *)a || t[1] != (void *)b || IsBadReadPtr(a, sizeof A) || memcmp(a, A, sizeof A) || memcmp(b, B, sizeof B) || !VirtualProtect(t, 16, PAGE_READWRITE, &old)) { put("! ping: placing markers is another one in this version"); return; }
+    s_exe = base; o_mark = (MarkFn)t[0]; o_stick = (MarkFn)t[1]; InterlockedExchangePointer(t, (void *)h_mark); InterlockedExchangePointer(t + 1, (void *)h_stick); VirtualProtect(t, 16, old, &old);
+}
+bool ping_ok() { return o_mark != nullptr; }
 void menu_start(uint8_t *base)
 {
+    mark_start(base);
     static const uint8_t HEAD[] = { 0x48,0x89,0x5c,0x24,0x08,0x57,0x48,0x83,0xec,0x20,0x48,0x8b,0x41,0x38 }; s_base = base; uint8_t *t = nullptr;
     auto calls = [&](uint32_t from, uint32_t to) { const uint8_t *p = base + from; int32_t d; if (IsBadReadPtr(p, 5) || *p != 0xe8) return false; memcpy(&d, p + 1, 4); return p + 5 + d == base + to; };
     if (!calls(SENSE_CALL, SENSE) || !calls(FILL_CALL, FILL) || memcmp(base + REFRESH, HEAD, sizeof HEAD)) { put("! radio: the command menu is another one in this version"); return; }

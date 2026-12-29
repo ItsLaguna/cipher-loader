@@ -7,6 +7,9 @@
 #include "gestures.h"
 #include "points.h"
 #include <algorithm>
+#include <cmath>
+#include <atomic>
+#include <map>
 static_assert(NGESTURES < 64, "a bit for each");
 #define PATH ((1ull << 50) - 1) // a path without its type
 static uint64_t (*s_hash)(const char *); static uint64_t s_pack_hash[2], s_ih; static std::vector<uint8_t> s_pack[2]; static volatile uint64_t s_have; static volatile bool s_mirror = true; static volatile int s_state = GESTURES_READING;
@@ -102,6 +105,7 @@ static bool pack_picture(const uint8_t *d, size_t n, uint64_t want, std::map<uin
     }
     return false;
 }
+bool mgo_there() { static const bool there = GetFileAttributesW((g_home + L"\\..\\mgo\\chunk0.dat").c_str()) != INVALID_FILE_ATTRIBUTES; return there; }
 bool mgo_pictures(const std::vector<uint64_t> &want, std::map<uint64_t, std::vector<uint8_t>> &got, uint64_t pack)
 {
     size_t n = 0; const uint64_t path = 0x7ffffffffffffull; if (uint8_t *p = mgo_read(pack, &n)) { for (uint64_t w : want) pack_picture(p, n, w, got); free(p); } bool all = true;
@@ -166,14 +170,54 @@ static bool swap_sides(uint8_t *c, size_t n, const std::vector<std::vector<uint8
 }
 
 bool gesture_swap(std::vector<uint8_t> &clip, const std::vector<uint8_t> &mtar) { return swap_sides(clip.data(), clip.size(), layout_of(mtar.data(), mtar.size())); }
+// What Metal Gear Online's characters do while they stand around in its menus: two moves for her and two for him, one after the other. All four start and end in the
+// same pose, and there is a way to stand that goes with it, which is found by that pose. They come along with the gestures, under names of their own
+static const struct { uint64_t name; bool her; } MOVES[4] = { { 0x174291ec4fea9, true }, { 0x0ca16f0adc853, true }, { 0x04c7265cafb20, false }, { 0x30434682b96ca, false } }; // a stretch, her hands. His neck and elbows, a look around
+struct Along { uint64_t name; uint8_t entry[32]; std::vector<uint8_t> body, tail; }; static std::vector<Along> s_extra; static std::vector<Idle> s_idles; static volatile LONG s_idles_there; static std::string s_stands;
+struct Spot { uint32_t f; float at[3]; };
+static float half(uint32_t v) { const int e = v >> 10 & 31; const float m = v & 1023, r = e ? (1 + m / 1024) * powf(2, e - 15) : m / 1024 * powf(2, -14); return v & 0x8000 ? -r : r; }
+static std::vector<Spot> places(const uint8_t *c, size_t n, const std::vector<std::vector<uint8_t>> &layout, int part, int which) // where the hips, a hand or a foot are
+{
+    std::vector<Spot> r; if (n < 64) return r; size_t at = which; for (int k = 0; k < part; k++) at += layout[k].size(); const size_t flags = 8 + c[5] * 8, head = flags + 20 + at * 4; if (head + 4 > n) return r; const uint32_t frames = u32(c), h = u32(c + head), bits = h & 255; if (!(h >> 8) || (bits != 16 && bits != 32) || frames > 20000) return r;
+    size_t bit = (head + (h >> 8)) * 8; auto get = [&](int count) { uint32_t v = 0; for (int i = 0; i < count; i++, bit++) v |= (uint32_t)(c[bit >> 3] >> (bit & 7) & 1) << i; return v; };
+    for (uint32_t f = 0;;) { if (bit + bits * 3 + 8 > n * 8) return r; Spot p; p.f = f; for (float &x : p.at) { const uint32_t v = get(bits); if (bits == 16) x = half(v); else memcpy(&x, &v, 4); } r.push_back(p); if (c[flags + part] & 4 || f >= frames) return r; const uint32_t s = get(8); if (!s) return r; f += s; }
+}
+static float apart(const float *a, const float *b) { return sqrtf((a[0] - b[0]) * (a[0] - b[0]) + (a[1] - b[1]) * (a[1] - b[1]) + (a[2] - b[2]) * (a[2] - b[2])); }
+struct Stand { bool usual = false, good = false, both = false, stays = false; /* on its feet, and ends as it starts */ float seconds = 0, high = 0; /* what both hands reach */ std::vector<Spot> hips, hand[2]; };
+static Stand stand_of(const uint8_t *c, size_t n, const std::vector<std::vector<uint8_t>> &layout)
+{
+    static const float LEFT[3] = { .16f, .92f, .33f }, RIGHT[3] = { -.35f, .86f, -.01f }, LEFT_2[3] = { .35f, .86f, -.01f }, RIGHT_2[3] = { -.16f, .92f, .33f }; // the hands of who stands in the usual way, or the other way around
+    Stand r; if (n < 64 || layout.empty()) return r; r.seconds = u32(c) / 60.f; if (!(r.seconds > .5f && r.seconds < 30)) return r; r.hips = places(c, n, layout, 1, 1); r.hand[0] = places(c, n, layout, 6, 1); r.hand[1] = places(c, n, layout, 8, 1); if (r.hips.empty() || r.hand[0].empty() || r.hand[1].empty()) return r;
+    const float *l = r.hand[0][0].at, *g = r.hand[1][0].at; r.usual = (apart(l, LEFT) < .13f && apart(g, RIGHT) < .13f) || (apart(l, LEFT_2) < .13f && apart(g, RIGHT_2) < .13f); 
+    float low = 9, feet = 0; for (auto &p : r.hips) low = std::min(low, p.at[1]); float top[2] = {}; for (int k = 0; k < 2; k++) for (auto &p : r.hand[k]) top[k] = std::max(top[k], p.at[1]); r.high = std::min(top[0], top[1]); r.both = r.high > 1.8f && low > .8f && l[1] < 1.2f && g[1] < 1.2f; for (int k : { 10, 12 }) { const auto f = places(c, n, layout, k, 0); for (auto &p : f) feet = std::max(feet, apart(p.at, f[0].at)); }
+    r.stays = low > .7f && feet < .6f && l[1] > .7f && l[1] < 1.2f && g[1] > .7f && g[1] < 1.2f && fabsf(l[0]) < .6f && fabsf(g[0]) < .6f && apart(r.hand[0].back().at, l) < .2f && apart(r.hand[1].back().at, g) < .2f;
+    r.good = r.both && !(c[8] & 1) && r.seconds > 4 && r.seconds < 14 && feet < .45f && apart(r.hand[0].back().at, l) < .16f && apart(r.hand[1].back().at, g) < .16f; return r;
+}
+static void stand_say(const char *from, uint64_t name, const uint8_t *c, const Stand &x, int parts = 8)
+{
+    std::string t; char b[60]; for (int i = 0; i <= parts; i++) { const uint32_t f = (uint32_t)(u32(c) * i / parts); t += i ? " | " : ""; for (auto &h : x.hand) { const Spot *p = &h[0]; for (auto &q : h) if (q.f <= f) p = &q; snprintf(b, sizeof b, " %.1f,%.1f,%.1f", p->at[0], p->at[1], p->at[2]); t += b; } } put("gestures: %s standing around: %013llx%s, %.1f s,%s", from, (unsigned long long)name, x.good ? " fits" : c[8] & 1 ? " goes round" : "", x.seconds, t.c_str());
+}
+static void idles_take(const uint8_t *d, size_t n)
+{
+    std::vector<Clip> all; const auto layout = layout_of(d, n); if (layout.empty() || !mtar_list(d, n, all) || !s_extra.empty()) return; std::vector<uint32_t> starts = { (uint32_t)n }; for (auto &c : all) { starts.push_back(c.at); if (c.end) starts.push_back(c.end); } std::sort(starts.begin(), starts.end());
+    const Clip *four[4] = {}, *base = nullptr; Stand pose, how[4], still; for (auto &c : all) for (int i = 0; i < 4; i++) if (c.name == MOVES[i].name) { Stand x = stand_of(d + c.at, c.size, layout); if (!x.hand[0].empty() && !x.hand[1].empty()) four[i] = &c, how[i] = x, pose = x; }
+    float best = .06f; int said = 0; if (!pose.hand[0].empty()) for (auto &c : all) { // goes round, and both hands stay where those four have them at first
+        if (c.size < 64 || !(d[c.at + 8] & 1)) continue; const Stand x = stand_of(d + c.at, c.size, layout); if (x.hand[0].empty() || x.hand[1].empty() || x.seconds < 1.2f || x.seconds > 6) continue; float off = 0; for (int k = 0; k < 2; k++) for (auto &p : x.hand[k]) off = std::max(off, apart(p.at, pose.hand[k][0].at));
+        if (off < .15f && said++ < 12) put("gestures: standing the same way: %013llx, %.1f s, %.3f away", (unsigned long long)c.name, x.seconds, off); if (off < best) best = off, base = &c, still = x; }
+    size_t bytes = 0; auto take = [&](const Clip &c, const char *as) { Along x; const std::string path = std::string(GESTURE_CLIPS) + "cipher/idle/" + as + ".gani"; x.name = s_hash(path.c_str()) & PATH; memcpy(x.entry, c.entry, 32); x.body.assign(d + c.at, d + c.at + c.size + c.extra);
+        if (c.end) { const auto i = std::upper_bound(starts.begin(), starts.end(), c.end); const uint32_t to = i == starts.end() ? (uint32_t)n : *i; if (to - c.end > 60000) return std::string(); x.tail.assign(d + c.end, d + to); } bytes += x.body.size() + x.tail.size(); s_extra.push_back(x); return path; };
+    int got = 0; for (int i = 0; i < 4; i++) if (four[i]) { const std::string path = take(*four[i], std::to_string(i).c_str()); if (!path.empty()) s_idles.push_back({ path, how[i].seconds, MOVES[i].her }), got++; } if (base) s_stands = take(*base, "base");
+    put("%sgestures: %d of 4 ways to stand around, %s, %u bytes", got < 4 ? "! " : "", got, s_stands.empty() ? "but not how they stand" : "and how they stand", (unsigned)bytes);
+}
 static bool wanted(uint64_t name) { for (auto &g : GESTURES) for (auto h : g.hash) if (h == name) return true; return false; }
 static bool mtar_make(const uint8_t *d, size_t n, bool everything, std::vector<uint8_t> &out) // the same with only the gestures in it, as the game has little room for more, or with everything. And with the ones that have their sides swapped
 {
-    std::vector<Clip> all; struct Keep { uint64_t name; Clip c; bool swapped, live; }; std::vector<Keep> keep; if (!mtar_list(d, n, all)) return false;
+    std::vector<Clip> all; struct Keep { uint64_t name; Clip c; bool swapped, live; const Along *own = nullptr; }; std::vector<Keep> keep; if (!mtar_list(d, n, all)) return false;
     const uint32_t bones = u32(d + 0x14); std::vector<uint32_t> starts = { (uint32_t)n }; auto layout = layout_of(d, n); std::set<uint64_t> had; if (everything && all.size() != u32(d + 4)) return false;
     for (auto &c : all) { starts.push_back(c.at); if (c.end) starts.push_back(c.end); had.insert(c.name); if (everything || wanted(c.name)) keep.push_back({ c.name, c, false, false }); }
     if (!layout.empty()) for (auto &g : GESTURES) if (g.of >= 0) for (int i = 0; i < 2; i++) for (auto &c : all) if (c.name == GESTURES[g.of].hash[i] && !had.count(g.hash[i])) { keep.push_back({ g.hash[i], c, true, false }); break; }
     const auto live = blend_clip(layout); if (!live.empty() && !had.count(GESTURE_LIVE) && !all.empty()) keep.push_back({ GESTURE_LIVE, all[0], false, true });
+    if (!layout.empty()) for (auto &x : s_extra) if (!had.count(x.name)) keep.push_back({ x.name, all[0], false, false, &x });
     std::sort(starts.begin(), starts.end()); auto until = [&](uint32_t at) { auto i = std::upper_bound(starts.begin(), starts.end(), at); return i == starts.end() ? (uint32_t)n : *i; }; // these don't say how long they are: up to what comes next
     const uint32_t stop = until(bones); if (keep.empty() || bones >= n || stop - bones > 0x100000) return false;
     std::sort(keep.begin(), keep.end(), [](const Keep &a, const Keep &b) { return a.name < b.name; }); // it is searched by halves
@@ -181,10 +225,11 @@ static bool mtar_make(const uint8_t *d, size_t n, bool everything, std::vector<u
     out.assign(0x20 + keep.size() * 32, 0); memcpy(&out[0], d, 0x14); put32(4, (uint32_t)keep.size()); put32(0x14, add(bones, stop)); // what else the header and the entries have points to other places in the file. The game does without
     for (size_t k = 0; k < keep.size(); k++) {
         if (keep[k].live) { const uint32_t at = (uint32_t)out.size(); const uint64_t name = (u64(keep[k].c.entry) & ~PATH) | GESTURE_LIVE; const uint16_t size = (uint16_t)(live.size() / 16); out.insert(out.end(), live.begin(), live.end()); memcpy(&out[0x20 + k * 32], &name, 8); put32(0x28 + k * 32, at); memcpy(&out[0x2c + k * 32], &size, 2); continue; }
+        if (const Along *x = keep[k].own) { const uint32_t at = (uint32_t)out.size(); out.insert(out.end(), x->body.begin(), x->body.end()); pad(); const uint64_t name = (u64(x->entry) & ~PATH) | x->name; memcpy(&out[0x20 + k * 32], x->entry, 18); memcpy(&out[0x20 + k * 32], &name, 8); put32(0x28 + k * 32, at); continue; }
         const Clip &c = keep[k].c; const uint32_t at = add(c.at, c.at + c.size + c.extra); if (keep[k].swapped && !swap_sides(&out[at], c.size, layout)) return false;
         const uint64_t name = (u64(c.entry) & ~PATH) | keep[k].name; memcpy(&out[0x20 + k * 32], c.entry, 18); memcpy(&out[0x20 + k * 32], &name, 8); put32(0x28 + k * 32, at);
     }
-    for (size_t k = 0; k < keep.size(); k++) if (uint32_t e = keep[k].live ? 0 : keep[k].c.end) { uint32_t at = add(e, until(e)); put32(0x38 + k * 32, at); }
+    for (size_t k = 0; k < keep.size(); k++) if (keep[k].own) { if (!keep[k].own->tail.empty()) { const uint32_t at = (uint32_t)out.size(); out.insert(out.end(), keep[k].own->tail.begin(), keep[k].own->tail.end()); pad(); put32(0x38 + k * 32, at); } } else if (uint32_t e = keep[k].live ? 0 : keep[k].c.end) { uint32_t at = add(e, until(e)); put32(0x38 + k * 32, at); }
     return true;
 }
 static uint64_t gestures_in(const uint8_t *d, size_t n) // a bit for each that is complete, or can be made
@@ -206,6 +251,7 @@ static void look_in(void *arg, const char *name, const uint8_t *d, uint32_t n)
 {
     Best &b = *(Best *)arg; size_t l = strlen(name); if (l < 5 || strcmp(name + l - 5, ".mtar")) return;
     uint64_t h = gestures_in(d, n); if (b.seen++ < 3 || h) { std::vector<Clip> v; bool ok = mtar_list(d, n, v); put("gestures: %s, %u bytes, %s, %d animations, %d gestures (header %08x %x %x %x %x)", name, n, ok ? "readable" : "another kind", (int)v.size(), __builtin_popcountll(h), n >= 32 ? u32(d) : 0, n >= 32 ? u32(d + 4) : 0, n >= 32 ? u32(d + 0x14) : 0, n >= 32 ? u32(d + 0x18) : 0, n >= 32 ? u32(d + 0x1c) : 0); }
+    if (strstr(name, "mgoplayer_resident")) idles_take(d, n);
     if (__builtin_popcountll(h) <= __builtin_popcountll(b.have)) return;
     std::vector<uint8_t> o; if (mtar_make(d, n, false, o)) { b.have = h; b.mtar.swap(o); b.from = name; } else put("! gestures: %s is laid out in another way", name);
 }
@@ -238,7 +284,7 @@ static DWORD WINAPI find_thread(void *)
     }
     if (best.have) {
         s_pack[0] = make_pack(GESTURE_MTAR, best.mtar.data(), best.mtar.size(), false); s_pack[1] = make_pack(GESTURE_FOX2, GESTURE_DATA, sizeof GESTURE_DATA, true);
-        s_have = best.have; blend_source(best.mtar); blend_prepare(); MemoryBarrier(); s_state = GESTURES_MGO; put("gestures: %d ready, %u bytes, %lu ms", __builtin_popcountll(best.have), (unsigned)s_pack[0].size(), GetTickCount() - t0);
+        s_have = best.have; blend_source(best.mtar); blend_prepare(); MemoryBarrier(); InterlockedExchange(&s_idles_there, 1); s_state = GESTURES_MGO; put("gestures: %d ready, %u bytes, %lu ms", __builtin_popcountll(best.have), (unsigned)s_pack[0].size(), GetTickCount() - t0);
     } else { s_state = any ? GESTURES_UNKNOWN : GESTURES_NO_MGO; put("gestures: none found%s (%d packs looked at, %lu ms)", any ? "" : ", Metal Gear Online is not here", looked, GetTickCount() - t0); }
     return 0;
 }
@@ -262,6 +308,21 @@ uint8_t *gesture_more(uint64_t h, const uint8_t *pack, size_t *size) // Infinite
     uint8_t *b = nullptr; if (!f.name.empty()) { for (auto &c : f.name) if (c == '\\') c = '/'; if (f.name[0] != '/') f.name = "/" + f.name; auto p = pack_of({ { f.name, { f.mtar.data(), f.mtar.size() } } }, false); Blob m = { p.data(), p.size() }; int rep = 0, add = 0; size_t n = 0; b = fpk_merge({ pack, *size }, &m, 1, 0, &n, &rep, &add); if (b && rep == 1 && !add) *size = n; else { free(b); b = nullptr; } }
     s_mirror = b != nullptr; put(b ? "gestures: the mirrored ones were added to Infinite Heaven's (%u bytes)" : "! gestures: the mirrored ones could not be added to Infinite Heaven's (%u bytes)", (unsigned)*size); return b;
 }
+// How one stands: the game's usual way, if it goes round, or the one for its editor. This looks into the game's big set of animations, once
+static volatile LONG s_base_state; static const char *const STANDS[2] = { "/Assets/tpp/motion/SI_game/fani/bodies/snap/snapnon/snapnon_s_edit_idl.gani", "/Assets/tpp/motion/SI_game/fani/bodies/snap/snapnon/snapnon_s_idl_l.gani" };
+static DWORD WINAPI base_thread(void *)
+{
+    size_t n = 0; const DWORD t0 = GetTickCount(); uint8_t *p = s_hash ? game_read(s_hash("/Assets/tpp/pack/player/motion/player2_resident_motion.fpk"), &n) : nullptr; int found = 0;
+    if (p && fpk_check(p, n)) fpk_list({ p, n }, [](void *arg, const char *name, const uint8_t *d, uint32_t size) {
+        std::vector<Clip> v; if (strlen(name) < 5 || strcmp(name + strlen(name) - 5, ".mtar") || !mtar_list(d, size, v)) return; const auto layout = layout_of(d, size); const uint64_t want = s_hash(STANDS[1]) & PATH; 
+        for (auto &c : v) { if (c.name != want) continue; const Stand x = stand_of(d + c.at, c.size, layout); if (c.name == want) { *(int *)arg = c.size > 64 && d[c.at + 8] & 1 ? 2 : 1; put("gestures: the usual way to stand%s", x.usual ? "" : " is not as expected"); if (!x.hand[0].empty() && !x.hand[1].empty()) stand_say("the usual way,", c.name, d + c.at, x); } }
+    }, &found);
+    free(p); put("gestures: standing with the game's %s, %lu ms", found == 2 ? "usual animation" : "one for its editor", GetTickCount() - t0); InterlockedExchange(&s_base_state, found == 2 ? 3 : 2); return 0;
+}
+static volatile bool s_stands_off; void gesture_base_off() { if (!s_stands_off && !s_stands.empty()) { s_stands_off = true; put("! gestures: the way Metal Gear Online's characters stand doesn't start, it is the game's"); } }
+bool gesture_stands() { return s_idles_there && !s_stands.empty() && !s_stands_off; }
+const char *gesture_base() { if (s_idles_there && !s_stands.empty() && !s_stands_off) return s_stands.c_str(); if (!InterlockedCompareExchange(&s_base_state, 1, 0)) { if (HANDLE h = CreateThread(nullptr, 0, base_thread, nullptr, 0, nullptr)) CloseHandle(h); } return s_base_state < 2 ? nullptr : STANDS[s_base_state - 2]; }
+const std::vector<Idle> &gesture_idles() { static const std::vector<Idle> none; return s_idles_there ? s_idles : none; }
 int gesture_count() { return NGESTURES; }
 const char *gesture_name(int i) { return i >= 0 && i < NGESTURES ? GESTURES[i].name : ""; }
 const char *gesture_id(int i) { return i >= 0 && i < NGESTURES ? GESTURES[i].id : "-"; }
