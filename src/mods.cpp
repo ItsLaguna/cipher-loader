@@ -164,7 +164,7 @@ uint8_t *mods_read(const Mod &m, const ModFile &f, size_t *size)
 }
 
 // ---- the list ----
-// mods.cfg, top = highest priority: "1|file name" or "0|file name", "=|title" a separator, "*|folder" one
+// mods.cfg, top = highest priority, or lowest with last_wins in the settings: "1|file name" or "0|file name", "=|title" a separator, "*|folder" one
 // where only one mod can be on. Then optional fields after tabs: @folder, =given name, !c centered b bold x closed, #page on Nexus Mods.
 static std::wstring cfg() { return g_home + L"\\mods.cfg"; }
 std::set<std::string> g_exclusive;
@@ -263,7 +263,7 @@ void mods_enable(Mod &m, bool on)
     for (auto &o : g_mods) if (o.get() != &m && o->folder == m.folder) o->enabled = false;
 }
 static const char TPP[] = "Assets/tpp/script/lib/Tpp.lua", TPPMAIN[] = "Assets/tpp/script/lib/TppMain.lua";
-std::vector<ModP> mods_order() { auto l = g_mods; std::stable_partition(l.begin(), l.end(), [](const ModP &m) { return m->wins; }); return l; }
+std::vector<ModP> mods_order() { auto l = g_mods; if (g_set.last_wins) std::reverse(l.begin(), l.end()); std::stable_partition(l.begin(), l.end(), [](const ModP &m) { return m->wins; }); return l; }
 static std::vector<std::pair<ModP, std::set<uint64_t>>> s_hold; // for side ops that the game already knows about: see gamedir.cpp
 void mods_hold(const ModP &m, const std::set<uint64_t> &files) { for (auto &s : s_hold) if (s.first == m) { s.second.insert(files.begin(), files.end()); return; } s_hold.push_back({ m, files }); }
 static bool is_text(const ModFile &f) { return !f.rel.compare(0, 28, "Assets/tpp/pack/ui/lang/lang") && mods_is_pack(f.hash); }
@@ -474,6 +474,7 @@ static void scan()
     }
     for (auto &m : list) { auto t = s_hints.find(m->id); if (m->sep || t == s_hints.end() || !t->second.page || m->page || t->second.page == nexus_page(m->website)) continue; m->page = t->second.page; put("  %s: page %d on Nexus Mods, from the name of its .zip", m->name.c_str(), m->page); }
     bool recent = false; for (auto &h : s_hints) if (h.second.recent) { recent = true; page_version_set(h.first, "?" + std::to_string((long long)time(nullptr))); }
+    if (g_set.last_wins && fresh) { std::reverse(list.begin(), list.begin() + fresh); std::rotate(list.begin(), list.begin() + fresh, list.end()); for (size_t i = list.size(); i--;) if (list[i]->sep && list[i]->folder.empty() && !list[i]->name.empty()) { list[i]->sep_closed = false; break; } } // where the highest ones are
     s_hints.clear(); if (job) take_over(*job, &list); mods_normalize(list); int total = (int)found.size();
     g_mods = list; mods_changed(); int on = 0; for (auto &m : g_mods) on += m->enabled;
     feed("%d mod(s), %d enabled%s", total, on, fresh ? (", " + std::to_string(fresh) + " new").c_str() : "");
@@ -483,7 +484,7 @@ void mods_start(uint64_t (*hash)(const char *))
 {
     s_hash = hash; X_FPK = hash("x.fpk") >> 51; X_FPKD = hash("x.fpkd") >> 51; for (int i = 0; i < 7; i++) g_tex_type[i] = hash(i ? ("x." + std::to_string(i) + ".ftexs").c_str() : "x.ftex") >> 51;
     CreateDirectoryW(mods_dir().c_str(), 0);
-    put("# loading mods, the top of the list wins"); scan(); gamedir_start();
+    put("# loading mods, the %s of the list wins", g_set.last_wins ? "bottom" : "top"); scan(); gamedir_start();
 }
 static void run(DWORD (WINAPI *fn)(void *), void *arg) { HANDLE t = CreateThread(0, 0, fn, arg, 0, 0); if (t) CloseHandle(t); }
 static volatile LONG s_scan_lock;

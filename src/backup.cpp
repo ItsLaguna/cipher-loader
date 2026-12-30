@@ -104,24 +104,27 @@ static std::string ih_now() // "" if it has never run
     }
     return "";
 }
+// Cipher's own settings are lines of the list that begin with "s|", which older versions of Cipher skip
+static std::string own_now() { const std::string s = text_of(g_home + L"\\settings.ini"); std::string r; for (size_t at = 0; at < s.size();) { size_t e = s.find('\n', at); if (e == std::string::npos) e = s.size(); std::string l = s.substr(at, e - at); at = e + 1; while (!l.empty() && l.back() == '\r') l.pop_back(); if (!l.empty()) r += "s|" + l + "\n"; } return r; }
+static std::string own_of(const std::string &t) { std::string r; for (size_t at = 0; at < t.size();) { size_t e = t.find('\n', at); if (e == std::string::npos) e = t.size(); if (!t.compare(at, 2, "s|")) r += t.substr(at + 2, e - at - 2) + "\n"; at = e + 1; } return r; }
 static bool list_in(const std::wstring &path, std::string *text);
 static std::string backup_text(const std::string &file) { const std::wstring p = backup_dir() + L"\\" + wide(file); std::string t; if (!ends(file, ".zip")) return text_of(p); return list_in(p, &t) ? t : ""; }
 static void look() // reads what is in the folder again
 {
     std::vector<Backup> l; WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((backup_dir() + L"\\*").c_str(), &d);
     if (h != INVALID_HANDLE_VALUE) { do { std::string f = narrow(d.cFileName); const bool full = ends(f, ".zip"); if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY || (!full && !ends(f, ".cipherlist"))) continue; Backup b; b.file = f; b.name = f.substr(0, f.rfind('.')); b.full = full; b.size = (uint64_t)d.nFileSizeHigh << 32 | d.nFileSizeLow; b.at = (int64_t)(((uint64_t)d.ftLastWriteTime.dwHighDateTime << 32 | d.ftLastWriteTime.dwLowDateTime) / 10000000 - 11644473600ull); l.push_back(b); } while (FindNextFileW(h, &d)); FindClose(h); }
-    for (auto &b : l) b.ih = backup_text(b.file).find(IH) != std::string::npos;
+    for (auto &b : l) { const std::string t = backup_text(b.file); const size_t k = t.find(IH); b.ih = k != std::string::npos; b.own = !own_of(t.substr(0, k)).empty(); }
     std::sort(l.begin(), l.end(), [](const Backup &a, const Backup &b) { return a.at != b.at ? a.at > b.at : a.name < b.name; });
     std::vector<std::pair<std::string, std::wstring>> f; const uint64_t size = gather(&f, false); f.clear(); const uint64_t on = gather(&f, true); std::lock_guard<std::mutex> lk(s_mtx); s_st.list = l; s_st.mods_size = size; s_st.on_size = on; s_st.ready = true;
 }
 
 // ---- the work, on a thread of its own ----
-namespace { struct Job { int what; std::string name; bool ih, only_on; }; } enum { SAVE_LIST, SAVE_FULL, PUT_BACK, ON_OFF, REMOVE, LOOK };
+namespace { struct Job { int what; std::string name; bool ih, only_on, own; }; } enum { SAVE_LIST, SAVE_FULL, PUT_BACK, ON_OFF, REMOVE, LOOK };
 static bool write_text(const std::wstring &to, const std::string &t) { File f(to, true); DWORD w = 0; const bool ok = f.ok() && WriteFile(f.h, t.data(), (DWORD)t.size(), &w, 0) && w == t.size(); return f.close() && ok; }
-static bool save_list(const std::string &name, bool only_on = false) { CreateDirectoryW(backup_dir().c_str(), 0); return write_text(backup_dir() + L"\\" + wide(name) + L".cipherlist", mods_list_text(only_on) + ih_now()); }
+static bool save_list(const std::string &name, bool only_on = false) { CreateDirectoryW(backup_dir().c_str(), 0); return write_text(backup_dir() + L"\\" + wide(name) + L".cipherlist", mods_list_text(only_on) + own_now() + ih_now()); }
 static void save_full(const std::string &name, bool only_on)
 {
-    CreateDirectoryW(backup_dir().c_str(), 0); std::vector<std::pair<std::string, std::wstring>> f; const uint64_t total = gather(&f, only_on); const std::string text = mods_list_text(only_on) + ih_now(); const std::wstring to = backup_dir() + L"\\" + wide(name) + L".zip", part = to + L".part"; uint64_t done = 0;
+    CreateDirectoryW(backup_dir().c_str(), 0); std::vector<std::pair<std::string, std::wstring>> f; const uint64_t total = gather(&f, only_on); const std::string text = mods_list_text(only_on) + own_now() + ih_now(); const std::wstring to = backup_dir() + L"\\" + wide(name) + L".zip", part = to + L".part"; uint64_t done = 0;
     ULARGE_INTEGER room; if (GetDiskFreeSpaceExW(backup_dir().c_str(), &room, 0, 0) && room.QuadPart < total + (64 << 20)) { feed("! There is not enough space for this backup: it needs %.1f GB", total / 1073741824.); return; }
     std::string bad; bool ok; { File o(part, true); Writer w{ o.h }; ok = o.ok() && w.add(LIST, (const uint8_t *)text.data(), (uint32_t)text.size(), 0, 0, 0);
         for (auto &x : f) { if (!ok) break; File in(x.second); if (!in.ok() || !w.add(x.first, nullptr, 0, in.h, &done, total)) { ok = false; bad = x.first.substr(5); } }
@@ -160,6 +163,7 @@ static void put_back(const Job &j)
     if (!mods_list_ok(text)) { feed("! The backup %s can't be read, nothing was changed", j.name.c_str()); return; }
     if (full && j.what == PUT_BACK && !bring_mods(path, text)) { feed(s_stop ? "Cancelled, the list stays as it was" : "! Nothing was changed in the list"); mods_rescan(); return; }
     if (!save_list("Before the last restore")) { feed("! The list of now could not be kept, so nothing was changed"); return; } mods_apply(text, j.what == PUT_BACK, j.name.substr(0, j.name.rfind('.')));
+    if (const std::string own = j.own ? own_of(text) : ""; !own.empty()) { const std::wstring to = g_home + L"\\settings_restored.ini"; if (write_text(to + L".new", own) && MoveFileExW((to + L".new").c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) feed("Cipher's settings come back the next time the game starts"); else feed("! Cipher's settings could not be put back"); }
     if (ih.empty()) return; const std::wstring ask = g_home + L"\\ih_restore.txt"; if (!write_text(ask + L".new", ih) || !MoveFileExW((ask + L".new").c_str(), ask.c_str(), MOVEFILE_REPLACE_EXISTING)) { feed("! Infinite Heaven's settings could not be put back"); return; }
     { std::lock_guard<std::mutex> lk(s_mtx); s_st.busy = 3; } std::string say; for (int i = 0; i < 40 && !s_stop; i++) { Sleep(100); say = text_of(ask); if (!say.compare(0, 4, "done") || !say.compare(0, 4, "some")) break; say.clear(); }
     if (say.empty()) feed("Infinite Heaven's settings come back the next time it runs, in a mission or the Aerial Command Center"); else { const int n = atoi(say.c_str() + 5); feed("Infinite Heaven: %d setting%s changed%s", n, n == 1 ? "" : "s", say[0] == 's' ? ". Those of add-ons that aren't running yet come after a restart" : ""); }
@@ -171,13 +175,13 @@ static DWORD WINAPI work(void *p)
     else if (j->what == REMOVE) feed(DeleteFileW((backup_dir() + L"\\" + wide(j->name)).c_str()) ? "Deleted the backup %s" : "! The backup %s could not be deleted", j->name.c_str());
     look(); { std::lock_guard<std::mutex> lk(s_mtx); s_st.busy = 0; } InterlockedExchange(&s_running, 0); return 0;
 }
-static bool start(int what, const std::string &name, bool ih = false, bool only_on = false)
+static bool start(int what, const std::string &name, bool ih = false, bool only_on = false, bool own = false)
 {
     if (InterlockedExchange(&s_running, 1)) return false; InterlockedExchange(&s_stop, 0); { std::lock_guard<std::mutex> lk(s_mtx); s_st.busy = what == SAVE_FULL ? 1 : what == PUT_BACK ? 2 : 0; s_st.percent = 0; }
-    HANDLE t = CreateThread(0, 0, work, new Job{ what, name, ih, only_on }, 0, 0); if (t) CloseHandle(t); else InterlockedExchange(&s_running, 0); return t;
+    HANDLE t = CreateThread(0, 0, work, new Job{ what, name, ih, only_on, own }, 0, 0); if (t) CloseHandle(t); else InterlockedExchange(&s_running, 0); return t;
 }
 bool backup_save(const std::string &name, bool full, bool only_on) { return start(full ? SAVE_FULL : SAVE_LIST, name, false, only_on); }
-bool backup_restore(const std::string &file, bool only_on_off, bool ih) { return start(only_on_off ? ON_OFF : PUT_BACK, file, ih); }
+bool backup_restore(const std::string &file, bool only_on_off, bool ih, bool own) { return start(only_on_off ? ON_OFF : PUT_BACK, file, ih, false, own); }
 bool backup_delete(const std::string &file) { return start(REMOVE, file); }
 bool backup_refresh() { return start(LOOK, ""); }
 bool backup_add(const std::wstring &from) // one that was dropped on the game or picked: it goes to the others, and the window asks what to do with it

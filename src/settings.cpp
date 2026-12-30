@@ -33,6 +33,7 @@ void preset_wear(int i)
 }
 void settings_load()
 {
+    { const std::wstring back = g_home + L"\\settings_restored.ini", now = g_home + L"\\settings.ini"; if (GetFileAttributesW(back.c_str()) != INVALID_FILE_ATTRIBUTES) { CopyFileW(now.c_str(), (g_home + L"\\settings_before_reset.ini").c_str(), FALSE); if (MoveFileExW(back.c_str(), now.c_str(), MOVEFILE_REPLACE_EXISTING)) put("settings: those of a backup are used from now on"); } }
     FILE *f = _wfopen((g_home + L"\\settings.ini").c_str(), L"rb"); if (!f) return;
     static char l[2400], v[2300]; char k[64]; bool voiced = false;
     while (fgets(l, sizeof l, f)) {
@@ -46,8 +47,9 @@ void settings_load()
         if (s == "update_check") g_set.update_check = iv != 0; else if (s == "theme") g_set.theme = iv; else if (s == "pad_combo") g_set.pad_combo = iv; else if (s == "pad_back") g_set.pad_back = iv; else if (s == "pad_wheel") g_set.pad_wheel = iv; else if (s == "block_input") g_set.block_input = iv != 0; else if (s == "trace_log") g_set.trace_log = iv != 0; else if (s == "toast_seconds") g_set.toast_seconds = fv;
         else if (s == "radio") { int r = 0, x = 0, side = 0, loud = 0; if (sscanf(v, "%d %d %d %d", &r, &x, &side, &loud) >= 2) g_set.radio = r != 0, g_set.radio_voice = std::max(0, std::min(7, x)), g_set.radio_side = side != 0, g_set.radio_loud = loud != 0; }
         else if (s == "preset_texts") g_set.chat = atoi(v) != 0;
+        else if (s == "ping_look") g_set.ping_look = atoi(v) != 0;
         else if (s == "ping") { int l[5]; if (sscanf(v, "%d %d %d %d %d", l, l + 1, l + 2, l + 3, l + 4) == 5) { g_set.ping = l[0] != 0; g_set.ping_type = std::max(0, std::min(3, l[1])); for (int i = 0; i < 3; i++) g_set.ping_line[i] = std::max(-1, std::min(31, l[i + 2])); } } else if (s == "radio_lines") { int l[8]; if (sscanf(v, "%d %d %d %d %d %d %d %d", l, l + 1, l + 2, l + 3, l + 4, l + 5, l + 6, l + 7) == 8) for (int i = 0; i < 8; i++) g_set.radio_line[i] = std::max(-1, std::min(31, l[i])); }
-        else if (s == "ui_scale") g_set.ui_scale = fv; else if (s == "font") g_set.font = iv;
+        else if (s == "ui_scale") g_set.ui_scale = fv; else if (s == "font") g_set.font = iv; else if (s == "font_file") { g_set.font_file = v; while (!g_set.font_file.empty() && g_set.font_file.back() == ' ') g_set.font_file.pop_back(); } else if (s == "last_wins") g_set.last_wins = iv != 0;
         else if (s == "opacity") g_set.opacity = fv; else if (s == "rounding") g_set.rounding = fv;
         else if (s == "custom_accent") g_set.custom_accent = iv != 0;
         else if (s == "own_colours") { int a[4] = {}; sscanf(v, "%d %d %d %d", &a[0], &a[1], &a[2], &a[3]); for (int i = 0; i < 4; i++) g_set.custom_part[i] = a[i] != 0; }
@@ -86,7 +88,7 @@ void settings_load()
     if (!(g_set.rounding >= 0 && g_set.rounding <= 12)) g_set.rounding = 6;
     for (float &d : g_set.fov) if (!(d >= 50 && d <= 120)) d = 0;
     for (float &d : g_set.cam_far) if (!(d >= .5f && d <= 3)) d = 1;
-    if (g_set.font < 0 || g_set.font > 2) g_set.font = 0;
+    if (g_set.font < 0 || g_set.font > 3) g_set.font = 0;
     if (g_set.theme < 0 || g_set.theme > 2) g_set.theme = 0;
     if (!(g_set.toast_seconds >= 2 && g_set.toast_seconds <= 20)) g_set.toast_seconds = 8;
     if (g_set.pad_combo <= 0 || g_set.pad_combo > 0xffff) g_set.pad_combo = 0x30;
@@ -117,10 +119,10 @@ void settings_save()
     fprintf(f, "horn_small = %d\n", g_set.horn_small);
     { std::set<std::string> all; for (auto &m : g_set.gear_colour) for (auto &c : m) all.insert(c.first); for (auto &p : all) { const char *c[2]; for (int i = 0; i < 2; i++) { const auto k = g_set.gear_colour[i].find(p); c[i] = k == g_set.gear_colour[i].end() ? "-" : k->second.c_str(); } fprintf(f, "gear_colour = %s %s %s\n", p.c_str(), c[0], c[1]); } }
     for (int b = 0; b < 2; b++) if (const auto &o = g_set.fit[b]; o.there) { fprintf(f, "%s = %d %d", b ? "fit_her" : "fit_him", o.voice, o.pitch); for (int k = 0; k < GEAR_SLOTS; k++) for (const std::string *t : { &o.gear[k], &o.colour[k][0], &o.colour[k][1] }) fprintf(f, " %s", t->empty() ? "-" : t->c_str()); fprintf(f, "\n"); }
-    fprintf(f, "file_names = %d\nlock_window = %d\nfree_gear = %d\nfree_told = %d\ncustomize = %d\nno_gear = %d\n", g_set.file_names, g_set.lock_window, g_set.free_gear, g_set.free_told, g_set.customize, g_set.no_gear); fprintf(f, "avatar_look = %d", g_set.man_face); for (auto &b : g_set.avatar_pick) for (int x : b) fprintf(f, " %d", x); fprintf(f, "\navatar_slides ="); for (int b = 0; b < 2; b++) for (int i = 0; i < 60; i++) if (g_set.avatar_slide[b].v[i] >= 0) fprintf(f, " %d %d %d", b, i, g_set.avatar_slide[b].v[i]); fprintf(f, "\navatar_voice = %d\n", g_set.avatar_voice); fprintf(f, "voice_pitch = %d", g_set.voice_pitch); for (auto &b : g_set.preset) for (auto &p : b) fprintf(f, " %d", p.pitch); fprintf(f, "\n"); fprintf(f, "avatar_skin = %d\nmore_physics = %d\n", g_set.skin, g_set.more_physics); fprintf(f, "avatar_woman = %d %d %d\n", g_set.woman, g_set.her_face, g_set.her_hair); fprintf(f, "avatar_gear ="); for (auto &g : g_set.gear) fprintf(f, " %s", g.empty() ? "-" : g.c_str()); fprintf(f, "\n");
+    fprintf(f, "last_wins = %d\nfont_file = %s\n", g_set.last_wins, g_set.font_file.c_str()); fprintf(f, "file_names = %d\nlock_window = %d\nfree_gear = %d\nfree_told = %d\ncustomize = %d\nno_gear = %d\n", g_set.file_names, g_set.lock_window, g_set.free_gear, g_set.free_told, g_set.customize, g_set.no_gear); fprintf(f, "avatar_look = %d", g_set.man_face); for (auto &b : g_set.avatar_pick) for (int x : b) fprintf(f, " %d", x); fprintf(f, "\navatar_slides ="); for (int b = 0; b < 2; b++) for (int i = 0; i < 60; i++) if (g_set.avatar_slide[b].v[i] >= 0) fprintf(f, " %d %d %d", b, i, g_set.avatar_slide[b].v[i]); fprintf(f, "\navatar_voice = %d\n", g_set.avatar_voice); fprintf(f, "voice_pitch = %d", g_set.voice_pitch); for (auto &b : g_set.preset) for (auto &p : b) fprintf(f, " %d", p.pitch); fprintf(f, "\n"); fprintf(f, "avatar_skin = %d\nmore_physics = %d\n", g_set.skin, g_set.more_physics); fprintf(f, "avatar_woman = %d %d %d\n", g_set.woman, g_set.her_face, g_set.her_hair); fprintf(f, "avatar_gear ="); for (auto &g : g_set.gear) fprintf(f, " %s", g.empty() ? "-" : g.c_str()); fprintf(f, "\n");
     if (g_set.her_own.there) fprintf(f, "her_own_face = %s\n", face_text(g_set.her_own).c_str()); if (g_set.man_own.there) fprintf(f, "his_own_face = %s\n", face_text(g_set.man_own).c_str());
     fprintf(f, "look_effects = %d\ngesture_neutral = %s\n", g_set.look_fx, g_set.neutral.empty() ? "-" : g_set.neutral.c_str());
-    fprintf(f, "ping_key = %d\npad_icons = %d\n", g_set.ping_key, g_set.pad_icons); fprintf(f, "preset_texts = %d\nping = %d %d %d %d %d\n", g_set.chat, g_set.ping, g_set.ping_type, g_set.ping_line[0], g_set.ping_line[1], g_set.ping_line[2]); fprintf(f, "radio = %d %d %d %d\nradio_lines =", g_set.radio, g_set.radio_voice, g_set.radio_side, g_set.radio_loud); for (int l : g_set.radio_line) fprintf(f, " %d", l); fprintf(f, "\n");
+    fprintf(f, "ping_key = %d\npad_icons = %d\nping_look = %d\n", g_set.ping_key, g_set.pad_icons, g_set.ping_look); fprintf(f, "preset_texts = %d\nping = %d %d %d %d %d\n", g_set.chat, g_set.ping, g_set.ping_type, g_set.ping_line[0], g_set.ping_line[1], g_set.ping_line[2]); fprintf(f, "radio = %d %d %d %d\nradio_lines =", g_set.radio, g_set.radio_voice, g_set.radio_side, g_set.radio_loud); for (int l : g_set.radio_line) fprintf(f, " %d", l); fprintf(f, "\n");
     fprintf(f, "gesture_sound = %d %g\n", g_set.tone, g_set.tone_volume);
     fprintf(f, "cam_fly = %d %d %g %d %d %d\n", g_set.cam_fly, g_set.cam_invert, g_set.cam_speed, g_set.cam_key, g_set.pad_cam, g_set.cam_clean);
     fprintf(f, "update_check = %d\nlive_models = %d\n", g_set.update_check, g_set.live_models);

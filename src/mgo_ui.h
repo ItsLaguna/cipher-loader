@@ -161,6 +161,23 @@ enum : uint64_t {
     M_mb_cmn_keyhelp_on = 0x8cec89fa99fc,
     M_mb_cmn_keyhelp_off = 0xd8b91544eb09,
     M_mb_cmn_keyhelp_chg = 0xdef578fcc039,
+    M_LOMenu_record = 0xba06197e0775, // the rows of its first page
+    M_LOMenu_txt = 0xcc38e08aa873,
+    M_LOMenu_On = 0x1a2a44aeeaa5,
+    M_LOMenu_Off = 0x82228a30c450,
+    M_LOMenu_Focus = 0x53c2c6e3e7e5,
+    M_LOMenu_Focus_Out = 0xe9f3935bc6a3,
+    M_LOMenu_Noise = 0x973a006d314f,
+    M_LOMenu_Avatar = 0x0ba89a956153,
+    M_LOMenu_Gear = 0x201f877de96d,
+    M_LOMenu_appeal = 0x5e3f95020053,
+    M_LOMenu_LO = 0x15f87712378d,
+    M_LOMenu_AscLock = 0x691b9000c669,
+    M_LOMenu_AscUnlock = 0x793b5d9ddc15,
+    M_PT1_Menu_Show = 0x2e86c179a2e5,
+    M_PT1_ChrDesc_On = 0xc4d4c8f3b83e,
+    M_Chr_Desc_txt = 0x4abe60d02a1a,
+    M_Chr_Desc_sdw_txt = 0x9590401b8845,
     // these are only known by the half that is in the files
     M_BREADCRUMB = 0xca763b41,
 };
@@ -181,3 +198,6 @@ static const uint64_t MGO_VIEW[4] = { 0x7fa4000e56a9, 0x5498655c6523, 0xfda479d1
 static const uint32_t MGO_POINTS[4] = { 0x115fd409, 0x73981a01, 0xa44c6f89, 0x269cbde5 }; // the bar with the points at the top right, and its texts
 struct MgoText { const char *id; uint32_t info; }; // the description of each piece, in its own list of texts
 static const MgoText MGO_INFO[] = { { "cmc_m01", 0xad60639a }, { "cms_m01", 0x9611c8a8 }, { "cms_m02", 0xad60639a }, { "eye_m00", 0x353458c5 }, { "eye_m01", 0x93ecb14a }, { "eye_m02", 0x4bfcb41c }, { "eye_m03", 0x79d7a581 }, { "eye_m04", 0x36be0354 }, { "eye_m05", 0x32fa8b00 }, { "hat_m00", 0x39452b85 }, { "hat_m01", 0xc018ac4c }, { "hat_m02", 0x1b906aa1 }, { "hat_m03", 0xdda98e8a }, { "hat_m04", 0x561591d0 }, { "hat_m05", 0x92a25379 }, { "hat_m06", 0x4204d1ff }, { "hat_m07", 0x65093764 }, { "hat_m08", 0x5302223d }, { "hat_m09", 0x47f711d6 }, { "hat_m10", 0x3c2f5f5e }, { "hat_m11", 0x3e74d9d7 }, { "hat_m12", 0xc6327f33 }, { "hat_m13", 0xaf670bca }, { "hat_m14", 0xd7eb7ac2 }, { "hat_m15", 0x69d01165 }, { "hat_m16", 0xc472af3b }, { "hat_m17", 0xc31e2217 }, { "hat_m18", 0x9df7c276 }, { "hat_m19", 0xbc52679d }, { "hat_m20", 0xd3404a36 }, { "hat_m21", 0xb4cdba9c }, { "hat_m22", 0x8687b45d }, { "hat_m23", 0x6b308d2a }, { "inb_m01", 0x7e81fda3 }, { "inb_m03", 0x2928ab6a }, { "inc_m00", 0x6583e52d }, { "inc_m01", 0xaf944e80 }, { "inc_m02", 0xcba2dc42 }, { "inc_m03", 0xa37e1ba1 }, { "inc_m04", 0xe0533e1f }, { "inc_m05", 0x2678c54f }, { "inc_m06", 0x76784b29 }, { "inc_m07", 0xbb957e8e }, { "inh_m00", 0x3bb3aa4b }, { "inh_m01", 0x66b79c73 }, { "inh_m02", 0xe0bfc97f }, { "inh_m03", 0x41702f16 }, { "inh_m04", 0xcc027487 }, { "ins_m00", 0x5d5f19da }, { "ins_m01", 0x6699a480 }, { "ins_m02", 0x5894cb1d }, { "reb_m01", 0x8818d70e }, { "rec_m00", 0x67730bf7 }, { "rec_m01", 0x0ced73a4 }, { "rec_m02", 0xd0aa7a26 }, { "rec_m03", 0x37244b4c }, { "rec_m04", 0xbe98c9c9 }, { "reh_m00", 0xf66dbb13 }, { "reh_m01", 0x8e0c4cdd }, { "reh_m02", 0xe2fd42fb }, { "reh_m03", 0x5a378435 }, { "reh_m04", 0xa13d690e }, { "res_m00", 0x70ae073b }, { "res_m01", 0x39803a33 }, { "res_m02", 0xe4ff74d0 }, { "teb_m02", 0x8d543c86 }, { "tec_m00", 0x86c1e5fa }, { "tec_m01", 0x1dc37ad7 }, { "tec_m02", 0xdde5ab5c }, { "tec_m03", 0xd8442dd7 }, { "tec_m04", 0x5c7bf2b3 }, { "teh_m00", 0xb1f4dc29 }, { "teh_m01", 0x87144c73 }, { "teh_m02", 0xfcaba811 }, { "teh_m03", 0x962920da }, { "teh_m04", 0xcbf95bfa }, { "tes_m00", 0x4a25a6dd }, { "tes_m01", 0xce51cc78 }, { "tes_m02", 0xb93339bd } };
+// The page for gestures: CharacterModAppealActionEdit.lua. The places are the middle, up, down, left and right
+enum : uint64_t { M_PT2_apl_dim = 0x7033238e9c60 /* ItmPool_1, see mgo_corners */, M_PT2_apl_info_on = 0xf7f798aead1c, M_PT2_sublist_on = 0x37509a0ccee4, M_SUB_record = 0x0783d4d2d23f, M_SUB_focus_on = 0x9298627c8780, M_SUB_focus_off = 0x4bd364616471, M_SUB_noise = 0x1874cde30dc2, M_SUB_txt = 0x06f774a5a606 };
+static const uint64_t MGO_SUB[5] = { 0xb8ead31b2cc3, 0x683f2f7cb1e0, 0x760471d89227, 0xfe005cc4f730, 0x56e9e2d9760d }, MGO_APL_ON[5] = { 0xa399d423f8a2, 0x0e8d89a1d4a3, 0xa433115ff813, 0xdd511da5c8db, 0xb54e9168be7e }, MGO_APL_TXT[5] = { 0xf73030a2c75d, 0x7e5afdc3ddf8, 0x1f282f4f8e33, 0x20ec5d012c64, 0x8b4f131c20ff }, MGO_APL_ICON[5] = { 0x432478e973ca, 0x4fbf52441a53, 0xaefcd8b417b9, 0xb03fc9c99b6b, 0x9705686c21e2 };

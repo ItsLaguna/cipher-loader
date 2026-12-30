@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.23.1
+
+- **New:** the **gestures** in the avatar editor are on Metal Gear Online's own page, with their pictures. All nine places of the wheel are on it. Pick a place, then the gesture for it. X (Square) shows it.
+- **New:** the avatar editor's **first page** is Metal Gear Online's own one too, with a picture for each row and what it is for. **Voice**, **Presets** and the question at the end have its lines and buttons around them. The iDroid now says "Modify your character." for Avatar while customization is on. X (Square) renames your avatar.
+- **New:** **markers that you place with the Int-Scope have the color and sign of their kind** in the world, as in Metal Gear Online, and so does the row in the Int-Scope. It can be turned off (Tweaks, Customization, Radio).
+- **New:** **The bottom of the list wins** (Settings, Behaviour) turns the priority of the mod list around.
+- **New:** use **your own font** for the window (Settings, Appearance, Add a font).
+- **New:** backups also keep **Cipher's own settings**, and can bring them back if you tick it.
+- **New:** in the avatar editor, your avatar is seen crouching and gets up when it opens, and after changing between male and female, as in Metal Gear Online.
+- **Fixed:** in the sortie preparation, turning customization on or off left the weapons floating until the avatar was there. **Hide weapons** works there too.
+- **Known:** in the avatar editor, an idle animation can carry over for a moment when you change between male and female.
+- **Fixed:** going to Metal Gear Online from inside the game could close it when **IHHook** is installed. IHHook now stays out of it.
+
 ## 0.23.0
 
 - **New:** the game's **avatar editor** (iDroid, Mother Base, Customize, Avatar) is now a whole customization menu, as in Metal Gear Online, for both bodies. In the helicopter it opens with your avatar at full height and in its clothes, next to the game's own menu: **face, voice, gear in all its colors, gestures, presets, and changing between male and female**. Gear, its colors and the overview of what is on are in Metal Gear Online's own screens, read from your copy of it, and what is under the cursor is tried on. Everything shows on the avatar at once, and if you leave without using the avatar, it is as it was before. The face has a button for **one at random**, with another to undo it. The prologue keeps the game's own editor.

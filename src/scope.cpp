@@ -11,7 +11,7 @@ void scope_say(bool on, int type, int key) { s_type = type; s_button = key; if (
 bool scope_live() { return !o_rows || (s_live && (int)(GetTickCount() - s_live) < 200); } // its screen is there
 bool scope_shown() { return s_shown && (int)(GetTickCount() - s_shown) < 300; }
 static const char *kept(const std::string &t) { static std::set<std::string> all; return all.insert(t).first->c_str(); } // the game shows a text from where it was given
-struct Mine { uint8_t *me = nullptr; uint64_t root = 0, inst = 0, row = 0, text[2] = {}, icon = 0, on = 0, off = 0, flash = 0; bool ok = false, seen = false, lit = false; int type = -1, key = -1, lang = -1; float y[2] = {}, down = 0; }; // y: where the second and the third row belong
+struct Mine { uint8_t *me = nullptr; uint64_t root = 0, inst = 0, row = 0, text[2] = {}, icon = 0, on = 0, off = 0, flash = 0; bool ok = false, seen = false, lit = false, signs = false; int type = -1, key = -1, lang = -1; float y[2] = {}, down = 0; }; // y: where the second and the third row belong
 enum : uint64_t { FIRST = 0x2dca060e0d41, SECOND = 0x7745d7f71e34, OTHER = 0x56571ea89ffb, PRICE = 0x7edde232b84c, TEXT = 0xfaf3990fdb7c, SHADOW = 0x717abc47a9ed, ICON = 0xbd4ea6cef77d, ACROSS = 0x95173e2ef6c2, DOWN = 0xb32ea1b43647 };
 static bool find(Mine &m, uint8_t *me, uint64_t ui, uint64_t root)
 {
@@ -45,7 +45,13 @@ static void h_rows(uint8_t *me) // each frame, while the scope's screen is there
     if (want) {
         const int type = s_type, key = s_button, lang = radio_lang(); static const struct { uint32_t id; const char *english; } T[4] = { { 0x44b23dd1, "Place enemy marker" }, { 0x590e03be, "Place attack marker" }, { 0x23133087, "Place defend marker" }, { 0, "Place marker (no line)" } };
         if (key != m.key) { m.key = key; if (!picture(me, ui, m.icon, key)) { m.ok = false; lower(m, me, ui, false); call<uint64_t>(ui, 0x2b0, m.row, (uint8_t)0); put("! scope: no picture for key %d", key); return; } call<void>(n64(me, 0x58), 0x10, m.icon); picture(me, ui, m.icon, key); }
-        if (type != m.type || lang != m.lang) { const bool flash = m.type >= 0 && m.seen; m.type = type; m.lang = lang; std::string t = T[type & 3].id ? radio_label(T[type & 3].id) : ""; if (t.empty()) t = T[type & 3].english; const char *k = kept(t); for (uint64_t n : m.text) if (n) call<uint64_t>(ui, 0x708, n, n64(me, 0x38), k, (uint8_t)1); if (flash && m.flash) call<uint64_t>(ui, 0x678, m.flash); }
+        const bool can = chat_signs(); if (type != m.type || lang != m.lang || can != m.signs) { const bool flash = m.type >= 0 && m.seen; m.type = type; m.lang = lang; m.signs = can; std::string t = T[type & 3].id ? radio_label(T[type & 3].id) : ""; if (t.empty()) t = T[type & 3].english; static uint64_t room[2]; const int w = type & 3; const bool signs = w < 3 && can;
+            for (int i = 0; i < 2; i++) if (const uint64_t n = m.text[i]) { // the second one is the shadow, which has no color
+                if (signs && !room[i]) call<uint64_t>(ui, 0x6f8, &room[i], 8); if (!signs || !room[i]) { call<uint64_t>(ui, 0x708, n, n64(me, 0x38), kept(t), (uint8_t)1); continue; } const std::string g = "<I=G=CIPHER_M" + std::to_string(w);
+                call<uint64_t>(ui, 0x738, n, room[i], 8, kept(g + "> " + t), (uint8_t)0, (uint8_t)1);
+            } if (flash && m.flash) call<uint64_t>(ui, 0x678, m.flash); }
+        if (uint8_t *n = (uint8_t *)m.text[0]) { // its color. Not with a tag: the game takes none for a picture, and its parser never ends on one with two in it
+            static uint8_t *of; static float was[3]; if (of != n) of = n, memcpy(was, n + 0x50, 12); memcpy(n + 0x50, type >= 0 && type < 3 && g_set.ping_look ? MARK_COLORS[type] : was, 12); }
         if (!m.lit) { m.lit = true; if (m.on && m.off) call<uint64_t>(ui, 0x6a8, m.off), call<uint64_t>(ui, 0x678, m.on); }
     }
     lower(m, me, ui, want); if (want != m.seen) { static int said; if (said++ < 40) put("scope: the row for markers is %s (%d %d %d)", want ? "there" : "away", on ? (int)(GetTickCount() - on) : -1, marker, (int)(s_live != 0)); m.seen = want; call<uint64_t>(ui, 0x2b0, m.row, (uint8_t)want); } if (want) s_shown = GetTickCount() | 1;

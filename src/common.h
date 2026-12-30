@@ -15,12 +15,13 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.23.0"
+#define CIPHER_VERSION "0.23.1"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
 void put(const char *fmt, ...);  // a line in cipher.log
 void feed(const char *fmt, ...); // the same, also shown in the window
+int away_back(const std::wstring &dir); void away_start(uint8_t *base, const std::wstring &dir); // IHHook, while Metal Gear Online starts
 std::vector<std::string> feed_lines();
 std::string narrow(const std::wstring &w);
 std::wstring wide(const std::string &s);
@@ -31,7 +32,9 @@ enum { GEAR_SLOTS = 4 }; enum { PICK_SKIN, PICK_HAIR, PICK_EYES, PICK_EYE2, PICK
 struct Settings {
     float ui_scale = 1.0f;         // on top of the automatic resolution scale
     int theme = 0;                 // 0 dark, 1 light, 2 classic
-    int font = 0;                  // 0 system, 1 Roboto, 2 pixel
+    int font = 0;                  // 0 system, 1 Roboto, 2 pixel, 3 font_file
+    std::string font_file;         // in cipher\fonts
+    bool last_wins = false;        // top of the list = lowest priority
     float opacity = 0.94f, rounding = 6.0f;
     bool custom_accent = false;
     float accent[4] = { 0.26f, 0.59f, 0.98f, 1.0f };
@@ -64,7 +67,7 @@ struct Settings {
     int pad_combo = 0x30;          // its buttons, Back + Start
     int pad_back = 0xc0;           // switches between the game and the window while that stays open, L3 + R3
     int tone = 1; float tone_volume = .5f; // the sound while a gesture is held: 0 none, 1 melody, 2 guitar, 3 bass
-    bool radio = false; int radio_voice = 0, radio_line[8] = { 20, 25, 15, 0, 3, 24, 31, 23 }; bool radio_side = false, radio_loud = false, chat = false; /* its preset texts */ bool ping = true; int ping_type = 0, ping_line[3] = { 15, 4, 16 }; /* the lines for markers from the Int-Scope: enemy, attack, defend */ // Metal Gear Online's radio lines for Snake, Ocelot and the avatar: the left side from the top, then the right one, as it has them. side: its wheel was the last one
+    bool radio = false; int radio_voice = 0, radio_line[8] = { 20, 25, 15, 0, 3, 24, 31, 23 }; bool radio_side = false, radio_loud = false, chat = false; /* its preset texts */ bool ping = true, ping_look = true; int ping_type = 0, ping_line[3] = { 15, 4, 16 }; /* the lines for markers from the Int-Scope: enemy, attack, defend */ // Metal Gear Online's radio lines for Snake, Ocelot and the avatar: the left side from the top, then the right one, as it has them. side: its wheel was the last one
     int pad_wheel = 0x8040;        // opens the gesture wheel, L3 + Y
     bool block_input = true;       // the game gets no input while the window is open
     bool trace_log = false;        // every file the game opens goes in cipher.log
@@ -131,9 +134,9 @@ void mods_add_dialog();
 std::string mods_list_text(bool only_on = false); bool mods_list_ok(const std::string &t); std::set<std::string> mods_missing(const std::string &t); // for backups: the list as text, whether a text is one, and the mods in it that are not here
 void mods_apply(const std::string &t, bool all, const std::string &name); // takes over such a list. all: with its order, folders and names, otherwise only what is on and off
 // ---- backup.cpp ----
-struct Backup { std::string file, name; bool full = false, ih = false; /* has Infinite Heaven's settings */ uint64_t size = 0; int64_t at = 0; };
+struct Backup { std::string file, name; bool full = false, ih = false, own = false; /* has Infinite Heaven's settings, or Cipher's */ uint64_t size = 0; int64_t at = 0; };
 struct BackupState { std::vector<Backup> list; uint64_t mods_size = 0, on_size = 0; /* of all mods, and of those that are on */ bool ready = false; int busy = 0, percent = 0; /* 1 saving, 2 putting back, 3 waiting for Infinite Heaven */ std::string added; };
-BackupState backup_state(); bool backup_refresh(), backup_save(const std::string &name, bool full, bool only_on), backup_restore(const std::string &file, bool only_on_off, bool ih), backup_delete(const std::string &file); void backup_cancel(), backup_seen(); std::wstring backup_dir();
+BackupState backup_state(); bool backup_refresh(), backup_save(const std::string &name, bool full, bool only_on), backup_restore(const std::string &file, bool only_on_off, bool ih, bool own), backup_delete(const std::string &file); void backup_cancel(), backup_seen(); std::wstring backup_dir();
 bool backup_is(const std::wstring &path), backup_add(const std::wstring &path);
 std::shared_ptr<const Index> mods_index();
 uint64_t mods_hash(const std::string &rel);           // Assets/tpp/...
@@ -259,9 +262,9 @@ enum { LOOK_SKULL = 28, LOOK_XOF, LOOK_WOLF, LOOK_HOSP, LOOK_SKHAT, LOOK_BODY };
 // ---- gear.cpp: what the avatar wears from Metal Gear Online ----
 struct GearPiece { const char *id, *name, *colour, *second; int flags; };
 std::vector<GearPiece> gear_list(int slot); // 0 headgear, 1 eyes, 2 chest, 3 outfit
-void gear_tidy(), gear_flip(), gear_sortie_poll(); void line_start(uint8_t *base, void *(*hook)(uint8_t *, int, const void *)); bool gear_flipped(), look_neck(); bool gear_sortie(), gear_worn(), gear_her_uniform(), gear_woman(); void wear_rules(uint8_t *base, void *(*hook)(uint8_t *, int, const void *)); /* the pages for uniforms and headgear in the sortie preparation are open, for the avatar */ extern volatile bool g_stage; /* the editor is on Metal Gear Online's stage */ void gear_start(uint64_t (*hash)(const char *)); void gear_hook(uint8_t *base, void *(*hook)(uint8_t *, int, const void *)); bool gear_uses(uint64_t hash), gear_pack(uint64_t hash, const uint8_t *was, size_t size, std::vector<uint8_t> *to); void gear_exit(); bool gear_picture(uint64_t hash, std::vector<uint8_t> *to); std::vector<const char *> gear_colours(const GearPiece &g, int which, const char **now); std::vector<std::string> gear_all_colours(); uint64_t gear_colour_texture(const std::string &id, std::map<uint64_t, std::vector<uint8_t>> &got);
+void gear_tidy(), gear_flip(), gear_sortie_poll(); void line_start(uint8_t *base, void *(*hook)(uint8_t *, int, const void *)); bool gear_flipped(int ms), gear_sortie_any(), look_neck(); bool gear_sortie(), gear_worn(), gear_her_uniform(), gear_woman(); void wear_rules(uint8_t *base, void *(*hook)(uint8_t *, int, const void *)); /* the pages for uniforms and headgear in the sortie preparation are open, for the avatar */ extern volatile bool g_stage; /* the editor is on Metal Gear Online's stage */ void gear_start(uint64_t (*hash)(const char *)); void gear_hook(uint8_t *base, void *(*hook)(uint8_t *, int, const void *)); bool gear_uses(uint64_t hash), gear_pack(uint64_t hash, const uint8_t *was, size_t size, std::vector<uint8_t> *to); void gear_exit(); bool gear_picture(uint64_t hash, std::vector<uint8_t> *to); std::vector<const char *> gear_colours(const GearPiece &g, int which, const char **now); std::vector<std::string> gear_all_colours(); uint64_t gear_colour_texture(const std::string &id, std::map<uint64_t, std::vector<uint8_t>> &got);
 void surface_start(uint64_t (*hash)(const char *)); bool surface_file(uint64_t hash, std::vector<uint8_t> *to); int surface_number(int n); uint8_t *mgo_big(uint64_t hash, size_t *size); // surface.cpp: the metals
-void swatch_tiles(); /* reads them for the game's own menu */ bool swatch_tiles_done(); const std::vector<uint8_t> &swatch_pack(); void mgo_ui_read(); const char *gear_stand(bool on); int pad_kind(); /* overlay.cpp: 0 keys, 1 a pad with letters, 2 one with shapes */ int player_move(); int gear_edit_tab(); uint64_t swatch_any(); bool swatch_tile(const std::string &id, uint64_t *picture, uint32_t *colour); struct ID3D11Device; void swatch_start(uint64_t (*hash)(const char *)), *swatch(ID3D11Device *dev, const std::string &id); // swatch.cpp: a picture of a colour, for ImGui
+void swatch_tiles(); /* reads them for the game's own menu */ bool swatch_tiles_done(); bool picture_group(uint64_t name, std::map<uint64_t, std::vector<uint8_t>> &got, std::vector<uint8_t> &to); const std::vector<uint8_t> &swatch_pack(); void mgo_ui_read(); const char *gear_stand(bool on); const char *gear_rise_clip(); const char *gesture_rise(); float gesture_rise_from(); float gesture_rise_takes(); extern volatile DWORD g_pack_read; /* when the game read a pack last */ int gear_seen(); int pad_kind(); /* overlay.cpp: 0 keys, 1 a pad with letters, 2 one with shapes */ int player_move(); int gear_edit_tab(); uint64_t swatch_any(); bool swatch_tile(const std::string &id, uint64_t *picture, uint32_t *colour); struct ID3D11Device; void swatch_start(uint64_t (*hash)(const char *)), *swatch(ID3D11Device *dev, const std::string &id); // swatch.cpp: a picture of a colour, for ImGui
  const char *gear_state(bool *bad);
 const std::vector<uint8_t> *radio_lips(const std::string &event); void lips_line(const std::string &event), lips_frame(), lips_start(uint8_t *base, void *(*hook)(uint8_t *, int, const void *)); bool look_is_avatar(); // lips.cpp: the mouth, while a line plays
 void look_faces(); bool gear_can_woman(); int gear_voice(); void look_hook(uint8_t *base, void *(*hook)(uint8_t *, int, const void *)); bool look_can_face(); int gear_slider(int i); /* what the face has there, without what was moved */ void gear_own(const uint8_t *face); /* 77 bytes: the choices and sliders in the save */ bool gear_look(const uint8_t *was, uint8_t *to); void knock_start(uint8_t *base, void *(*hook)(uint8_t *, int, const void *)); bool look_own_arms(); void knock_moves(bool soldier); extern bool g_voice_ok; int gear_face(); void gear_poll(), gear_commit(), gear_proven(); long gear_gen(); bool gear_body(), gear_fits(int slot, const char *id = nullptr), look_body(); void gear_wait(), gear_seen(uint64_t hash); const std::vector<uint8_t> *gear_body_pack(uint64_t hash); uint64_t body_file(int what); /* extra.cpp: 0 to 2 its pack, 3 the setup file */ const char *body_pack(const std::vector<uint8_t> &model, const std::vector<uint8_t> &over, const std::vector<uint8_t> &sim, const std::vector<uint8_t> &pics, std::vector<uint8_t> *to, const std::pair<uint64_t, std::string> *lips = nullptr, const std::vector<uint8_t> *lip_data = nullptr, const std::vector<uint8_t> *head = nullptr); /* lips: a woman, the name of her file for them */ std::pair<uint64_t, std::string> fox_name(const std::vector<uint8_t> &setup, const char *end); int gear_classes(int slot, const std::string &id); const char *gear_why(int slot); bool gear_give_up(); bool look_wears(), look_wears_new(uint32_t i); // look.cpp: is the avatar there with what is picked now?
@@ -329,11 +332,12 @@ void world_radio(const std::string &event); bool mgo_pictures(const std::vector<
 void game_texts(const uint8_t *pack, size_t size); std::string game_text(uint32_t id); // the texts in the game's pack for its language, with those of mods
 std::string radio_event_of(int voice, int line, bool loud); void voice_tune(int pitch); /* for the radio lines */ std::string radio_label(uint32_t id); // a text of Metal Gear Online's menus, in the language of the game
 void head_files(uint64_t (*hash)(const char *)), head_start(uint8_t *base, HookBoth hook), head_mode(int mode); bool head_uses(uint64_t hash), head_there(); uint8_t *head_add(const uint8_t *pack, size_t *size); // head.cpp: the title and the buttons of the radio
-void menu_start(uint8_t *base), menu_radio(bool on), menu_quiet(); bool menu_ok(), menu_open(); // menu.cpp: the game's command menu. radio: its two sides have the radio lines
+void menu_start(uint8_t *base), menu_radio(bool on), menu_quiet(); void menu_texts(); bool menu_ok(), menu_open(); // menu.cpp: the game's command menu. radio: its two sides have the radio lines
 
 // ---- chat.cpp: the preset texts of Metal Gear Online ----
 enum { CHAT_UP = 1, CHAT_DOWN = 2, CHAT_LEFT = 4, CHAT_RIGHT = 8, CHAT_YES = 16, CHAT_NO = 32, CHAT_MODE = 64, CHAT_WHO = 128, CHAT_LOG = 256 };
-void chat_ready(uint8_t *base, HookBoth hook), chat_start(uint64_t (*hash)(const char *)), chat_message(std::vector<std::pair<std::string, std::vector<uint8_t>>> &files), chat_window(const void *like, int a, int b), chat_gone(), chat_sound(void *util, void *with), chat_added(int files), chat_ask(), chat_leave(), chat_press(int what);
+extern const float MARK_COLORS[3][3]; void marks_start(uint8_t *base, HookBoth hook), marks_before(), marks_after(int kind); // the look of the markers in the world
+bool chat_signs(); void chat_ready(uint8_t *base, HookBoth hook), chat_start(uint64_t (*hash)(const char *)), chat_message(std::vector<std::pair<std::string, std::vector<uint8_t>>> &files), chat_window(const void *like, int a, int b), chat_gone(), chat_sound(void *util, void *with), chat_added(int files), chat_ask(), chat_leave(), chat_press(int what);
 void chat_said(const std::string &line); /* a radio line, for the log */ bool chat_wants(const char *name), chat_there(), chat_found(), chat_open(); const std::vector<uint8_t> *chat_picture(uint64_t hash);
 
 // ---- overlay.cpp and input.cpp ----

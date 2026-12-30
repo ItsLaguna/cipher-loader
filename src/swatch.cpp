@@ -45,14 +45,15 @@ static bool find_one(const std::string &id, Pics &got, uint64_t *name) // the me
 }
 // The same pictures for the grid of colours in the avatar editor. They go into its pack of pictures, each as a group: its name, a list of its files, then these
 static std::vector<uint8_t> s_pack; static std::map<std::string, std::pair<uint64_t, uint32_t>> s_tiles; static volatile LONG s_tiling, s_tiled;
-static bool tile_add(uint64_t name, Pics &got)
+bool picture_group(uint64_t name, std::map<uint64_t, std::vector<uint8_t>> &got, std::vector<uint8_t> &to) // with all of its sizes
 {
     if (!got.count(name)) return false; std::vector<std::pair<uint64_t, const std::vector<uint8_t> *>> files = { { name, &got[name] } }; for (int p = 1; p <= 6; p++) { const auto f = got.find((name & 0x7ffffffffffffull) | g_tex_type[p] << 51); if (f != got.end()) files.push_back({ f->first, &f->second }); }
     size_t all = 0; for (auto &f : files) all += f.second->size(); if (all >= 400000) return false;
     std::vector<uint8_t> g(32 + files.size() * 16); const uint32_t c = (uint32_t)files.size(); memcpy(&g[0], "FTEX", 4); memcpy(&g[8], &name, 8); memcpy(&g[16], &c, 4); int i = 0;
     for (auto &f : files) { while (g.size() % 16) g.push_back(0); const uint32_t at[2] = { (uint32_t)g.size(), (uint32_t)f.second->size() }; memcpy(&g[32 + i * 16], &f.first, 8); memcpy(&g[40 + i * 16], at, 8); g.insert(g.end(), f.second->begin(), f.second->end()); i++; }
-    while (g.size() % 16) g.push_back(0); const uint32_t z = (uint32_t)g.size(); memcpy(&g[4], &z, 4); s_pack.insert(s_pack.end(), g.begin(), g.end()); return true;
+    while (g.size() % 16) g.push_back(0); const uint32_t z = (uint32_t)g.size(); memcpy(&g[4], &z, 4); to.insert(to.end(), g.begin(), g.end()); return true;
 }
+static bool tile_add(uint64_t name, Pics &got) { return picture_group(name, got, s_pack); }
 static DWORD WINAPI tile_thread(void *)
 {
     const DWORD t0 = GetTickCount(); int with = 0, colours = 0; for (auto &id : gear_all_colours()) {
@@ -66,6 +67,9 @@ static DWORD WINAPI tile_thread(void *)
         std::string id = g.id; if (id == "none" || id.size() != 7) continue; if (k == 1) id = "eye_" + id.substr(5); if (w) id[4] = 'f'; const uint64_t name = s_hash(("/Assets/mgo/ui/texture/EquipIcon/gear/" + id + "_alp.ftex").c_str()); if (!w) pieces++;
         Pics got; find_name(name, got); if (s_pack.size() < 8000000 && tile_add(name, got)) { s_tiles[w ? std::string("f:") + g.id : g.id] = { name, 0xffffffffu }; if (!w) found++; }
     }
+    // and of the gestures. Metal Gear Online counts them as its AppealActions.lua does
+    static const char *const MOVES[41] = { "Salute", "VenomSnake", "VenomSnakeMirror", "OcelotMirror", "Ocelot", "QuietThumbsUpGood", "QuietThumbsUpGoodMirror", "MaruSign", "BatsuSign", "DVolunteer", "DVolunteerMirror", "DBow", "DBowMirror", "Push", "Disappointed", "StandAttention", "GratitudeBow", "Karate", "KungFu", "KungFuMirror", "BodyBuilderFrontChest", "BodyBuilderSideChest", "BodyBuilderSideChestMirror", "RollDanceUp", "RollDanceSide", "RollDanceSideMirror", "RollDanceDown", "UDanceUp", "UDanceSide", "UDanceSideMirror", "LDanceUp", "LDanceUpMirror", "LDanceSide", "LDanceSideMirror", "GutsPose", "GutsPoseMirror", "SuperSUp", "SuperSSide", "SuperSSideMirror", "PointingMirror", "Pointing" };
+    int moves = 0; for (int i = 0; i < 41; i++) { const uint64_t name = s_hash(("/Assets/mgo/ui/texture/EquipIcon/appeal/ui_appeal_" + std::to_string(i + 1) + "_alp.ftex").c_str()); Pics got; find_name(name, got); if (s_pack.size() < 8000000 && tile_add(name, got)) s_tiles[std::string("a:") + MOVES[i]] = { name, 0xffffffffu }, moves++; } put("%seditor: %d of 41 gestures with their picture", moves == 41 ? "" : "! ", moves);
     mgo_ui_read();
     put("editor: %u colours for the grid, %d with their picture (%u bytes), %lu ms", (unsigned)colours, with, (unsigned)s_pack.size(), GetTickCount() - t0); put("editor: %d of %d pieces with their picture", found, pieces); InterlockedExchange(&s_tiled, 1); return 0;
 }

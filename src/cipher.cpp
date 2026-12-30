@@ -147,10 +147,12 @@ static void add_points(Request *q, uint64_t h) // see points.cpp
     if (!extra.empty()) { Blob e = { extra.data(), extra.size() }; if ((b = fpk_merge({ orig, n }, &e, 1, 0, &size, &rep, &add)) && rep == 1 && !add) if (Stream *s = new_stream(b, size)) { s_release(q->stream); q->stream = s; b = nullptr; } }
     free(b); free(orig);
 }
+volatile DWORD g_pack_read;
 static int32_t *h_open(Request *q, int32_t *res, void *path, void *params, uint32_t flags)
 {
     InterlockedIncrement(&g_opens); uint64_t h = 0; void *old = TlsGetValue(s_tls);
     TlsSetValue(s_tls, &h); int32_t *r = o_open(q, res, path, params, flags); TlsSetValue(s_tls, old);
+    if (h && mods_is_pack(h)) g_pack_read = GetTickCount();
     if (h && mods_is_pack(h)) { auto x = mods_index(); int f = x->find(h); bool ok = f >= 0 && merge(q, r, h, *x, f); loaded_set(h, f < 0 ? "" : ok ? x->source(h) : "!" + x->source(h)); }
     if (size_t n = 0; h && *r < 0) if (const uint8_t *g = gesture_pack(h, &n)) if (uint8_t *b = (uint8_t *)malloc(n)) { memcpy(b, g, n); if (Stream *s = new_stream(b, n)) { q->type = 2; q->stream = s; *r = 0; put("gestures: the game loads their pack (%u bytes)", (unsigned)n); } }
     if (size_t n = 0; h && *r < 0) if (const uint8_t *g = voice_pack(h, &n)) if (uint8_t *b = (uint8_t *)malloc(n)) { memcpy(b, g, n); if (Stream *s = new_stream(b, n)) { q->type = 2; q->stream = s; *r = 0; } }
@@ -187,18 +189,18 @@ static void start()
 {
     wchar_t was[16] = {}; if (GetEnvironmentVariableW(RESTART, was, 16)) { SetEnvironmentVariableW(RESTART, 0); if (HANDLE o = OpenProcess(SYNCHRONIZE, FALSE, wcstoul(was, 0, 10))) { WaitForSingleObject(o, 20000); CloseHandle(o); } } // started by game_restart: the old one has to be gone first
     wchar_t p[1024]; DWORD n = GetModuleFileNameW(0, p, 1000); std::wstring exe(p, n); size_t cut = exe.find_last_of(L"\\/") + 1;
-    if (_wcsicmp(exe.c_str() + cut, L"mgsvtpp.exe")) return; // stay out of MGO and everything else
+    if (_wcsicmp(exe.c_str() + cut, L"mgsvtpp.exe")) { if (!_wcsicmp(exe.c_str() + cut, L"mgsvmgo.exe")) away_back(exe.substr(0, cut)); return; } // stay out of MGO and everything else
     g_home = exe.substr(0, cut) + L"cipher"; CreateDirectoryW(g_home.c_str(), 0); log_open(g_home + L"\\cipher.log"); settings_load();
     uint8_t *base = (uint8_t *)GetModuleHandleW(0);
     put("# Cipher " CIPHER_VERSION ", exe stamp %08lx", ((IMAGE_NT_HEADERS64 *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew))->FileHeader.TimeDateStamp);
-    freeze_start(hook); Found fd; s_tls = TlsAlloc();
+    away_start(base, exe.substr(0, cut)); freeze_start(hook); Found fd; s_tls = TlsAlloc();
     if (!scan_game(base, &fd) || s_tls == TLS_OUT_OF_INDEXES || !(g_tramp = (uint8_t *)VirtualAlloc(0, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE))) {
         put("# FAILED: this exe does not match (%d %d %d %d), nothing was changed", fd.nfind, fd.nhash, fd.nrelease, fd.nopen); return;
     }
     s_find = (FindFn)fd.find; s_game_hash = (HashFn)fd.hash; s_release = (ReleaseFn)fd.release;
     o_first = (FirstFn)copy_start(fd.first, 14); o_open = (OpenFn)copy_start(fd.open, 18);
     int a = hook(fd.first, (void *)h_first), b = a && hook(fd.open, (void *)h_open); put(a && b ? "# ready" : "# FAILED: could not hook (%d %d)", a, b);
-    crash_start(base); live_start(base); player_start(base); world_start(base); menu_start(base); scope_start(base, hook_both); head_start(base, hook_both); effect_start(base, hook_both); pose_start(base, hook_both); blend_start(base, hook_both); arms_start(base, hook_both); wear_rules(base, hook_both); line_start(base, hook_both); gear_hook(base, hook_both); look_hook(base, hook_both); if (g_look_ok) knock_start(base, hook_both); lips_start(base, hook_both); overlay_start(base);
+    crash_start(base); live_start(base); player_start(base); world_start(base); menu_start(base); scope_start(base, hook_both); marks_start(base, hook_both); head_start(base, hook_both); effect_start(base, hook_both); pose_start(base, hook_both); blend_start(base, hook_both); arms_start(base, hook_both); wear_rules(base, hook_both); line_start(base, hook_both); gear_hook(base, hook_both); look_hook(base, hook_both); if (g_look_ok) knock_start(base, hook_both); lips_start(base, hook_both); overlay_start(base);
 }
 
 // ---- passing the real msacm32 functions through ----

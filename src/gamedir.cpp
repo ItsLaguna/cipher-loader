@@ -240,7 +240,7 @@ static void write_zeta()
                 "      show(self)\n"
                 "      if InfMenu and InfMenu.menuOn then InfMenu.DisplayCurrentMenu() end\n"
                 "    end},\n"
-                "    {var=\"MoveUp\",name=\"Move up\",desc=\"Moves this mod up in Cipher's list. Mods higher in the list win when two of them change the same file.\",command=function() tell(\"up\") end},\n"
+                "    {var=\"MoveUp\",name=\"Move up\",desc=\"Moves this mod up in Cipher's list.\",command=function() tell(\"up\") end},\n"
                 "    {var=\"MoveDown\",name=\"Move down\",desc=\"Moves this mod down in Cipher's list.\",command=function() tell(\"down\") end},\n"
                 "  }\n"
                 "end\nreturn this\n";

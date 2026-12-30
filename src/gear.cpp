@@ -608,7 +608,8 @@ static bool add_texts(Bytes &b)
 // Metal Gear Online's own screens for its gear, read from the player's copy: the layouts and their models go into the editor's pack, their pictures into the
 // one that has the colours, and the game's list of layouts to load gets four more. The editor's window then has two more layouts, see h_window
 static std::map<std::string, Bytes> s_ui_files; static Bytes s_ui_pics; static volatile bool s_ui_there, s_ui_loaded[2];
-static const char *const UI_AT = "/Assets/mgo/ui/LayoutAsset/id_customize_new/", *const UI_NEW[6] = { "id_customize_pt2_layout.uilb", "id_customize_common_layout.uilb", "id_customize_pt3_layout.uilb", "id_customize_sel_record.uilb", "id_customize_pallet_record.uilb", "id_customize_pt1_layout.uilb" };
+static const char *const UI_AT = "/Assets/mgo/ui/LayoutAsset/id_customize_new/", *UI_NEW[9] = { "id_customize_pt2_layout.uilb", "id_customize_common_layout.uilb", "id_customize_pt3_layout.uilb", "id_customize_sel_record.uilb", "id_customize_pallet_record.uilb", "id_customize_pt1_layout.uilb" };
+static const char *const UI_MORE = "id_customize_color_layout.uilb"; static volatile bool s_corners, s_menus; static int s_ui_n = 6; // see mgo_corners and mgo_main_read. A layout of Metal Gear Online's own that isn't used here gives its name
 static std::map<std::string, uint64_t> s_ui_names; // how these files call each other: the number of a text goes with it in Metal Gear Online's own list
 static size_t fox_texts(const Bytes &b, std::map<uint64_t, std::string> &m) // the texts at the end of such a file. Where they start, or 0
 {
@@ -655,6 +656,33 @@ static bool stage_away(Files &f, int kind) // the game's white room and its ligh
     static const float DOWN[3] = { 0, -300, 0 }; int n = 0; for (auto &i : f) if (!kind && i.first.find("/avr_stage") != std::string::npos && ends(i.first, ".grxla")) n += lights_move(i.second, DOWN); else if (kind && ends(i.first, "/avr_stage.fox2")) n += fox_move(i.second, { { "avr_stage_0000", { 0, -300, 0 } }, { "BoxShape0000", { 0, -5000, 0 } } });
     return n == (kind ? 2 : 3);
 }
+// Metal Gear Online has five gestures on its page, and the wheel here has nine. So the page is there a second time, without its list, and with the four around the
+// middle moved to the corners: up to the upper left, right to the upper right, down to the lower right and left to the lower left
+static bool mgo_corners(std::map<std::string, Bytes> &f)
+{
+    const std::string scenes = "/Assets/mgo/ui/ModelAsset/id_customize_new/Scenes/", model = scenes + "UI_ID_Customize_PT2_layout.uif", mine = scenes + "cipher_customize_corners.uif", list = std::string(UI_AT) + UI_NEW[0], more = std::string(UI_AT) + UI_MORE;
+    if (!f.count(model) || !f.count(list) || !s_ui_names.count(more) || !f.count(scenes + "UI_ID_C_PT2_apl_def.uia") || !f.count(scenes + "UI_ID_C_PT2_ItmPool_1.uia")) return false; Bytes u = f[model], l = f[list], dim = f[scenes + "UI_ID_C_PT2_apl_def.uia"];
+    size_t names = 0; for (size_t o = 0; o + 4 <= u.size() && !names; o += 4) if (u32(&u[o]) == (uint32_t)M_ID_Customize_PT2_layout) names = o; if (!names) return false; int moved = 0;
+    static const struct { uint32_t part; float x, y; } BY[5] = { { 0x68b1d0a8, 2000, 0 }, { 0x8249354c, -15.5f, 0 }, { 0x673ef0f0, 15.5f, 0 }, { 0x7d9cf610, 0, -10 }, { 0xaf429c69, 0, 10 } }; // the middle one isn't seen
+    for (size_t o = 0x38; o + 8 <= u.size(); o += 8) { const uint32_t k = u16(&u[o]), at = u32(&u[o + 4]); if (k == 0xffff || at + 0x48 > u.size() || names + 4 * k + 4 > u.size()) break; const uint32_t part = u32(&u[names + 4 * k]); float *p = (float *)&u[at]; for (auto &b : BY) if (b.part == part) p[10] += b.x, p[11] += b.y, moved++; if (part == 0x2098bbbb) p[17] = 0, moved++; } // and the list
+    const uint64_t was = s_hash(model.c_str()), now = s_hash(mine.c_str()); int links = 0; for (size_t o = 0; o + 8 <= l.size(); o += 4) if (u64(&l[o]) == was) memcpy(&l[o], &now, 8), links++;
+    int dims = 0; for (size_t o = 0; o + 12 <= dim.size(); o += 4) if (u32(&dim[o]) == 0x20000000 && u32(&dim[o + 4]) == 0x20002000 && u32(&dim[o + 8]) == 0x2000) { const uint32_t v = 0x1c00; memcpy(&dim[o + 8], &v, 4); dims++; } // all of them as those that aren't chosen
+    if (moved != 6 || links != 1 || dims != 5) { put("! editor: the page for gestures can't have its corners (%d %d %d)", moved, links, dims); return false; } f[mine] = u; f[more] = l; f[scenes + "UI_ID_C_PT2_ItmPool_1.uia"] = dim; return true;
+}
+// The page with all that can be customized is Metal Gear Online's first one. It is on the same layout as its characters, classes and loadouts, and has four rows.
+// So that layout is there twice more, with nothing but its rows: once with four and the description, and once with two below them. The rows can show six pictures here:
+// those for a loadout, gear, the avatar and an action, and, in the place of the two locks, the dish and the helmet that are next to those in the same texture
+static const struct { const char *file, *model; uint64_t name, number; } UI_MAIN[2] = { { "cipher_customize_menu.uilb", "cipher_customize_menu.uif", 0x59a675b7e901, 0xefffde744cbc }, { "cipher_customize_menu_more.uilb", "cipher_customize_menu_more.uif", 0x59a675b7e902, 0x4c31fa5e3de5 } };
+static bool mgo_main_read(std::map<std::string, Bytes> &f)
+{
+    const std::string scenes = "/Assets/mgo/ui/ModelAsset/id_customize_new/Scenes/", model = scenes + "UI_ID_Customize_PT1_layout.uif", list = std::string(UI_AT) + UI_NEW[5], row = scenes + "UI_ID_C_LOMenu_"; for (auto &x : { model, list, row + "AscLock.uia", row + "AscUnlock.uia", row + "AscLock_s.uia", row + "AscUnlock_s.uia" }) if (!f.count(x)) return false;
+    static const uint32_t NO[7] = { 0x77fa1fa1, 0xf857d2dc, 0xc24ee1ad, 0xdd9343f0, 0x1a29f1b1, 0x832af5b3, 0xfe62a9f5 }; Bytes u[2], l[2]; int done = 0; for (int k = 0; k < 2; k++) {
+        u[k] = f[model]; l[k] = f[list]; Bytes &b = u[k]; size_t names = 0; for (size_t o = 0; o + 4 <= b.size() && !names; o += 4) if (u32(&b[o]) == (uint32_t)M_ID_Customize_PT1_layout) names = o; if (!names) return false;
+        for (size_t o = 0x38; o + 8 <= b.size(); o += 8) { const uint32_t n = u16(&b[o]), at = u32(&b[o + 4]); if (n == 0xffff || at + 0x48 > b.size() || names + 4 * n + 4 > b.size()) break; const uint32_t part = u32(&b[names + 4 * n]); float *p = (float *)&b[at]; for (uint32_t x : NO) if (part == x) p[2] = p[3] = p[4] = .0001f, done++; if (k && part == 0xbfed94a7) p[2] = p[3] = p[4] = .0001f, done++; if (k && part == 0x304be4bb) p[11] -= 20, done++; }
+        const uint64_t was = s_hash(model.c_str()), now = s_hash((scenes + UI_MAIN[k].model).c_str()); for (size_t o = 0; o + 8 <= l[k].size(); o += 4) if (u64(&l[k][o]) == was) memcpy(&l[k][o], &now, 8), done++; }
+    Bytes dish = f[row + "AscLock_s.uia"], helmet = f[row + "AscUnlock_s.uia"]; auto place = [&](Bytes &b, uint32_t was, uint32_t now) { if (b.size() < 0x11c || u32(&b[0x118]) != was) return; memcpy(&b[0x118], &now, 4); done++; }; place(dish, 0x1800, 0); place(helmet, 0x1c00, 0x1e00);
+    if (done != 20) { put("! editor: the first page can't be Metal Gear Online's (%d)", done); return false; } f[row + "AscLock.uia"] = f[row + "AscUnlock.uia"]; f[row + "AscLock_s.uia"] = dish; f[row + "AscUnlock_s.uia"] = helmet; for (int k = 0; k < 2; k++) { f[scenes + UI_MAIN[k].model] = u[k]; f[std::string(UI_AT) + UI_MAIN[k].file] = l[k]; s_ui_names[std::string(UI_AT) + UI_MAIN[k].file] = UI_MAIN[k].number; } return true;
+}
 void mgo_ui_read() // on the thread that reads the pictures
 {
     if (s_ui_there) return; const DWORD t0 = GetTickCount(); std::map<std::string, Bytes> f; Bytes pics; int n = 0; for (auto name : { "MgoCustomizeUI_Common", "MgoCustomizeUI_Loadout", "MgoCustomizeUI_Info", "MgoCustomizeUI_Character" }) {
@@ -662,20 +690,24 @@ void mgo_ui_read() // on the thread that reads the pictures
         for (auto &i : d) if (ends(i.first, ".fox2")) { std::map<uint64_t, std::string> m; if (fox_texts(i.second, m)) for (auto &t : m) if (!t.second.compare(0, strlen(UI_AT), UI_AT)) s_ui_names[t.second] = t.first; }
         size_t z = 0; uint8_t *p = mgo_read(s_hash((at + ".pftxs").c_str()), &z); if (!p) p = mgo_big(s_hash((at + ".pftxs").c_str()), &z); if (p) { Bytes b(p, p + z); free(p); if (is_pics(b)) for (size_t g = 32; g + 20 <= b.size();) { const uint32_t c = u32(&b[g + 4]); if (memcmp(&b[g], "FTEX", 4) || c < 32 || g + c > b.size()) break; pics.insert(pics.end(), b.begin() + g, b.begin() + g + c); n++; g += c; } }
     }
+    { // The pictures of the first page's rows: their largest size isn't in the pack, and this game doesn't know where to find it
+        const uint64_t name = 0x156a2e233d4d25a4; std::map<uint64_t, Bytes> got; mgo_pictures({ name }, got, s_hash("/Assets/mgo/pack/ui/MgoCustomizeUI_Character.pftxs")); Bytes whole; if (got.size() > 2 && picture_group(name, got, whole)) {
+            Bytes rest; for (size_t g = 0; g + 20 <= pics.size(); g += u32(&pics[g + 4])) if (u64(&pics[g + 8]) != name) rest.insert(rest.end(), pics.begin() + g, pics.begin() + g + u32(&pics[g + 4])); rest.insert(rest.end(), whole.begin(), whole.end()); pics.swap(rest); } put("%seditor: the pictures of the first page are in %d parts, %u bytes", whole.empty() ? "! " : "", (int)got.size(), (unsigned)whole.size()); }
     for (auto &i : f) if (ends(i.first, "/UI_ID_Customize_Common_layout.uif")) { // the bar with the points to buy gear with isn't seen
         Bytes &u = i.second; size_t names = 0; for (size_t o = 0; o + 4 <= u.size() && !names; o += 4) if (u32(&u[o]) == (uint32_t)M_ID_Customize_Common_layout) names = o; int off = 0; if (names) for (size_t o = 0x38; o + 8 <= u.size(); o += 8) { const uint32_t k = u16(&u[o]), at = u32(&u[o + 4]); if (k == 0xffff || at + 0x48 > u.size() || names + 4 * k + 4 > u.size()) break; for (uint32_t p : MGO_POINTS) if (u32(&u[names + 4 * k]) == p) memset(&u[at + 0x44], 0, 4), off++; }
         if (off != 4) put("! editor: %d of 4 parts of the bar with points were found", off); }
     // Each part has its size at +8, its place at +0x28 and its color at +0x38. The page for him or her is the one for characters, classes and loadouts too: those parts get no size, so they can't flash up
     auto parts = [](Bytes &u, uint32_t root, auto each) { size_t names = 0; for (size_t o = 0; o + 4 <= u.size() && !names; o += 4) if (u32(&u[o]) == root) names = o; if (names) for (size_t o = 0x38; o + 8 <= u.size(); o += 8) { const uint32_t k = u16(&u[o]), at = u32(&u[o + 4]); if (k == 0xffff || at + 0x48 > u.size() || names + 4 * k + 4 > u.size()) break; each(u32(&u[names + 4 * k]), (float *)&u[at]); } };
+    const bool menus = mgo_main_read(f);
     for (auto &i : f) if (ends(i.first, "/UI_ID_Customize_PT1_layout.uif")) {
         int n = 0; parts(i.second, (uint32_t)M_ID_Customize_PT1_layout, [&](uint32_t name, float *p) { for (uint32_t x : MGO_SEX_NO) if (name == x) p[2] = p[3] = p[4] = .0001f, n++; for (uint32_t x : MGO_SEX_AT) if (name == x) p[10] += 2.5f, p[11] -= 5.5f, n++; }); // him and her: nearer to the middle
         if (n != 10) put("! editor: %d of 10 parts of the page for him or her were found", n); }
-    bool all = n > 0; for (auto x : UI_NEW) all = all && f.count(std::string(UI_AT) + x) && s_ui_names.count(std::string(UI_AT) + x); size_t size = 0; for (auto &i : f) size += i.second.size();
-    put("%seditor: Metal Gear Online's screens, %d files (%u bytes), %d pictures (%u bytes), %lu ms", all ? "" : "! ", (int)f.size(), (unsigned)size, n, (unsigned)pics.size(), GetTickCount() - t0); if (!all) return; s_ui_files.swap(f); s_ui_pics.swap(pics); mgo_stage_read(s_ui_pics); MemoryBarrier(); s_ui_there = true;
+    const bool corners = mgo_corners(f); s_ui_n = 6; if (corners) UI_NEW[s_ui_n++] = UI_MORE; if (menus) for (auto &x : UI_MAIN) UI_NEW[s_ui_n++] = x.file; bool all = n > 0; for (int i = 0; i < s_ui_n; i++) all = all && f.count(std::string(UI_AT) + UI_NEW[i]) && s_ui_names.count(std::string(UI_AT) + UI_NEW[i]); size_t size = 0; for (auto &i : f) size += i.second.size();
+    put("%seditor: Metal Gear Online's screens, %d files (%u bytes), %d pictures (%u bytes), %lu ms", all ? "" : "! ", (int)f.size(), (unsigned)size, n, (unsigned)pics.size(), GetTickCount() - t0); if (!all) return; s_corners = corners; s_menus = menus; s_ui_files.swap(f); s_ui_pics.swap(pics); mgo_stage_read(s_ui_pics); MemoryBarrier(); s_ui_there = true;
 }
 static bool ui_list(Bytes &b) // more entries for "rawFiles" of the game's UiGraphEntry
 {
-    std::map<uint64_t, std::string> m; const size_t texts = fox_texts(b, m); if (!texts) return false; size_t at = u32(&b[16]); const uint32_t n = u32(&b[8]); Bytes add; for (auto x : UI_NEW) { const uint64_t h = s_ui_names[std::string(UI_AT) + x]; add.insert(add.end(), (const uint8_t *)&h, (const uint8_t *)&h + 8); }
+    std::map<uint64_t, std::string> m; const size_t texts = fox_texts(b, m); if (!texts) return false; size_t at = u32(&b[16]); const uint32_t n = u32(&b[8]); Bytes add; for (int i = 0; i < s_ui_n; i++) { const char *x = UI_NEW[i]; const uint64_t h = s_ui_names[std::string(UI_AT) + x]; add.insert(add.end(), (const uint8_t *)&h, (const uint8_t *)&h + 8); }
     for (uint32_t e = 0; e < n && at + 64 <= texts; e++) {
         const uint32_t head = u16(&b[at]), size = u32(&b[at + 0x30]), props = u16(&b[at + 0x24]); if (head != 64 || size < 64 || at + size > texts) return false;
         size_t p = at + 64; if (m[u64(&b[at + 0x1c]) & 0xffffffffffffull] == "UiGraphEntry") for (uint32_t k = 0; k < props && p + 32 <= at + size; k++) {
@@ -683,7 +715,7 @@ static bool ui_list(Bytes &b) // more entries for "rawFiles" of the game's UiGra
             if (m[u64(&b[p])] == "rawFiles" && b[p + 8] == 20 && b[p + 9] == 1 && from == 32 && 32 + c * 8 <= z) {
                 Bytes l(b.begin() + p + 32, b.begin() + p + 32 + c * 8); l.insert(l.end(), add.begin(), add.end()); const uint16_t count = (uint16_t)(l.size() / 8); while (l.size() % 16) l.push_back(0); const uint16_t now = (uint16_t)(32 + l.size()); const uint32_t more = now - z;
                 Bytes o(b.begin(), b.begin() + p + 32); o.insert(o.end(), l.begin(), l.end()); o.insert(o.end(), b.begin() + p + z, b.begin() + texts); memcpy(&o[p + 10], &count, 2); memcpy(&o[p + 14], &now, 2); for (uint32_t w : { 0x2cu, 0x30u }) { const uint32_t v = u32(&o[at + w]) + more; memcpy(&o[at + w], &v, 4); }
-                const uint32_t t = (uint32_t)o.size(); memcpy(&o[12], &t, 4); for (auto x : UI_NEW) { const std::string name = std::string(UI_AT) + x; const uint64_t h = s_ui_names[name]; const uint32_t len = (uint32_t)name.size(); if (m.count(h)) continue; o.insert(o.end(), (const uint8_t *)&h, (const uint8_t *)&h + 8); o.insert(o.end(), (const uint8_t *)&len, (const uint8_t *)&len + 4); o.insert(o.end(), name.begin(), name.end()); }
+                const uint32_t t = (uint32_t)o.size(); memcpy(&o[12], &t, 4); for (int i = 0; i < s_ui_n; i++) { const char *x = UI_NEW[i]; const std::string name = std::string(UI_AT) + x; const uint64_t h = s_ui_names[name]; const uint32_t len = (uint32_t)name.size(); if (m.count(h)) continue; o.insert(o.end(), (const uint8_t *)&h, (const uint8_t *)&h + 8); o.insert(o.end(), (const uint8_t *)&len, (const uint8_t *)&len + 4); o.insert(o.end(), name.begin(), name.end()); }
                 o.insert(o.end(), b.begin() + texts, b.end()); b.swap(o); return true; }
             p += z; }
         at += size; }
@@ -881,7 +913,7 @@ void gear_edit_his(bool on)
 typedef void (*EditFn)(uint8_t *); static EditFn o_open, o_done; static uint8_t *s_ed_exe; static HerOwn s_made; static volatile LONG s_made_new; static std::mutex s_made_mtx;
 // The page that it starts with (h_menu) can change to the other body, which loads the editor again. What was made until then is a draft: it is there when
 // that body comes back, and it only counts once the avatar is used.
-static volatile LONG s_flip; static volatile bool s_sortie; bool gear_sortie() { return s_sortie; } static volatile DWORD s_flipped; bool gear_flipped() { return s_flipped && GetTickCount() - s_flipped < 15000; } bool gear_worn() { return g_set.customize && !g_set.no_gear; } void gear_flip() { if (s_sortie) InterlockedExchange(&s_flip, 1); }
+static volatile LONG s_flip; static volatile bool s_sortie; bool gear_sortie() { return s_sortie; } static volatile DWORD s_flipped; bool gear_flipped(int ms) { return s_flipped && (int)(GetTickCount() - s_flipped) < ms; } static volatile bool s_sortie_any; bool gear_sortie_any() { return s_sortie_any; } bool gear_worn() { return g_set.customize && !g_set.no_gear; } void gear_flip() { if (s_sortie) InterlockedExchange(&s_flip, 1); }
 struct Draft { bool there; uint8_t b[77]; }; static Draft s_draft[2], s_opened; static uint8_t *s_edits; static volatile LONG s_other, s_swap; static int s_body_was = -1; static bool s_kept; static HerOwn s_made_too; static volatile LONG s_made_too_new, s_voice_new = -9, s_pitch_new = -9;
 static void values(const uint8_t *e, uint8_t *b) { for (int i = 0; i < 17; i++) b[i] = e[0x448 + i * 4]; memcpy(b + 17, e + 0x48c, 60); }
 static void from_values(HerOwn &o, const uint8_t *b, bool her) { memcpy(o.b, b, 17); for (int i = 0; i < 60; i++) o.b[17 + i] = b[17 + (her ? HER_ORDER[i] : i)]; o.there = true; }
@@ -892,7 +924,7 @@ static void say_line(bool her) { static int line; radio_read(); if (!radio_ready
 // The pages for everything but the face. What can be picked is made on the thread that picks (gear_poll), and the menu, which is on the game's, only
 // sees a copy and asks. All of it shows on the avatar at once. If the editor is left without using the avatar, everything is as it was before.
 enum { W_PIECE, W_COLOUR, W_SECOND, W_NONE, W_BODY, W_VOICE, W_WEAR, W_SAVE, W_GESTURE, W_ITEM, W_NAME, W_FREE, W_SETTLE }; struct Ask { int slot, what, i; };
-static std::mutex s_wear_mtx; struct Wear { std::vector<std::string> id[GEAR_SLOTS], name[GEAR_SLOTS], colour[GEAR_SLOTS][2], move, move_name; std::vector<int> many[GEAR_SLOTS]; int at[GEAR_SLOTS] = {}, shade[GEAR_SLOTS][2] = {}, own[GEAR_SLOTS][2] = { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } }, wheel[8] = {}; std::string label[4]; bool used[4] = {}, wheel_on = false, all = false; };
+static std::mutex s_wear_mtx; struct Wear { std::vector<std::string> id[GEAR_SLOTS], name[GEAR_SLOTS], colour[GEAR_SLOTS][2], move, move_name; std::vector<int> many[GEAR_SLOTS]; int at[GEAR_SLOTS] = {}, shade[GEAR_SLOTS][2] = {}, own[GEAR_SLOTS][2] = { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } }, wheel[8] = {}, middle = 0; std::string label[4]; bool used[4] = {}, wheel_on = false, all = false; };
 static Wear s_wear; static int s_slot = 3; static std::vector<Ask> s_wants; static volatile LONG s_worn, s_drawn, s_snap, s_back; /* how often something came on: the lines of the page follow */ static Settings s_was; static volatile bool s_was_own;
 struct Item { std::string id, name; int many = 0; /* a bit for the first and the second colour, if there is a choice */ }; static std::vector<Item> s_items; static int s_item_on, s_item_shown, s_item_row; static DWORD s_item_since; static volatile LONG s_polls; // the pieces for one place, as the page shows them: what is equipped, and what is tried on
 static const char *keep_text(const std::string &t) { static std::mutex m; static std::set<std::string> all; std::lock_guard<std::mutex> lk(m); return all.insert(t).first->c_str(); } // the game shows a text from where it was given, so it has to stay there
@@ -938,16 +970,16 @@ static void wear_poll()
         case W_NAME: { std::lock_guard<std::mutex> lk(s_name_mtx); if (a.i == 4) { own_name_set(s_named); break; } g_set.preset[a.slot & 1][a.i & 3].label = s_named; put("editor: preset %d for %s is called %s", (a.i & 3) + 1, a.slot & 1 ? "her" : "him", s_named.empty() ? "nothing" : s_named.c_str()); break; }
         case W_SAVE: preset_take(a.i & 3); put("editor: saved as preset %d for %s", (a.i & 3) + 1, g_set.woman ? "her" : "him"); break;
         case W_ITEM: { std::lock_guard<std::mutex> lk(s_wear_mtx); if (a.slot >= 0 && a.slot < GEAR_SLOTS && a.i >= 0 && a.i < (int)s_items.size()) g_set.gear[a.slot] = s_items[a.i].id, g_set.no_gear = false; break; }
-        case W_GESTURE: if (a.slot == 8) g_set.gestures = a.i != 0; else { std::lock_guard<std::mutex> lk(s_wear_mtx); if (a.i >= 0 && a.i < (int)s_wear.move.size()) g_set.wheel[a.slot & 7] = s_wear.move[a.i]; } break;
+        case W_GESTURE: if (a.slot == 8) g_set.gestures = a.i != 0; else { std::lock_guard<std::mutex> lk(s_wear_mtx); if (a.i >= 0 && a.i < (int)s_wear.move.size()) (a.slot == 9 ? g_set.neutral : g_set.wheel[a.slot & 7]) = s_wear.move[a.i]; } break;
         default: { std::string id; { std::lock_guard<std::mutex> lk(s_wear_mtx); if (a.slot < 0 || a.slot >= GEAR_SLOTS || a.i < 0) continue; const auto &v = a.what ? s_wear.colour[a.slot][a.what - 1] : s_wear.id[a.slot]; if (a.i >= (int)v.size()) continue; id = v[a.i]; }
             if (!a.what) g_set.no_gear = false, g_set.gear[a.slot] = id, gear_tidy(); else for (auto &g : gear_list(a.slot)) if (g_set.gear[a.slot] == g.id) { const char *own = a.what == W_SECOND ? g.second : g.colour; if (own && id == own) g_set.gear_colour[a.what - 1].erase(g.id); else g_set.gear_colour[a.what - 1][g.id] = id; } } } }
     if (save) { if (g_set.woman && g_set.gear[3].empty()) g_set.gear[3] = "inb_m03"; settings_save(); } Wear w; for (int k = 0; k < GEAR_SLOTS; k++) {
         if (!(k == 3 && g_set.woman)) { w.id[k].push_back(""); w.name[k].push_back("None"); w.many[k].push_back(0); }
         for (auto &g : gear_list(k)) { const bool on = g_set.gear[k] == g.id; if (!on && k != 3 && !gear_fits(k, g.id)) continue; if (on) { w.at[k] = (int)w.id[k].size(); for (int c = 0; c < 2; c++) { const char *now = nullptr; for (auto x : gear_colours(g, c, &now)) { if (now && !strcmp(x, now)) w.shade[k][c] = (int)w.colour[k][c].size(); if (const char *own = c ? g.second : g.colour; own && !strcmp(x, own)) w.own[k][c] = (int)w.colour[k][c].size(); w.colour[k][c].push_back(x); } } } w.id[k].push_back(g.id); w.name[k].push_back(g.name); { static std::map<std::string, int> had; const std::string key = std::string(g.id) + (g_set.woman ? "f" : "m") + (g_set.free_gear ? "1" : "0"); auto f = had.find(key); if (f == had.end()) f = had.emplace(key, (options(g, 0).size() > 1 ? 1 : 0) | (options(g, 1).size() > 1 ? 2 : 0)).first; w.many[k].push_back(f->second); } }
     }
-    w.move.push_back("-"); w.move_name.push_back("None"); for (int i = 0; i < gesture_count(); i++) if (gesture_there(i)) { w.move.push_back(gesture_id(i)); w.move_name.push_back(gesture_name(i)); } for (int i = 0; i < 8; i++) for (size_t k = 0; k < w.move.size(); k++) if (w.move[k] == g_set.wheel[i]) w.wheel[i] = (int)k; w.wheel_on = g_set.gestures;
+    w.move.push_back("-"); w.move_name.push_back("None"); for (int i = 0; i < gesture_count(); i++) if (gesture_there(i)) { w.move.push_back(gesture_id(i)); w.move_name.push_back(gesture_name(i)); } for (int i = 0; i < 8; i++) for (size_t k = 0; k < w.move.size(); k++) if (w.move[k] == g_set.wheel[i]) w.wheel[i] = (int)k; for (size_t k = 0; k < w.move.size(); k++) if (w.move[k] == g_set.neutral) w.middle = (int)k; w.wheel_on = g_set.gestures;
     for (int i = 0; i < 4; i++) w.used[i] = g_set.preset[g_set.woman][i].used, w.label[i] = g_set.preset[g_set.woman][i].label; w.all = true; std::lock_guard<std::mutex> lk(s_wear_mtx); if (!s_wants.empty()) return;
-    const Wear &o = s_wear; bool same = o.all && !memcmp(o.used, w.used, sizeof w.used) && !memcmp(o.wheel, w.wheel, sizeof w.wheel) && o.wheel_on == w.wheel_on && o.move == w.move && !memcmp(o.at, w.at, sizeof w.at) && !memcmp(o.shade, w.shade, sizeof w.shade); for (int k = 0; k < GEAR_SLOTS && same; k++) same = o.id[k] == w.id[k] && o.colour[k][0].size() == w.colour[k][0].size() && o.colour[k][1].size() == w.colour[k][1].size(); s_wear = w; if (!same || save) InterlockedIncrement(&s_worn); InterlockedIncrement(&s_polls);
+    const Wear &o = s_wear; bool same = o.all && !memcmp(o.used, w.used, sizeof w.used) && !memcmp(o.wheel, w.wheel, sizeof w.wheel) && o.middle == w.middle && o.wheel_on == w.wheel_on && o.move == w.move && !memcmp(o.at, w.at, sizeof w.at) && !memcmp(o.shade, w.shade, sizeof w.shade); for (int k = 0; k < GEAR_SLOTS && same; k++) same = o.id[k] == w.id[k] && o.colour[k][0].size() == w.colour[k][0].size() && o.colour[k][1].size() == w.colour[k][1].size(); s_wear = w; if (!same || save) InterlockedIncrement(&s_worn); InterlockedIncrement(&s_polls);
 }
 static void wear_want(int what, int slot, int i) { std::lock_guard<std::mutex> lk(s_wear_mtx); for (auto &a : s_wants) if (a.slot == slot && a.what == what && what != W_SAVE) { a.i = i; return; } s_wants.push_back({ slot, what, i }); }
 static void items_take(int slot) { std::lock_guard<std::mutex> lk(s_wear_mtx); s_items.clear(); for (size_t i = 0; i < s_wear.id[slot].size() && i < 64; i++) s_items.push_back({ s_wear.id[slot][i], s_wear.name[slot][i], i < s_wear.many[slot].size() ? s_wear.many[slot][i] : 0 }); s_item_on = s_item_shown = std::min(s_wear.at[slot], std::max(0, (int)s_items.size() - 1)); s_item_row = -1; }
@@ -1004,7 +1036,7 @@ static void editor_take() // the face from the editor is a choice of its own, wi
         if (b) g_set.her_face = HER_FACES, g_set.her_hair = 0; else if (what == 2) g_set.man_face = HER_FACES + 1; g_set.avatar_slide[b] = {}; for (int &p : g_set.avatar_pick[b]) p = -1; settings_save();
     }
     static_assert(sizeof s_voiced == 8, ""); if (const LONG v = InterlockedExchange(&s_pitch_new, -9); v != -9) { g_set.voice_pitch = v; settings_save(); } if (const LONG v = InterlockedExchange(&s_voice_new, -9); v != -9 && g_voice_ok) { g_set.avatar_voice = v; if (v >= 0) g_set.radio_voice = v; settings_save(); }
-    if (InterlockedExchange(&s_flip, 0)) { const bool on = !gear_worn(); g_set.no_gear = !on; if (on) g_set.customize = true; s_flipped = GetTickCount(); settings_save(); put("sortie: Metal Gear Online's gear is %s", on ? "on" : "off"); }
+    if (InterlockedExchange(&s_flip, 0)) { const bool on = !gear_worn(); g_set.no_gear = !on; if (on) g_set.customize = true; s_flipped = GetTickCount() | 1; settings_save(); put("sortie: Metal Gear Online's gear is %s", on ? "on" : "off"); }
     if (const LONG to = InterlockedExchange(&s_swap, 0)) { if (g_set.woman != (to == 2)) { set_body(to == 2); settings_save(); } } // on this thread, like everything that is picked
 }
 static uint32_t h_slider(uint32_t i, uint32_t, uint32_t) { return i < 60 && hers() ? HER_ORDER[i] : i; }
@@ -1041,6 +1073,10 @@ static void base_call(uint8_t *m, uint32_t f) { ((void (*)(uint8_t *))(s_ed_exe 
 static bool on_list(uint8_t *m, uint64_t what) { return (uint8_t)ask<uint64_t>(n64(m, 0x10), 0x1f8, n64(m, 0x50), what); }
 static void on_page(uint8_t *m, int page, int row) { n32(m, 0x7c0) = page; n32(m, 0x44c) = row > 4 ? row - 4 : 0; n32(m, 0x450) = row > 4 ? 4 : row; n32(m, 0x454) = 0; }
 static void go(uint8_t *m, int to) { n32(m, 0x78) = n32(m, 0x70); n32(m, 0x74) = to; n32(m, 0x70) = 2; if (to == 6) on_page(m, START, 0); }
+static bool s_list_on; static void list_shut(uint8_t *m) // the game's own list goes at once, as the pages of Metal Gear Online do. What the game does (162c380) shows it once more to let it fade, even if it wasn't there
+{
+    if (!s_list_on) return; s_list_on = false; const uint64_t ui = n64(m, 0x10); ask<uint64_t>(ui, 0x6a8, n64(m, 0x100)); ask<uint64_t>(ui, 0x680, n64(m, 0x108), (uint8_t)1);
+}
 static void menu_sound(uint8_t *m, uint32_t which) { const uint64_t at = ask<uint64_t>(n64(m, 0x20), 0x28); ask<uint64_t>(n64(m, 0x18), 0x308, at, which); }
 // A face at random, the way the game sets one of its presets: a basic face, then another one for each part of it, and hair and colours
 static Draft s_before; static volatile LONG s_press; static volatile int s_hint; static volatile DWORD s_hint_at; static void hint(int what) { s_hint = what; s_hint_at = GetTickCount(); }
@@ -1091,16 +1127,18 @@ void gear_sortie_poll() // every frame of the player. The game says which page i
     static int n; if (++n % 6) return; bool there = false; uint64_t a = 0, b = 0, c = 0; auto at = [](const uint8_t *p, int o) { uint64_t v = 0; if (p && !IsBadReadPtr(p + o, 8)) memcpy(&v, p + o, 8); return v; };
     if (s_ed_exe && !g_edit_here && !memcmp(s_ed_exe + 0xbff050, "\x48\x83\xec\x28\xe8", 5)) { const uint8_t *all = ((const uint8_t *(*)())(s_ed_exe + 0xbff050))(), *line = (const uint8_t *)at((const uint8_t *)at((const uint8_t *)at(all, 0x98), 0x40), 0x28); if (line && at(line, 0) == (uint64_t)(s_ed_exe + 0x227c790)) { const uint64_t low = 0xffffffffffffull; a = at(line, 0x10) & low; b = at(line, 0x18) & low; c = at(line, 8) & low; there = a == 0x14c6958f9a00ull && b == 0xae802926174cull && (c == 0x649afefeccefull || c == 0x4dda7a509a3cull || c == 0x97a685ef70e4ull); } }
     static uint64_t was[2]; static int said; if (a == 0x14c6958f9a00ull && (was[0] != b || was[1] != c) && said < 30) { was[0] = b; was[1] = c; said++; put("sortie: page %012llx, %012llx", (unsigned long long)b, (unsigned long long)c); }
-    s_sortie = there && look_is_avatar() && (gear_can_woman() || look_can_face());
+    s_sortie_any = a == 0x14c6958f9a00ull; s_sortie = there && look_is_avatar() && (gear_can_woman() || look_can_face());
 }
+static void preset_save(int row) { if (row < 0 || row > 3) return; if (wear_used(row)) { const std::string l = wear_label(row); ask_start(row, "This will replace " + (l.empty() ? "Preset " + std::to_string(row + 1) : "\"" + l + "\"") + ".\n" + mgo_say(0x76b47e9f, "Are you sure?")); } else wear_want(W_SAVE, 0, row); }
 static void hints(uint8_t *m, int what) // as in Metal Gear Online: they are buttons of their own, and not in the lists
 {
     if (what & 2048 && name_word().empty()) { std::string t = mgo_say(0xda4bcc38, "Rename"); if (const size_t at = t.rfind('>'); at != std::string::npos) t.erase(0, at + 1); while (!t.empty() && t[0] == ' ') t.erase(0, 1); std::lock_guard<std::mutex> lk(s_name_mtx); s_name_word = t.empty() ? "Rename" : t; }
-    const LONG p = InterlockedExchange(&s_press, 0) & what; if (p & 2048) { name_start(n32(m, 0x7c0) == START ? 4 : s_hint_row); menu_sound(m, 9); } else if (p & 1) random_face(m), menu_sound(m, 9); else if (p & 2) random_undo(), menu_sound(m, 10); else if (p & 4) say_line(she()); else if (p & 8) { if (s_hint_row >= 0 && s_hint_row < 4) { if (wear_used(s_hint_row)) { const std::string l = wear_label(s_hint_row); ask_start(s_hint_row, "This will replace " + (l.empty() ? "Preset " + std::to_string(s_hint_row + 1) : "\"" + l + "\"") + ".\n" + mgo_say(0x76b47e9f, "Are you sure?")); } else wear_want(W_SAVE, 0, s_hint_row); menu_sound(m, 9); } } else if (p & 16) { const int g = wear_move(s_hint_row - 1); if (g >= 0) { if (g_dress && gesture_stands()) InterlockedExchange(&s_show, g); else world_gesture(g); } else menu_sound(m, 10); } hint(what & ~2 | (s_before.there ? what & 2 : 0));
+    const LONG p = InterlockedExchange(&s_press, 0) & what; if (p & 2048) { name_start(n32(m, 0x7c0) == START ? 4 : s_hint_row); menu_sound(m, 9); } else if (p & 1) random_face(m), menu_sound(m, 9); else if (p & 2) random_undo(), menu_sound(m, 10); else if (p & 4) say_line(she()); else if (p & 8) { if (s_hint_row >= 0 && s_hint_row < 4) preset_save(s_hint_row), menu_sound(m, 9); } else if (p & 16) { const int g = wear_move(s_hint_row - 1); if (g >= 0) { if (g_dress && gesture_stands()) InterlockedExchange(&s_show, g); else world_gesture(g); } else menu_sound(m, 10); } hint(what & ~2 | (s_before.there ? what & 2 : 0));
 }
+static bool framed_top();
 static void at_top(uint8_t *m, int to) // where one is, in the line at the top: the face is a step of its own now, and its parts come after it
 {
-    const int page = n32(m, 0x7c0); if (s_texts_in && to == 6 && (page == PIECE || page == ITEMS)) { ask<uint64_t>(n64(m, 0x28), 0x38, 0xd083109cf141ull, 0xb3d914b01420ull, (uint64_t)T_GEAR, (uint64_t)T_SLOT + s_slot, (uint64_t)T_NONE); return; } if (!s_texts_in || (to != 5 && to != 6 && !(to == 7 && page == 8)) || (to != 5 && (page < 0 || page > 8))) return; const Rows *r = h_rows(page); const uint64_t part = to == 5 || !r ? (uint64_t)T_NONE : r->text[3];
+    if (to == 6 && framed_top()) return; const int page = n32(m, 0x7c0); if (s_texts_in && to == 6 && (page == PIECE || page == ITEMS)) { ask<uint64_t>(n64(m, 0x28), 0x38, 0xd083109cf141ull, 0xb3d914b01420ull, (uint64_t)T_GEAR, (uint64_t)T_SLOT + s_slot, (uint64_t)T_NONE); return; } if (!s_texts_in || (to != 5 && to != 6 && !(to == 7 && page == 8)) || (to != 5 && (page < 0 || page > 8))) return; const Rows *r = h_rows(page); const uint64_t part = to == 5 || !r ? (uint64_t)T_NONE : r->text[3];
     ask<uint64_t>(n64(m, 0x28), 0x38, 0xd083109cf141ull, 0xb3d914b01420ull, (uint64_t)T_FACE, part, (uint64_t)T_NONE);
 }
 static void h_menu_in(uint8_t *m); static void h_menu(uint8_t *m) { const int step = n32(m, 0x70), to = n32(m, 0x74); { static DWORD last; static int said; const DWORD now = GetTickCount(); if (g_dress && s_start_on && last && now - last > 400 && now - last < 20000 && said++ < 40) put("editor: the menu stood still for %lu ms, in step %d on page %d", now - last, step, n32(m, 0x7c0)); last = now; } h_menu_in(m); if (step == 2 && n32(m, 0x70) == 3 && s_start_on) at_top(m, to); }
@@ -1112,7 +1150,7 @@ static bool leaving(uint8_t *m) // the editor closes to open again. True while i
     if (s_other == 2) { InterlockedExchange(&s_other, 0); base_call(m, 0x16299a0); m[0x8a] = 0; n32(m, 0x70) = 13; return true; } if (!s_other) return false; if (GetTickCount() - s_other_at < 3000) return true;
     InterlockedExchange(&s_other, 0); InterlockedExchange(&s_to_dress, 0); n32(m, n32(m, 0x70) == 5 ? 0x218 : 0x428) |= 2; put("! editor: the other side can't be loaded, the scripts don't answer"); return false;
 }
-static void to_page(uint8_t *m, int page, int row) { base_call(m, 0x162c380); go(m, 6); on_page(m, page, row); }
+static bool mgo_open_first(uint8_t *m, int row); static void to_page(uint8_t *m, int page, int row) { if (page == START && mgo_open_first(m, row)) return; if (s_list_on) base_call(m, 0x162c380), s_list_on = false; go(m, 6); on_page(m, page, row); }
 static void piece_rows() // as many colours as it has
 {
     const int c = wear_colours(); s_piece.n = 0; if (c & 1) s_piece.row[s_piece.n++] = { T_COLOUR, 0xbf169f98, 1, I_COLOUR }; if (c & 2) s_piece.row[s_piece.n++] = { T_SECOND, 0xbf169f98, 1, I_SECOND };
@@ -1132,7 +1170,7 @@ static void item_try(int i) { if (i != s_item_shown) { s_item_shown = i; wear_wa
 // ---- Metal Gear Online's screens for gear, as its scripts CharacterModGearEdit, ColorPallet, ColorNavigation and Navigation_New run them ----
 // Each has a model with parts that are found by name. Its animations switch them: one is played, and the opposite one stopped.
 struct Layout { const char *path; uint64_t name, group; uint32_t order; uint8_t flag, no[3]; }; struct Window { uint64_t name, parent; const Layout *layouts; const void *a, *b; uint16_t flags; uint8_t n_layouts, n_a; uint32_t n_b; }; static_assert(sizeof(Layout) == 32 && sizeof(Window) == 48, "");
-enum : uint64_t { LAYOUT_ITEMS = 0x0421af42b511, LAYOUT_COMMON = 0x187c5124f87a, LAYOUT_VIEW = 0xc69dec37e2bb, LAYOUT_SEX = 0x59a675b7e9f7, BAR_TOP = 0x41221835cecd, BAR_END = 0x8e46ad849670, BAR_FROM = 0xc93161aab520, BAR_TO = 0x01982508d3f9, PICTURE = 0xcafb3bbf9889 };
+enum : uint64_t { LAYOUT_ITEMS = 0x0421af42b511, LAYOUT_COMMON = 0x187c5124f87a, LAYOUT_VIEW = 0xc69dec37e2bb, LAYOUT_SEX = 0x59a675b7e9f7, LAYOUT_CORNERS = 0x0421af42b5c4, BAR_TOP = 0x41221835cecd, BAR_END = 0x8e46ad849670, BAR_FROM = 0xc93161aab520, BAR_TO = 0x01982508d3f9, PICTURE = 0xcafb3bbf9889 };
 typedef void *(*WindowFn)(void *, Window *, uint32_t, uint32_t); static WindowFn o_window; static volatile bool s_ui_window;
 static void *h_window(void *factory, Window *w, uint32_t c, uint32_t d)
 {
@@ -1140,15 +1178,20 @@ static void *h_window(void *factory, Window *w, uint32_t c, uint32_t d)
         static Layout l[25]; static int n; const Layout *was = w->layouts; const uint8_t had = w->n_layouts; for (int k = 0; k < had; k++) l[k] = was[k]; l[had] = was[i]; l[had].name = SCOPE_ROWS_MINE; w->layouts = l; w->n_layouts = (uint8_t)(had + 1); void *r = o_window(factory, w, c, d); w->layouts = was; w->n_layouts = had; if (n++ < 3) put("scope: its window has a row for markers"); return r;
     }
     if (!w || w->name != 0xd36e7efb1eb5ull) return o_window(factory, w, c, d); s_ui_window = false; if (!g_dress || !s_ui_loaded[0] || !s_ui_loaded[1] || w->n_layouts != 2 || !w->layouts) return o_window(factory, w, c, d);
-    static const std::string at[4] = { std::string(UI_AT) + UI_NEW[0], std::string(UI_AT) + UI_NEW[1], std::string(UI_AT) + UI_NEW[2], std::string(UI_AT) + UI_NEW[5] }; static const uint64_t NAME[4] = { LAYOUT_ITEMS, LAYOUT_COMMON, LAYOUT_VIEW, LAYOUT_SEX }; static Layout l[6]; const Layout *was = w->layouts; for (int i = 0; i < 6; i++) l[i] = was[i < 2 ? i : 0]; for (int i = 0; i < 4; i++) l[2 + i].path = at[i].c_str(), l[2 + i].name = NAME[i];
-    w->layouts = l; w->n_layouts = 6; void *r = o_window(factory, w, c, d); w->layouts = was; w->n_layouts = 2; s_ui_window = r != nullptr; put("editor: its window has Metal Gear Online's layouts"); return r;
+    static std::string at[7]; static Layout l[9]; const Layout *was = w->layouts; int n = 0; for (int i = 0; i < 9; i++) l[i] = was[i < 2 ? i : 0]; auto add = [&](const char *file, uint64_t name) { at[n] = std::string(UI_AT) + file; l[2 + n].path = at[n].c_str(); l[2 + n].name = name; n++; }; add(UI_NEW[0], LAYOUT_ITEMS); add(UI_NEW[1], LAYOUT_COMMON); add(UI_NEW[2], LAYOUT_VIEW); add(UI_NEW[5], LAYOUT_SEX); if (s_corners) add(UI_MORE, LAYOUT_CORNERS); if (s_ui_n > 6 + s_corners) for (auto &x : UI_MAIN) add(x.file, x.name);
+    w->layouts = l; w->n_layouts = (uint8_t)(2 + n); void *r = o_window(factory, w, c, d); w->layouts = was; w->n_layouts = 2; s_ui_window = r != nullptr; put("editor: its window has Metal Gear Online's layouts"); return r;
 }
 struct Part { uint64_t ui = 0, layout = 0, model = 0; std::map<uint64_t, uint64_t> found;
     uint64_t get(uint32_t slot, uint64_t name) { if (!model) return 0; const auto i = found.find(name); if (i != found.end()) return i->second; const uint64_t r = ask<uint64_t>(ui, slot, model, name); if (!r) { static int said; if (said++ < 12) put("! editor: Metal Gear Online's screen has no %012llx", (unsigned long long)name); } return found[name] = r; }
     void play(uint64_t name) { if (const uint64_t a = get(0x250, name)) ask<uint64_t>(ui, 0x678, a); }
     void loop(uint64_t name) { if (const uint64_t a = get(0x250, name)) ask<uint64_t>(ui, 0x688, a); }
     void stop(uint64_t name) { if (const uint64_t a = get(0x250, name)) ask<uint64_t>(ui, 0x6a8, a); }
-    void turn(bool on, uint64_t yes, uint64_t no) { stop(on ? no : yes); play(on ? yes : no); }
+    void set(uint64_t name) { if (const uint64_t a = get(0x250, name)) ask<uint64_t>(ui, 0x680, a, (uint8_t)1); } // the way it is when that animation is over, without seeing it
+    // Each of these fades or moves from the other one, so playing it again shows the other one for a moment. That is only done when something changes
+    enum How { CHANGE, OPEN, NOW }; std::map<uint64_t, int> state; void turn(bool on, uint64_t yes, uint64_t no, How how = CHANGE) // OPEN: the page was not to be seen until now, so what comes on is seen coming. NOW: nothing is
+    {
+        int &s = state[yes]; const int was = s; s = on ? 2 : 1; if (was == s && how == CHANGE) return; stop(on ? no : yes); if (how == NOW || (!on && (how == OPEN || !was))) set(on ? yes : no); else play(on ? yes : no);
+    }
     void text(uint64_t name, uint64_t font, const std::string &t) { if (const uint64_t n = get(0x280, name)) ask<uint64_t>(ui, 0x708, n, font, keep_text(t), (uint8_t)1); }
     void icons(uint64_t name, uint64_t &room, int n, const std::string &t) { const uint64_t x = get(0x280, name); if (!x) return; if (!room) ask<uint64_t>(ui, 0x6f8, &room, n); if (room) ask<uint64_t>(ui, 0x738, x, room, n, keep_text(t), (uint8_t)0, (uint8_t)1); } // with pictures of buttons, which needs room for its pieces
     void wrap(uint64_t name, uint64_t &room, uint64_t font, const std::string &t) // as many lines as it takes, each as wide as its place. The game's own descriptions have 12 pieces too
@@ -1157,7 +1200,7 @@ struct Part { uint64_t ui = 0, layout = 0, model = 0; std::map<uint64_t, uint64_
     }
     void picture(uint64_t name, uint64_t tex) { const uint64_t n = get(0x290, name); if (!n) return; ask<uint64_t>(ui, 0x2a8, n, (uint8_t)(tex != 0)); if (tex) ask<uint64_t>(ui, 0x518, n, tex, (uint64_t)PICTURE); }
 };
-struct Mgo { bool ok = false, both = false, small[4] = {}; uint64_t font = 0; Part items, common, view, page, sex[2], item[7], tile[40], tab[9], swatch[4], piece[4], help[4]; }; static Mgo s_mgo; static int s_mgo_on; /* 1 the pieces, 2 the colours, 3 all four kinds, 4 him or her */ static int s_m_top, s_m_at, s_m_which, s_m_kinds, s_m_had[2]; static LONG s_m_drawn; static int s_m_help = -1; static uint8_t *s_mgo_menu;
+struct Mgo { bool ok = false, both = false, small[4] = {}; uint64_t font = 0; Part items, common, view, page, sex[2], item[7], tile[40], tab[9], swatch[4], piece[4], help[4], sub[5], more, main[2], row[6]; bool moves = false, first = false; }; static Mgo s_mgo; static int s_mgo_on; /* 1 the pieces, 2 the colours, 3 all four kinds, 4 him or her, 5 the gestures, 6 where on the wheel, 7 the first page, 10 only the lines, around the game's own presets, voice and question */ static int s_m_top, s_m_at, s_m_which, s_m_kinds, s_m_had[2]; static LONG s_m_drawn; static int s_m_help = -1; static uint8_t *s_mgo_menu;
 static Part part_of(uint64_t ui, uint64_t in, uint64_t name, uint64_t model) { Part p; p.ui = ui; p.layout = ask<uint64_t>(ui, 0x220, in, name); if (p.layout) p.model = ask<uint64_t>(ui, 0x248, p.layout, model); return p; }
 static void mgo_find(uint8_t *m) // when the editor is open. What isn't wanted now is put away
 {
@@ -1170,7 +1213,11 @@ static void mgo_find(uint8_t *m) // when the editor is open. What isn't wanted n
         for (uint64_t n : MGO_NO_COMMON) g.common.text(n, g.font, ""); for (uint64_t n : MGO_NO_ITEMS) g.items.text(n, g.font, ""); for (auto &r : g.item) for (uint64_t n : MGO_NO_ITEM) r.text(n, g.font, "");
         for (auto &t : g.tab) t.text(M_ID_C_SelectiorIcon_txt, g.font, ""); for (auto &t : g.swatch) t.text(M_ID_C_SelectiorIcon_txt, g.font, ""); }
     g.page = part_of(ui, root, LAYOUT_SEX, M_ID_Customize_PT1_layout); if (g.page.model) for (int i = 0; i < 2; i++) g.sex[i] = part_of(ui, g.page.layout, MGO_SEX[i], M_ID_C_Gender_record); g.both = g.page.model && g.sex[0].model && g.sex[1].model; if (g.both) { for (uint64_t n : MGO_NO_SEX) g.page.text(n, g.font, ""); for (uint64_t n : MGO_NOT_SEX) if (const uint64_t l = ask<uint64_t>(ui, 0x220, g.page.layout, n)) ask<uint64_t>(ui, 0x2b0, l, (uint8_t)0); } else put("! editor: the page to choose him or her isn't there");
-    for (auto *p : { &g.items, &g.common, &g.view, &g.page }) if (p->layout) ask<uint64_t>(ui, 0x2b0, p->layout, (uint8_t)0); g.ok = !miss; int texts = 0; for (auto &t : MGO_INFO) texts += !radio_label(t.info).empty(); put("%seditor: Metal Gear Online's screens are open, %d parts missing, %d of %d descriptions", miss ? "! " : "", miss, texts, (int)(sizeof MGO_INFO / sizeof *MGO_INFO));
+    g.moves = !miss; for (int i = 0; i < 5 && !miss; i++) g.moves &= (g.sub[i] = part_of(ui, g.items.layout, MGO_SUB[i], M_SUB_record)).model != 0; if (!miss && !g.moves) put("! editor: the page for gestures isn't there");
+    if (g.moves && s_corners && (g.more = part_of(ui, root, LAYOUT_CORNERS, M_ID_Customize_PT2_layout)).model) { // only its four boxes
+        for (uint64_t n : MGO_NO_ITEMS) g.more.text(n, g.font, ""); for (auto *l : { MGO_ITEM, MGO_SUB }) for (int i = 0; i < (l == MGO_ITEM ? 7 : 5); i++) if (const uint64_t r = ask<uint64_t>(ui, 0x220, g.more.layout, l[i])) ask<uint64_t>(ui, 0x2b0, r, (uint8_t)0); } else if (g.moves) put("! editor: the page for gestures has no corners");
+    if (!miss && s_menus) { g.first = true; for (int k = 0; k < 2; k++) { Part &p = g.main[k] = part_of(ui, root, UI_MAIN[k].name, M_ID_Customize_PT1_layout); if (!p.model) { g.first = false; continue; } for (uint64_t n : MGO_NO_SEX) p.text(n, g.font, ""); auto none = [&](uint64_t n) { if (const uint64_t l = ask<uint64_t>(ui, 0x220, p.layout, n)) ask<uint64_t>(ui, 0x2b0, l, (uint8_t)0); }; for (int i = 0; i < 27; i++) if (i >= 4 && i < (k ? 6 : 8)) g.first &= (g.row[k * 4 + i - 4] = part_of(ui, p.layout, MGO_NOT_SEX[i], M_LOMenu_record)).model != 0; else none(MGO_NOT_SEX[i]); for (uint64_t n : MGO_SEX) none(n); } if (!g.first) put("! editor: Metal Gear Online's first page isn't there"); }
+    for (auto *p : { &g.items, &g.common, &g.view, &g.page, &g.more, &g.main[0], &g.main[1] }) if (p->layout) ask<uint64_t>(ui, 0x2b0, p->layout, (uint8_t)0); g.ok = !miss; int texts = 0; for (auto &t : MGO_INFO) texts += !radio_label(t.info).empty(); put("%seditor: Metal Gear Online's screens are open, %d parts missing, %d of %d descriptions", miss ? "! " : "", miss, texts, (int)(sizeof MGO_INFO / sizeof *MGO_INFO));
 }
 static void mgo_bar(Part &p, int first, int shown, int total) // the bar goes from one marked place to the other, and shows which part of the list one sees
 {
@@ -1178,13 +1225,13 @@ static void mgo_bar(Part &p, int first, int shown, int total) // the bar goes fr
     ask<uint64_t>(p.ui, 0x330, &at[0][0], a); ask<uint64_t>(p.ui, 0x330, &at[1][0], b); const float x = (float)first / total, y = std::min(1.f, (float)(first + std::min(shown, total)) / total); for (int i = 0; i < 4; i++) { const float d = at[1][i] - at[0][i]; from[i] = d * x; to[i] = d * y; }
     ask<uint64_t>(p.ui, 0x5d0, bar, (uint64_t)BAR_FROM, &from[0], &none[0][0]); ask<uint64_t>(p.ui, 0x5d0, bar, (uint64_t)BAR_TO, &to[0], &none[1][0]);
 }
-static uint64_t s_room[16]; // for texts with pictures of buttons
+static uint64_t s_room[20]; // for texts with pictures of buttons
 // The game draws a button in a text where it has <I=G=name>, from a list of names that has a picture for controllers and one for keys. Which one it takes is
 // decided when the text is set. Its own names are for what a button does, and that can be changed in the options. So these two get names of their own
 static bool mgo_buttons()
 {
     static int can = -1; if (!can || !s_ed_exe) return false; uint8_t *b = s_ed_exe; if (can < 0) { can = !memcmp(b + 0x913740, "\x41\x0f\xb6\xc0\x4c\x8b\xd1\x83", 8) && !memcmp(b + 0x912610, "\xff\xc9\x83\xf9\x6b\x0f\x87", 7) && !memcmp(b + 0x1dd62c0, "\x48\x89\x5c\x24\x10\x48\x89\x74", 8) && !memcmp(b + 0x1dd5c60, "\x41\x56\x48\x83\xec\x30\x48\xc7", 8); if (!can) { put("! editor: the pictures of buttons are not as expected"); return false; } }
-    void *fonts = *(void **)(b + 0x2c8fab8); if (!fonts) return false; static void *had; if (fonts == had) return true; static const struct { uint32_t name, pad, key; } B[2] = { { 0x67b8baa5, 0, 'C' + 3 }, { 0xac45a3af, 11, 'R' + 3 } }; // CIPHER_X and CIPHER_R3. Buttons are X, A, B, Y, LT, RT, LB, RB, start, back, L3, R3. Keys are counted from A at 0x44
+    void *fonts = *(void **)(b + 0x2c8fab8); if (!fonts) return false; static void *had; if (fonts == had) return true; static const struct { uint32_t name, pad, key; } B[4] = { { 0x67b8baa5, 0, 'C' + 3 }, { 0xac45a3af, 11, 'R' + 3 }, { 0x718c4fa9, 3, 'R' + 3 }, { 0xc4756736, 3, 'V' + 3 } }; // CIPHER_X, CIPHER_R3, and CIPHER_Y and CIPHER_YV with another key. Buttons are X, A, B, Y, LT, RT, LB, RB, start, back, L3, R3. Keys are counted from A at 0x44
     for (auto &i : B) { float x[4] = {}; if (((uint32_t (*)(void *, uint32_t, float *, float *))(b + 0x1dd5c60))(fonts, i.name, x, x + 1) != 0xbf169f98) continue; if (!((bool (*)(float *, float *, uint8_t, uint32_t))(b + 0x913740))(x, x + 1, 0, i.pad) || !((bool (*)(uint32_t, float *, float *))(b + 0x912610))(i.key, x + 2, x + 3)) { put("! editor: no picture for button %u", i.pad); return false; }
         ((void (*)(void *, uint32_t, uint32_t, float, float, float, float))(b + 0x1dd62c0))(fonts, i.name, 0x01798cbf, x[0], x[1], x[2], x[3]); }
     had = fonts; put("editor: the pictures of its buttons are there"); return true;
@@ -1192,13 +1239,13 @@ static bool mgo_buttons()
 static std::string mgo_say(uint32_t id, const char *english) // as Metal Gear Online says it, in the game's language
 {
     std::string t = radio_label(id); if (t.empty()) t = english; const bool there = mgo_buttons(); const int pad = pad_kind();
-    for (auto &k : { std::make_pair("<I=G=PAD_X>", there ? "<I=G=CIPHER_X>" : pad ? "[X]" : "[C]"), std::make_pair("<I=G=PAD_R3>", there ? "<I=G=CIPHER_R3>" : pad == 2 ? "[R3]" : pad ? "[RS]" : "[R]") }) if (const size_t at = t.find(k.first); at != std::string::npos) t.replace(at, strlen(k.first), k.second); return t;
+    for (auto &k : { std::make_pair("<I=G=PAD_X>", there ? "<I=G=CIPHER_X>" : pad ? "[X]" : "[C]"), std::make_pair("<I=G=PAD_R3>", there ? "<I=G=CIPHER_R3>" : pad == 2 ? "[R3]" : pad ? "[RS]" : "[R]"), std::make_pair("<I=G=PAD_Y>", there ? "<I=G=CIPHER_Y>" : pad ? "[Y]" : "[R]"), std::make_pair("<I=G=PAD_YV>", there ? "<I=G=CIPHER_YV>" : pad ? "[Y]" : "[V]") }) if (const size_t at = t.find(k.first); at != std::string::npos) t.replace(at, strlen(k.first), k.second); return t;
 }
-enum { H_OFF = 1, H_COLOURS = 2, H_RESET = 4, H_FREE = 8, H_BOUND = 16 };
+enum { H_OFF = 1, H_COLOURS = 2, H_RESET = 4, H_FREE = 8, H_BOUND = 16, H_LOOK = 32, H_WHEEL = 64, H_NO_WHEEL = 128, H_NAME = 256, H_SAVE = 512, H_NAME_Y = 1024, H_VOICE = 2048 };
 static void mgo_help(const std::string &line, int what) // what one is to do, and the buttons, as CharacterModControls has them
 {
-    Mgo &g = s_mgo; std::string T[4]; int n = 0; if (what & H_OFF) T[n++] = mgo_say(0xcdfffff1, "<I=G=PAD_R3> Unequip all"); if (what & H_RESET) T[n++] = mgo_say(0xe7bcefe7, "<I=G=PAD_R3> Reset color"); if (what & H_COLOURS) T[n++] = mgo_say(0xc5dae2f0, "<I=G=PAD_X> Colors"); if (what & (H_FREE | H_BOUND)) T[n++] = mgo_say(0, what & H_FREE ? "<I=G=PAD_X> Enable bypass limitations" : "<I=G=PAD_X> Disable bypass limitations");
-    for (uint64_t n : { (uint64_t)M_ID_C_ControlHelp_txt, (uint64_t)M_ID_C_ControlHelp_sdw_txt }) g.common.text(n, g.font, line); for (int i = 0; i < 4; i++) { Part &h = g.help[i]; h.turn(!T[i].empty(), M_mb_cmn_keyhelp_on, M_mb_cmn_keyhelp_off); h.icons(M_keyhelp_txt, s_room[8 + i], 6, T[i]); if (const bool small = T[i].find("ypass") != std::string::npos; small != g.small[i]) if (const uint64_t x = h.get(0x280, M_keyhelp_txt)) { g.small[i] = small; const float k = small ? .82f : 1; alignas(16) const float size[4] = { 188.45f * k, 24 * k, 1, 1 }; ask<uint64_t>(h.ui, 0x410, x, &size[0]); } } // the longest one is wider than its button
+    Mgo &g = s_mgo; std::string T[4]; int n = 0; if (what & H_OFF) T[n++] = mgo_say(0xcdfffff1, "<I=G=PAD_R3> Unequip all"); if (what & H_RESET) T[n++] = mgo_say(0xe7bcefe7, "<I=G=PAD_R3> Reset color"); if (what & H_COLOURS) T[n++] = mgo_say(0xc5dae2f0, "<I=G=PAD_X> Colors"); if (what & (H_FREE | H_BOUND)) T[n++] = mgo_say(0, what & H_FREE ? "<I=G=PAD_X> Enable bypass limitations" : "<I=G=PAD_X> Disable bypass limitations"); if (what & H_LOOK) T[n++] = mgo_say(0, "<I=G=PAD_X> Preview Action"); if (what & (H_WHEEL | H_NO_WHEEL)) T[n++] = mgo_say(0, what & H_WHEEL ? "<I=G=PAD_R3> Enable Gesture Wheel" : "<I=G=PAD_R3> Disable Gesture Wheel"); if (what & H_NAME) T[n++] = mgo_say(0xda4bcc38, "<I=G=PAD_X> Rename"); if (what & H_SAVE) T[n++] = mgo_say(0, "<I=G=PAD_X> Save avatar here"); if (what & H_NAME_Y) T[n++] = mgo_say(0, "<I=G=PAD_Y> Rename"); if (what & H_VOICE) T[n++] = mgo_say(0, "<I=G=PAD_YV> Preview voice");
+    for (uint64_t n : { (uint64_t)M_ID_C_ControlHelp_txt, (uint64_t)M_ID_C_ControlHelp_sdw_txt }) g.common.text(n, g.font, line); for (int i = 0; i < 4; i++) { Part &h = g.help[i]; h.turn(!T[i].empty(), M_mb_cmn_keyhelp_on, M_mb_cmn_keyhelp_off); h.icons(M_keyhelp_txt, s_room[8 + i], 6, T[i]); if (const bool small = T[i].find("ypass") != std::string::npos || T[i].find("Wheel") != std::string::npos; small != g.small[i]) if (const uint64_t x = h.get(0x280, M_keyhelp_txt)) { g.small[i] = small; const float k = small ? .82f : 1; alignas(16) const float size[4] = { 188.45f * k, 24 * k, 1, 1 }; ask<uint64_t>(h.ui, 0x410, x, &size[0]); } } // the longest one is wider than its button
 }
 static std::string mgo_kind(int slot) { static const MgoText T[5] = { { "HEADGEAR", 0x363f43e0 }, { "ACCESSORY", 0x3ea42d70 }, { "CHEST GEAR", 0xb96e68af }, { "BASE", 0xf9c05fb7 }, { "OVERVIEW", 0x3cc7aafa } }; return mgo_say(T[slot].info, T[slot].id); }
 static std::string mgo_line(int slot) { static const MgoText T[5] = { { "Select your head gear.", 0x0fe17483 }, { "Select your accessory.", 0xfb0f85f7 }, { "Select your chest gear.", 0xcbddd611 }, { "Select your base gear.", 0x7dff05de }, { "Overview of currently equipped gear.", 0x85e36a24 } }; return mgo_say(T[slot].info, T[slot].id); }
@@ -1206,7 +1253,7 @@ static void mgo_sides(Part &a, Part &b, int room) { for (int i = 0; i < 2; i++) 
 static void mgo_tabs() // the kinds of gear at the top, after the page with all of them
 {
     Mgo &g = s_mgo; static const uint64_t PIC[9] = { M_ID_C_Sel_ButtonTxts, M_ID_C_Selector_OV, M_ID_C_Sel_Headgear, M_ID_C_Sel_Protector, M_ID_C_Sel_Shirt, M_ID_C_Selector_Acc, M_ID_C_Sel_ButtonTxts, 0, 0 }; static const int SLOT[9] = { -1, 4, 0, 2, 3, 1, -1, -1, -1 };
-    for (int i = 0; i < 9; i++) { Part &t = g.tab[i]; t.play(M_ID_C_Selector_New_Off); if (!PIC[i]) { t.play(M_ID_C_SelectorIcon_Off); continue; } t.stop(M_ID_C_SelectorIcon_Off); t.play(PIC[i]);
+    for (int i = 0; i < 9; i++) { Part &t = g.tab[i]; t.set(M_ID_C_Selector_New_Off); if (!PIC[i]) { t.set(M_ID_C_SelectorIcon_Off); continue; } t.stop(M_ID_C_SelectorIcon_Off); t.set(PIC[i]);
         const bool on = SLOT[i] == (s_mgo_on == 3 ? 4 : s_slot); t.turn(on, M_ID_C_SelectorIcon_Focus, M_ID_C_SelectorIcon_FocusOut); if (on) t.loop(M_ID_C_SelectorIcon_Noise); else t.stop(M_ID_C_SelectorIcon_Noise); }
     mgo_sides(g.tab[0], g.tab[6], 0); g.common.text(M_ID_C_SelIcon_txt, g.font, mgo_kind(s_mgo_on == 3 ? 4 : s_slot & 3));
 }
@@ -1222,13 +1269,18 @@ static void h_line(uint8_t *me) // This editor shows everything a bit smaller, a
     auto at = [&](const float *p) { return fabsf(now[0] - p[0]) < .5f && fabsf(now[1] - p[1]) < .5f; }; if (at(to[0]) || !(at(OWN[0]) || at(MGO[0]))) { if (there && !at(to[0]) && said < 6) { said++; put("! editor: the line at the top is at %.1f %.1f", now[0], now[1]); } return; }
     ask<uint64_t>(ui, 0x340, text, &to[0][0]); ask<uint64_t>(ui, 0x410, text, &to[1][0]); if (said < 6) { said++; put("editor: the line at the top is %s", there ? "where Metal Gear Online has it" : "back"); }
 }
+typedef void (*MotionFn)(uint8_t *, uint32_t, uint32_t, void *); static MotionFn o_motion; static volatile LONG s_cut; static void h_motion(uint8_t *me, uint32_t who, uint32_t when, void *x) // 1199330: the game takes nothing new while one of them is on that was asked for in between (8), until it is over. Here it does
+{
+    if (when == 10 && who == 0 && s_cut) { const uint8_t *all = (const uint8_t *)n64(me, 0x38); uint8_t *its = (uint8_t *)n64(me, 0x68); if (InterlockedExchange(&s_cut, 0) && all && its) its[(size_t)(who - (uint32_t)n32((uint8_t *)all, 0x24)) * 0x250 + 0x248] &= ~8; } o_motion(me, who, when, x);
+}
 void line_start(uint8_t *b, void *(*hook)(uint8_t *, int, const void *))
 {
+    static const uint8_t MOTION[15] = { 0x48, 0x89, 0x5c, 0x24, 0x10, 0x48, 0x89, 0x74, 0x24, 0x18, 0x57, 0x48, 0x83, 0xec, 0x20 }; if (memcmp(b + 0x1199330, MOTION, sizeof MOTION) || !(o_motion = (MotionFn)hook(b + 0x1199330, 15, (void *)h_motion))) put("! editor: what the avatar does can't be cut short in this version");
     static const uint8_t WAS[22] = { 0x48, 0x89, 0x5c, 0x24, 0x18, 0x48, 0x89, 0x74, 0x24, 0x20, 0x57, 0x48, 0x83, 0xec, 0x40, 0x48, 0x8b, 0xf1, 0x48, 0x8b, 0x89, 0xa8 }; if (memcmp(b + 0xc0b4f0, WAS, sizeof WAS) || !(o_line = (LineFn)hook(b + 0xc0b4f0, 15, (void *)h_line))) put("! editor: the line at the top stays where it is in this version");
 }
 static void mgo_where()
 {
-    if (!s_texts_in || !s_mgo_menu) return; const uint64_t C = 0xd083109cf141ull, N = T_NONE; const uint64_t top = n64(s_mgo_menu, 0x28); if (s_mgo_on == 4) { ask<uint64_t>(top, 0x38, C, (uint64_t)T_GENDER, N, N, N); return; }
+    if (!s_texts_in || !s_mgo_menu) return; const uint64_t C = 0xd083109cf141ull, N = T_NONE; const uint64_t top = n64(s_mgo_menu, 0x28); if (s_mgo_on == 7 || s_mgo_on == 10) { const int page = n32(s_mgo_menu, 0x7c0); ask<uint64_t>(top, 0x38, C, s_mgo_on == 7 ? N : page == PRESETS ? (uint64_t)T_PRESETS : page == VOICES ? (uint64_t)T_VOICE : N, N, N, N); return; } if (s_mgo_on == 4 || s_mgo_on > 4) { ask<uint64_t>(top, 0x38, C, s_mgo_on == 4 ? (uint64_t)T_GENDER : (uint64_t)T_GESTURES, N, N, N); return; }
     ask<uint64_t>(top, 0x38, C, (uint64_t)T_GEAR, s_mgo_on == 3 ? (uint64_t)T_OVER : (uint64_t)T_SLOT + (s_slot & 3), s_mgo_on == 2 ? (uint64_t)T_SHADE : N, N);
 }
 static std::string upper(std::string t) { for (char &c : t) if (c >= 'a' && c <= 'z') c -= 32; return t; }
@@ -1236,53 +1288,88 @@ static void mgo_items(bool all) // the seven that one sees
 {
     Mgo &g = s_mgo; const int n = (int)s_items.size(); static int was_at = -1; for (int i = 0; i < 7; i++) {
         Part &r = g.item[i]; const int k = s_m_top + i; const bool hot = k == s_m_at; if (all) {
-            for (uint64_t x : { M_ID_C_ItmLst_Edge_Off, M_ID_C_ItmLst_New_Off, M_ID_C_ItmLst_None, M_ID_C_ItmLst_Lvl_Off, M_ID_C_ItmLst_Lock_off, M_ID_C_IL_type_none, M_ID_C_IL_wpcat_pri_none, M_ID_C_IL_wppm_num_none, M_ID_C_IL_wppm_wgt_off }) r.play(x); r.turn(k < n, M_ID_C_ItmLst_On, M_ID_C_ItmLst_Off); ask<uint64_t>(r.ui, 0x2b0, r.layout, (uint8_t)(k < n)); if (k >= n) { r.play(M_ID_C_ItmLst_Focus_Out); r.text(M_ID_C_ItmLst_ItmName_txt, g.font, ""); r.text(M_mark_eqp_txt, g.font, ""); r.picture(M_ID_C_ItmLst_ItmIcon, 0); r.turn(false, M_ID_C_ItmLst_EQ_On, M_ID_C_ItmLst_EQ_Off); r.stop(M_ID_C_ItmLst_Cursor_Noise); continue; } // it still has what was there before
-            const Item it = item(k); r.turn(true, M_ID_C_ItmLst_Full, M_ID_C_ItmLst_Dim); r.text(M_ID_C_ItmLst_ItmName_txt, g.font, upper(it.name)); r.picture(M_ID_C_ItmLst_ItmIcon, picture_of(it.id, she())); r.text(M_mark_eqp_txt, g.font, "EQP"); r.turn(k == s_item_on, M_ID_C_ItmLst_EQ_On, M_ID_C_ItmLst_EQ_Off); }
-        if (k < n && (all || hot || k == was_at)) { r.turn(hot, M_ID_C_ItmLst_Focus, M_ID_C_ItmLst_Focus_Out); if (hot) r.loop(M_ID_C_ItmLst_Cursor_Noise); else r.stop(M_ID_C_ItmLst_Cursor_Noise); }
+            for (uint64_t x : { M_ID_C_ItmLst_Edge_Off, M_ID_C_ItmLst_New_Off, M_ID_C_ItmLst_None, M_ID_C_ItmLst_Lvl_Off, M_ID_C_ItmLst_Lock_off, M_ID_C_IL_type_none, M_ID_C_IL_wpcat_pri_none, M_ID_C_IL_wppm_num_none, M_ID_C_IL_wppm_wgt_off }) r.set(x); r.turn(k < n, M_ID_C_ItmLst_On, M_ID_C_ItmLst_Off, Part::NOW); ask<uint64_t>(r.ui, 0x2b0, r.layout, (uint8_t)(k < n)); if (k >= n) { r.turn(false, M_ID_C_ItmLst_Focus, M_ID_C_ItmLst_Focus_Out, Part::NOW); r.text(M_ID_C_ItmLst_ItmName_txt, g.font, ""); r.text(M_mark_eqp_txt, g.font, ""); r.picture(M_ID_C_ItmLst_ItmIcon, 0); r.turn(false, M_ID_C_ItmLst_EQ_On, M_ID_C_ItmLst_EQ_Off, Part::NOW); r.stop(M_ID_C_ItmLst_Cursor_Noise); continue; } // it still has what was there before
+            const Item it = item(k); r.turn(true, M_ID_C_ItmLst_Full, M_ID_C_ItmLst_Dim, Part::NOW); r.text(M_ID_C_ItmLst_ItmName_txt, g.font, upper(it.name)); r.picture(M_ID_C_ItmLst_ItmIcon, picture_of(it.id, she())); r.text(M_mark_eqp_txt, g.font, "EQP"); r.turn(k == s_item_on, M_ID_C_ItmLst_EQ_On, M_ID_C_ItmLst_EQ_Off, Part::NOW); }
+        if (k < n && (all || hot || k == was_at)) { r.turn(hot, M_ID_C_ItmLst_Focus, M_ID_C_ItmLst_Focus_Out, all ? Part::NOW : Part::CHANGE); if (hot) r.loop(M_ID_C_ItmLst_Cursor_Noise); else r.stop(M_ID_C_ItmLst_Cursor_Noise); }
     }
     was_at = s_m_at; { const std::string t = about(item(s_m_at).id); g.items.wrap(M_ID_C_ItmLst_Help_txt, s_room[12], g.font, t); g.items.wrap(M_ID_C_ItmLst_Help_sdw_txt, s_room[13], g.font, t); } if (all) { g.items.text(M_ID_C_ItmLst_Num_txt, g.font, "[" + std::to_string(n) + "]"); mgo_bar(g.items, s_m_top, 7, n); }
 }
+// The gestures, as in Metal Gear Online: the list on the left, and on the right what is in the middle, up, down, left and right. The wheel has four more places, which are in the list of places
+struct Move { std::string id, name; }; static const int PLACE[9] = { 9, 0, 1, 2, 3, 4, 5, 6, 7 }, SHOWN[9] = { 9, 0, 4, 6, 2, 7, 3, 5, 1 }; static const char *const PLACES[9] = { "NEUTRAL", "UP", "UP RIGHT", "RIGHT", "DOWN RIGHT", "DOWN", "DOWN LEFT", "LEFT", "UP LEFT" };
+static int s_v_at, s_v_list, s_v_first; // the place that is chosen; and where the list was
+static int moves_n() { std::lock_guard<std::mutex> lk(s_wear_mtx); return (int)s_wear.move.size(); } static Move move_at(int i) { std::lock_guard<std::mutex> lk(s_wear_mtx); return i >= 0 && i < (int)s_wear.move.size() ? Move{ s_wear.move[i], s_wear.move_name[i] } : Move(); }
+static int move_on(int place) { std::lock_guard<std::mutex> lk(s_wear_mtx); return place == 9 ? s_wear.middle : s_wear.wheel[place & 7]; } static bool wheel_on() { std::lock_guard<std::mutex> lk(s_wear_mtx); return s_wear.wheel_on; }
+static void mgo_places() // the five on the right, and the four in the corners
+{
+    Mgo &g = s_mgo; int hot = -1; for (int i = 0; i < 5; i++) { const Move v = move_at(move_on(SHOWN[i])); g.items.text(MGO_APL_TXT[i], g.font, i == 0 ? "NEUTRAL" : i == 1 ? "UP" : i == 2 ? "DOWN" : i == 3 ? "LEFT" : "RIGHT"); g.items.picture(MGO_APL_ICON[i], picture_of("a:" + v.id, false)); if (SHOWN[i] == PLACE[s_v_at]) hot = i; }
+    static const char *const CORNER[4] = { "UP LEFT", "DOWN RIGHT", "DOWN LEFT", "UP RIGHT" }; if (g.more.model) for (int i = 1; i < 5; i++) { const int p = SHOWN[4 + i]; g.more.text(MGO_APL_TXT[i], g.font, CORNER[i - 1]); g.more.picture(MGO_APL_ICON[i], picture_of("a:" + move_at(move_on(p)).id, false)); if (p == PLACE[s_v_at]) hot = 4 + i; }
+    auto light = [&](Part &p, int which) { const uint64_t on = which < 0 ? (uint64_t)M_PT2_apl_dim : MGO_APL_ON[which]; if (int &s = p.state[M_PT2_apl_dim]; s == which + 2) return; else s = which + 2; for (uint64_t x : MGO_APL_ON) if (x != on) p.stop(x); for (uint64_t x : { (uint64_t)M_ID_C_PT2_apl_def, (uint64_t)M_PT2_apl_dim }) if (x != on) p.stop(x); p.play(on); };
+    light(g.items, hot < 5 && (g.more.model || hot >= 0) ? hot : -1); if (g.more.model) light(g.more, hot > 4 ? hot - 4 : -1);
+}
+static void mgo_moves(bool all)
+{
+    Mgo &g = s_mgo; const int n = moves_n(); static int was_at = -1; for (int i = 0; i < 7; i++) {
+        Part &r = g.item[i]; const int k = s_m_top + i; const bool hot = k == s_m_at; if (all) {
+            for (uint64_t x : { M_ID_C_ItmLst_Edge_Off, M_ID_C_ItmLst_New_Off, M_ID_C_ItmLst_None, M_ID_C_ItmLst_Lvl_Off, M_ID_C_ItmLst_Lock_off, M_ID_C_IL_type_none, M_ID_C_IL_wpcat_pri_none, M_ID_C_IL_wppm_num_none, M_ID_C_IL_wppm_wgt_off }) r.set(x); r.turn(k < n, M_ID_C_ItmLst_On, M_ID_C_ItmLst_Off, Part::NOW); ask<uint64_t>(r.ui, 0x2b0, r.layout, (uint8_t)(k < n)); if (k >= n) { r.picture(M_ID_C_ItmLst_ItmIcon, 0); continue; }
+            const Move v = move_at(k); bool on = false; if (k) for (int p : PLACE) on |= move_on(p) == k; r.turn(true, M_ID_C_ItmLst_Full, M_ID_C_ItmLst_Dim, Part::NOW); r.text(M_ID_C_ItmLst_ItmName_txt, g.font, upper(v.name)); r.picture(M_ID_C_ItmLst_ItmIcon, picture_of("a:" + v.id, false)); r.text(M_mark_eqp_txt, g.font, "EQP"); r.turn(on, M_ID_C_ItmLst_EQ_On, M_ID_C_ItmLst_EQ_Off, Part::NOW); }
+        if (k < n && (all || hot || k == was_at)) { r.turn(hot, M_ID_C_ItmLst_Focus, M_ID_C_ItmLst_Focus_Out, all ? Part::NOW : Part::CHANGE); if (hot) r.loop(M_ID_C_ItmLst_Cursor_Noise); else r.stop(M_ID_C_ItmLst_Cursor_Noise); }
+    }
+    was_at = s_m_at; if (all) { g.items.text(M_ID_C_ItmLst_Num_txt, g.font, "[" + std::to_string(n) + "]"); mgo_bar(g.items, s_m_top, 7, n); for (uint64_t x : { (uint64_t)M_ID_C_ItmLst_Help_txt, (uint64_t)M_ID_C_ItmLst_Help_sdw_txt }) g.items.text(x, g.font, ""); mgo_places(); }
+}
+static void mgo_choose() { mgo_places(); } // which place: the box that is lit
 static uint32_t shade_id() { return s_m_which ? I_SECOND : I_COLOUR; }
 static void mgo_tiles(bool all) // the forty that one sees, five next to each other
 {
     Mgo &g = s_mgo; const uint32_t id = shade_id(); const int n = (int)wear_count(id), on = s_m_had[s_m_which]; static int was_at = -1; for (int i = 0; i < 40; i++) {
         Part &t = g.tile[i]; const int k = s_m_top * 5 + i; const bool hot = k == s_m_at; if (all) {
-            for (uint64_t x : { M_ID_C_Pallet_Edge_Off, M_ID_C_Pallet_New_Off }) t.play(x); t.turn(k < n, M_ID_C_Pallet_On, M_ID_C_Pallet_Off); ask<uint64_t>(t.ui, 0x2b0, t.layout, (uint8_t)(k < n)); if (k >= n) { t.play(M_ID_C_Pallet_FocusOut); t.picture(M_ID_C_PalletIcon, 0); t.turn(false, M_ID_C_Pallet_EQ_On, M_ID_C_Pallet_EQ_Off); continue; }
-            uint64_t p = 0; uint32_t c = 0; swatch_tile(wear_shade(id, k), &p, &c); t.play(M_ID_C_Pallet_Full); t.turn(p != 0, M_ID_C_Pallet_Pallet, M_ID_C_Pallet_None); t.picture(M_ID_C_PalletIcon, p); t.turn(k == on, M_ID_C_Pallet_EQ_On, M_ID_C_Pallet_EQ_Off); }
-        if (k < n && (all || hot || k == was_at)) { t.turn(hot, M_ID_C_Pallet_Focus, M_ID_C_Pallet_FocusOut); if (hot) t.loop(M_ID_C_Pallet_Cursor_Noise); else t.stop(M_ID_C_Pallet_Cursor_Noise); }
+            for (uint64_t x : { M_ID_C_Pallet_Edge_Off, M_ID_C_Pallet_New_Off }) t.set(x); t.turn(k < n, M_ID_C_Pallet_On, M_ID_C_Pallet_Off, Part::NOW); ask<uint64_t>(t.ui, 0x2b0, t.layout, (uint8_t)(k < n)); if (k >= n) { t.turn(false, M_ID_C_Pallet_Focus, M_ID_C_Pallet_FocusOut, Part::NOW); t.picture(M_ID_C_PalletIcon, 0); t.turn(false, M_ID_C_Pallet_EQ_On, M_ID_C_Pallet_EQ_Off, Part::NOW); continue; }
+            uint64_t p = 0; uint32_t c = 0; swatch_tile(wear_shade(id, k), &p, &c); t.set(M_ID_C_Pallet_Full); t.turn(p != 0, M_ID_C_Pallet_Pallet, M_ID_C_Pallet_None, Part::NOW); t.picture(M_ID_C_PalletIcon, p); t.turn(k == on, M_ID_C_Pallet_EQ_On, M_ID_C_Pallet_EQ_Off, Part::NOW); }
+        if (k < n && (all || hot || k == was_at)) { t.turn(hot, M_ID_C_Pallet_Focus, M_ID_C_Pallet_FocusOut, all ? Part::NOW : Part::CHANGE); if (hot) t.loop(M_ID_C_Pallet_Cursor_Noise); else t.stop(M_ID_C_Pallet_Cursor_Noise); }
     }
     was_at = s_m_at; if (all) mgo_bar(g.common, s_m_top, 8, (n + 4) / 5);
 }
 static void mgo_swatches() // the first and the second colour
 {
     Mgo &g = s_mgo; const bool both = s_m_kinds == 3; g.common.turn(both, M_ID_C_SwatchMenu_On, M_ID_C_SwatchMenu_Off); if (!both) return; static const uint64_t PIC[4] = { M_ID_C_Sel_ButtonTxts, M_ID_C_Sel_CP1, M_ID_C_Sel_CP2, M_ID_C_Sel_ButtonTxts };
-    for (int i = 0; i < 4; i++) { Part &t = g.swatch[i]; t.play(M_ID_C_Selector_New_Off); t.stop(M_ID_C_SelectorIcon_Off); t.play(PIC[i]); t.play(M_ID_C_SelectorIcon_Full); const bool on = i == 1 + s_m_which; t.turn(on, M_ID_C_SelectorIcon_Focus, M_ID_C_SelectorIcon_FocusOut); } mgo_sides(g.swatch[0], g.swatch[3], 4);
+    for (int i = 0; i < 4; i++) { Part &t = g.swatch[i]; t.set(M_ID_C_Selector_New_Off); t.stop(M_ID_C_SelectorIcon_Off); t.set(PIC[i]); t.set(M_ID_C_SelectorIcon_Full); const bool on = i == 1 + s_m_which; t.turn(on, M_ID_C_SelectorIcon_Focus, M_ID_C_SelectorIcon_FocusOut); } mgo_sides(g.swatch[0], g.swatch[3], 4);
 }
 static const int MGO_ORDER[4] = { 0, 2, 3, 1 }; // as its tabs are
 static void mgo_view(bool all) // the page with all four kinds, and what is on: CharacterModGearOverview
 {
     Mgo &g = s_mgo; static const uint64_t KIND[4] = { M_ID_C_GearOV_HG, M_ID_C_GearOV_VE, M_ID_C_GearOV_SU, M_ID_C_GearOV_ACC }; for (int i = 0; i < 4; i++) {
-        Part &r = g.piece[i]; const int slot = MGO_ORDER[i]; const bool hot = i == s_m_at; if (all) { const uint64_t p = picture_of(wear_id(slot), she()); r.play(KIND[i]); r.play(M_ID_C_GearOV_NEW_Off); r.play(M_ID_C_GearOV_Full); r.turn(p != 0, M_ID_C_GearOV_Gear, M_ID_C_GearOV_None); r.picture(M_ID_C_GearOV_Icon, p); r.picture(M_ID_C_GearOV_Icon_ref, p); const std::string n = upper(wear_now(slot)); for (uint64_t x : { (uint64_t)M_ID_C_GearOV_txt, (uint64_t)M_ID_C_GearOV_sdw_txt }) r.text(x, g.font, n.empty() ? "NONE" : n); }
-        r.turn(hot, M_ID_C_GearOV_FocusIn, M_ID_C_GearOV_FocusOut); if (hot) r.loop(M_ID_GearOV_Cursor_Noise); else r.stop(M_ID_GearOV_Cursor_Noise); }
+        Part &r = g.piece[i]; const int slot = MGO_ORDER[i]; const bool hot = i == s_m_at; if (all) { const uint64_t p = picture_of(wear_id(slot), she()); r.set(KIND[i]); r.set(M_ID_C_GearOV_NEW_Off); r.set(M_ID_C_GearOV_Full); r.turn(p != 0, M_ID_C_GearOV_Gear, M_ID_C_GearOV_None, Part::NOW); r.picture(M_ID_C_GearOV_Icon, p); r.picture(M_ID_C_GearOV_Icon_ref, p); const std::string n = upper(wear_now(slot)); for (uint64_t x : { (uint64_t)M_ID_C_GearOV_txt, (uint64_t)M_ID_C_GearOV_sdw_txt }) r.text(x, g.font, n.empty() ? "NONE" : n); }
+        r.turn(hot, M_ID_C_GearOV_FocusIn, M_ID_C_GearOV_FocusOut, all ? Part::NOW : Part::CHANGE); if (hot) r.loop(M_ID_GearOV_Cursor_Noise); else r.stop(M_ID_GearOV_Cursor_Noise); }
     const std::string t = about(wear_id(MGO_ORDER[s_m_at & 3])); g.view.wrap(M_C_GearOV_Desc_txt, s_room[14], g.font, t); g.view.wrap(M_C_GearOV_Desc_sdw_txt, s_room[15], g.font, t);
 }
 static void mgo_sex(bool all) // him or her: CharacterModGenderEdit. The sign and the word of each are set there, too
 {
-    Mgo &g = s_mgo; if (all) { for (uint64_t x : { M_ID_C_PT1_On, M_ID_C_PT1_Chr_Bracket_Off, M_ID_C_PT1_Chr_Hide, M_ID_C_PT1_ChrDesc_Off, M_ID_C_PT1_Class_Hide, M_ID_C_PT1_LO_Hide, M_ID_C_PT1_Menu_Hide, M_ID_C_PT1_NONE, M_ID_C_PT1_LND_Off }) g.page.play(x); g.page.turn(true, M_ID_C_PT1_Gender_On, M_ID_C_PT1_Gender_Off); }
-    for (int i = 0; i < 2; i++) { Part &r = g.sex[i]; if (all) { r.play(i ? M_ID_C_Gender_Female : M_ID_C_Gender_Male); const std::string t = i ? mgo_say(0x915dd5a1, "FEMALE") : mgo_say(0xfdf355b1, "MALE"); for (uint64_t x : { (uint64_t)M_ID_C_Gender_txt, (uint64_t)M_ID_C_Gender_sdw_txt }) r.text(x, g.font, t); } r.turn(i == s_m_at, M_ID_C_Gender_Focus, M_ID_C_Gender_FocusOut); }
+    Mgo &g = s_mgo; if (all) { for (uint64_t x : { M_ID_C_PT1_On, M_ID_C_PT1_Chr_Bracket_Off, M_ID_C_PT1_Chr_Hide, M_ID_C_PT1_ChrDesc_Off, M_ID_C_PT1_Class_Hide, M_ID_C_PT1_LO_Hide, M_ID_C_PT1_Menu_Hide, M_ID_C_PT1_NONE, M_ID_C_PT1_LND_Off }) g.page.set(x); g.page.turn(true, M_ID_C_PT1_Gender_On, M_ID_C_PT1_Gender_Off, Part::OPEN); }
+    for (int i = 0; i < 2; i++) { Part &r = g.sex[i]; if (all) { r.set(i ? M_ID_C_Gender_Female : M_ID_C_Gender_Male); const std::string t = i ? mgo_say(0x915dd5a1, "FEMALE") : mgo_say(0xfdf355b1, "MALE"); for (uint64_t x : { (uint64_t)M_ID_C_Gender_txt, (uint64_t)M_ID_C_Gender_sdw_txt }) r.text(x, g.font, t); } r.turn(i == s_m_at, M_ID_C_Gender_Focus, M_ID_C_Gender_FocusOut, all ? Part::NOW : Part::CHANGE); }
+}
+static void mgo_sign(Part &r, uint64_t pic) { static const uint64_t ALL[6] = { M_LOMenu_Avatar, M_LOMenu_AscLock, M_LOMenu_Gear, M_LOMenu_appeal, M_LOMenu_LO, M_LOMenu_AscUnlock }; for (uint64_t x : ALL) if (x != pic) r.stop(x); r.set(pic); }
+static void mgo_main(bool all) // the first page: the kind of picture that each row has, its name, and what is said about it
+{
+    Mgo &g = s_mgo; static const struct { uint64_t pic; MgoText name, about; } R[6] = { { M_LOMenu_Avatar, { "FACE", 0 }, { "Edit your avatar's face.", 0xbde380a6 } }, { M_LOMenu_AscLock, { "VOICE", 0x6b5e2bb3 }, { "Choose your avatar's voice and its pitch.", 0 } }, { M_LOMenu_Gear, { "GEAR", 0x871280e7 }, { "Edit the appearance of your character and gear.", 0x9937fbf1 } }, { M_LOMenu_appeal, { "GESTURES", 0 }, { "Choose your gestures, and where they are on the wheel.", 0 } }, { M_LOMenu_LO, { "PRESETS", 0x7df1a3a0 }, { "Keep whole avatars, and change between them.", 0 } }, { M_LOMenu_AscUnlock, { "USE THIS AVATAR", 0 }, { "Go out as this avatar.", 0 } } };
+    if (all) for (int k = 0; k < 2; k++) { Part &p = g.main[k]; for (uint64_t x : { M_ID_C_PT1_On, /* not Chr_Bracket_Off, which moves the description and makes it go */ M_ID_C_PT1_Chr_Hide, M_ID_C_PT1_Class_Hide, M_ID_C_PT1_LO_Hide, M_ID_C_PT1_NONE, M_ID_C_PT1_LND_Off, M_ID_C_PT1_Gender_Off }) p.set(x); p.turn(true, M_PT1_Menu_Show, M_ID_C_PT1_Menu_Hide, Part::OPEN); p.turn(!k, M_PT1_ChrDesc_On, M_ID_C_PT1_ChrDesc_Off, Part::OPEN); }
+    for (int i = 0; i < 6; i++) { Part &r = g.row[i]; const bool hot = i == s_m_at; if (all) { ask<uint64_t>(r.ui, 0x2b0, r.layout, (uint8_t)1); r.turn(true, M_LOMenu_On, M_LOMenu_Off, Part::NOW); mgo_sign(r, R[i].pic); r.text(M_LOMenu_txt, g.font, mgo_say(R[i].name.info, R[i].name.id)); } r.turn(hot, M_LOMenu_Focus, M_LOMenu_Focus_Out, all ? Part::NOW : Part::CHANGE); if (hot) r.loop(M_LOMenu_Noise); else r.stop(M_LOMenu_Noise); }
+    const std::string t = mgo_say(R[s_m_at].about.info, R[s_m_at].about.id); g.main[0].wrap(M_Chr_Desc_txt, s_room[16], g.font, t); g.main[0].wrap(M_Chr_Desc_sdw_txt, s_room[17], g.font, t);
 }
 static void mgo_show(int what) // 0 nothing of it, 1 the pieces, 2 the colours, 3 all four kinds
 {
-    Mgo &g = s_mgo; if (!g.ok) return; const int was = s_mgo_on; s_mgo_on = what; const uint64_t ui = g.items.ui; auto see = [&](Part &p, bool on) { ask<uint64_t>(ui, 0x2b0, p.layout, (uint8_t)on); }; see(g.common, what != 0); see(g.items, what == 1); see(g.view, what == 3); see(g.page, what == 4); if ((was != 0) != (what != 0)) crumb_place(what != 0); if (!what) return;
-    if (!was) { for (uint64_t x : { M_ID_C_PT2_ItmPool_Hide, M_ID_C_PT2_GearPrm_hide, M_ID_C_PT2_sublist_off, M_ID_C_PT2_apl_info_off, M_ID_C_PT2_apl_def, M_ID_C_PT2_GPrm_col_def }) g.items.play(x); for (uint64_t x : { M_ID_C_PT3_On, M_ID_C_PT3_WepParams_Hide, M_ID_C_PT3_WepStack_Hide, M_ID_C_PT3_LOStack_Hide, M_ID_C_PT3_Ammo_off, M_ID_C_PT3_color_off, M_ID_C_PT3_option_off }) g.view.play(x);
-        for (uint64_t x : { M_ID_C_On, M_ID_C_setin, M_ID_C_mode_def, M_ID_C_charainfo_off, M_ID_C_PopUp_Off, M_ID_C_Version_Off, M_ID_C_CTXT1_Off, M_ID_C_CTXT2_Off, M_ID_C_CHlp_On, M_ID_C_Params_On, M_ID_C_Params_Weight_Off, M_ID_C_Directry_On, M_ID_C_ClassIcon_Off }) g.common.play(x); }
-    if (what != 2) { g.common.turn(false, M_ID_CC_Pallet_On, M_ID_CC_Pallet_Off); g.common.play(M_ID_C_SwatchMenu_Off); g.common.play(M_ID_C_Slider_off); g.common.turn(what != 4, M_ID_C_Selector_Show, M_ID_C_Selector_Hide); if (what != 4) mgo_tabs(); }
-    if (what == 4) mgo_sex(true);
-    if (what == 1) { g.items.play(M_ID_C_PT2_On); g.items.turn(true, M_ID_C_PT2_ItmLst_Show, M_ID_C_PT2_ItmLst_Hide); g.items.turn(true, M_ID_C_PT2_ItmLstLoc_Setin, M_ID_C_PT2_ItmLstLoc_Setout); mgo_items(true); }
-    if (what == 3) { g.view.turn(true, M_ID_C_PT3_GearOV_Show, M_ID_C_PT3_GearOV_Hide); g.view.turn(true, M_ID_C_PT3_GearOV_Loc_Setin, M_ID_C_PT3_GearOV_Loc_Setout); mgo_view(true); }
-    if (what == 2) { g.common.turn(false, M_ID_C_Selector_Show, M_ID_C_Selector_Hide); g.common.turn(true, M_ID_CC_Pallet_On, M_ID_CC_Pallet_Off); g.common.turn(true, M_ID_C_Pallet_Setin, M_ID_C_Pallet_Setout); g.common.play(M_ID_C_Slider_on); for (uint64_t n : { (uint64_t)M_ID_C_Pallet_txt, (uint64_t)M_ID_C_Pallet_txt_sdw }) g.common.text(n, g.font, ""); mgo_swatches(); mgo_tiles(true); }
+    Mgo &g = s_mgo; if (!g.ok) return; const int was = s_mgo_on; s_mgo_on = what; const uint64_t ui = g.items.ui; auto see = [&](Part &p, bool on) { ask<uint64_t>(ui, 0x2b0, p.layout, (uint8_t)on); }; see(g.common, what != 0); const bool moves = what == 5 || what == 6; see(g.items, what == 1 || moves); if (g.more.layout) see(g.more, moves); if (g.main[0].layout) see(g.main[0], what == 7); if (g.main[1].layout) see(g.main[1], what == 7); see(g.view, what == 3); see(g.page, what == 4); const Part::How bar = was ? Part::CHANGE : Part::OPEN, list = was == 1 || was == 5 || was == 6 ? Part::CHANGE : Part::OPEN; if ((was != 0) != (what != 0)) crumb_place(what != 0); if (!what) return;
+    if (!was) { for (uint64_t x : { M_ID_C_PT2_ItmPool_Hide, M_ID_C_PT2_GearPrm_hide, M_ID_C_PT2_GPrm_col_def }) g.items.set(x); for (uint64_t x : { M_ID_C_PT3_On, M_ID_C_PT3_WepParams_Hide, M_ID_C_PT3_WepStack_Hide, M_ID_C_PT3_LOStack_Hide, M_ID_C_PT3_Ammo_off, M_ID_C_PT3_color_off, M_ID_C_PT3_option_off }) g.view.set(x);
+        for (uint64_t x : { M_ID_C_On, M_ID_C_mode_def, M_ID_C_charainfo_off, M_ID_C_PopUp_Off, M_ID_C_Version_Off, M_ID_C_CTXT1_Off, M_ID_C_CTXT2_Off, M_ID_C_CHlp_On, M_ID_C_Params_On, M_ID_C_Params_Weight_Off, M_ID_C_Directry_On, M_ID_C_ClassIcon_Off }) g.common.set(x); g.common.play(M_ID_C_setin); }
+    if (what != 2) { g.common.turn(false, M_ID_CC_Pallet_On, M_ID_CC_Pallet_Off, bar); g.common.turn(false, M_ID_C_SwatchMenu_On, M_ID_C_SwatchMenu_Off, bar); g.common.turn(false, M_ID_C_Slider_on, M_ID_C_Slider_off, bar); g.common.turn(what < 4, M_ID_C_Selector_Show, M_ID_C_Selector_Hide, bar); if (what < 4) mgo_tabs(); }
+    if (what == 4) mgo_sex(true); if (what == 7) mgo_main(true); 
+    if (moves && g.more.model) { for (uint64_t x : { M_ID_C_PT2_On, M_ID_C_PT2_ItmPool_Hide, M_ID_C_PT2_GearPrm_hide, M_ID_C_PT2_GPrm_col_def, M_ID_C_PT2_ItmLst_Hide, M_ID_C_PT2_sublist_off }) g.more.set(x); g.more.turn(true, M_PT2_apl_info_on, M_ID_C_PT2_apl_info_off, was == 5 || was == 6 ? Part::CHANGE : Part::OPEN); }
+    if (moves) { g.items.set(M_ID_C_PT2_On); g.items.turn(true, M_PT2_apl_info_on, M_ID_C_PT2_apl_info_off, list); g.items.turn(true, M_ID_C_PT2_ItmLst_Show, M_ID_C_PT2_ItmLst_Hide, list); g.items.turn(what == 5, M_ID_C_PT2_ItmLstLoc_Setin, M_ID_C_PT2_ItmLstLoc_Setout, list); /* the second one is what is seen moving */ g.items.turn(false, M_PT2_sublist_on, M_ID_C_PT2_sublist_off, list); if (what == 5) mgo_moves(true); else mgo_choose(); }
+    if (what == 1) { g.items.turn(false, M_PT2_apl_info_on, M_ID_C_PT2_apl_info_off, list); g.items.turn(false, M_PT2_sublist_on, M_ID_C_PT2_sublist_off, list); g.items.set(M_ID_C_PT2_On); g.items.turn(true, M_ID_C_PT2_ItmLst_Show, M_ID_C_PT2_ItmLst_Hide, list); g.items.turn(true, M_ID_C_PT2_ItmLstLoc_Setin, M_ID_C_PT2_ItmLstLoc_Setout, list); mgo_items(true); }
+    if (what == 3) { g.view.turn(true, M_ID_C_PT3_GearOV_Show, M_ID_C_PT3_GearOV_Hide, was == 3 ? Part::CHANGE : Part::OPEN); g.view.turn(true, M_ID_C_PT3_GearOV_Loc_Setin, M_ID_C_PT3_GearOV_Loc_Setout, was == 3 ? Part::CHANGE : Part::OPEN); mgo_view(true); }
+    if (what == 2) { g.common.turn(false, M_ID_C_Selector_Show, M_ID_C_Selector_Hide, bar); g.common.turn(true, M_ID_CC_Pallet_On, M_ID_CC_Pallet_Off, was == 2 ? Part::CHANGE : Part::OPEN); g.common.turn(true, M_ID_C_Pallet_Setin, M_ID_C_Pallet_Setout, was == 2 ? Part::CHANGE : Part::OPEN); g.common.turn(true, M_ID_C_Slider_on, M_ID_C_Slider_off); for (uint64_t n : { (uint64_t)M_ID_C_Pallet_txt, (uint64_t)M_ID_C_Pallet_txt_sdw }) g.common.text(n, g.font, ""); mgo_swatches(); mgo_tiles(true); }
     s_m_help = -1; mgo_where();
 }
+static bool framed(int page) { return s_mgo.ok && s_mgo.first && (page == VOICES || page == PRESETS); } // the game's own list, with Metal Gear Online's lines and buttons around it
+static bool framed_top() { if (s_mgo_on != 10) return false; mgo_where(); return true; }
 static bool pressed(uint8_t *m, uint64_t what) { return (uint8_t)ask<uint64_t>(n64(m, 0x10), 0x30, what); }
 int gear_held(); static int stepped(uint8_t *m) // 1 up, 2 down, 3 left, 4 right. Again and again while it is held
 {
@@ -1293,18 +1380,27 @@ enum { MGO_STEP = 0x20 }; // a step that the game's menu doesn't know: it only g
 static void mgo_top(uint8_t *) { mgo_where(); }
 static bool mgo_open(uint8_t *m, int slot)
 {
-     if (!s_mgo.ok) return false; s_slot = slot; items_take(slot); s_drawn = s_worn; const int n = (int)s_items.size(); s_m_at = s_item_on; s_m_top = std::max(0, std::min(s_item_on - 3, n - 7)); s_item_row = s_item_on; s_item_since = GetTickCount(); if (!s_mgo_on) base_call(m, 0x162c380), put("editor: Metal Gear Online's list is open, %d pieces", n);
+     if (!s_mgo.ok) return false; s_slot = slot; items_take(slot); s_drawn = s_worn; const int n = (int)s_items.size(); s_m_at = s_item_on; s_m_top = std::max(0, std::min(s_item_on - 3, n - 7)); s_item_row = s_item_on; s_item_since = GetTickCount(); list_shut(m); if (!s_mgo_on) put("editor: Metal Gear Online's list is open, %d pieces", n);
     n32(m, 0x70) = MGO_STEP; n32(m, 0x7c0) = ITEMS; mgo_show(1); mgo_top(m); return true;
+}
+static bool mgo_open_moves(uint8_t *m)
+{
+    if (!s_mgo.ok || !s_mgo.moves || moves_n() < 2) return false; list_shut(m); if (!s_mgo_on) put("editor: Metal Gear Online's gestures are open, %d", moves_n()); s_m_at = std::max(1, std::min(s_v_list, moves_n() - 1)); s_m_top = std::max(0, std::min(s_v_first, moves_n() - 7)); if (s_m_at < s_m_top || s_m_at > s_m_top + 6) s_m_top = std::max(0, std::min(s_m_at - 3, moves_n() - 7)); s_drawn = s_worn; n32(m, 0x70) = MGO_STEP; n32(m, 0x7c0) = ITEMS; mgo_show(6); mgo_top(m); return true;
 }
 static bool mgo_open_view(uint8_t *m, int row) // all four kinds
 {
-    if (!s_mgo.ok) return false; if (!s_mgo_on) base_call(m, 0x162c380), put("editor: Metal Gear Online's overview is open"); s_m_at = row; s_slot = MGO_ORDER[row]; s_drawn = s_worn; n32(m, 0x70) = MGO_STEP; n32(m, 0x7c0) = ITEMS; mgo_show(3); mgo_top(m); return true;
+    if (!s_mgo.ok) return false; list_shut(m); if (!s_mgo_on) put("editor: Metal Gear Online's overview is open"); s_m_at = row; s_slot = MGO_ORDER[row]; s_drawn = s_worn; n32(m, 0x70) = MGO_STEP; n32(m, 0x7c0) = ITEMS; mgo_show(3); mgo_top(m); return true;
 }
-static bool s_listed, s_sex_next, s_sex_left; // the game's list was open once; the page for him or her comes first; it was left, and that may be asked about
-static void mgo_close(uint8_t *m, int row = R_GEAR) { mgo_show(0); hint(0); n32(m, 0x70) = 6; go(m, 6); on_page(m, START, row); if (!s_listed) n32(m, 0x78) = 5; s_listed = true; }
+static bool mgo_open_first(uint8_t *m, int row); static bool s_listed, s_sex_next, s_sex_left, s_first_left; static int s_first_row = -1; /* where the cursor was when something was asked */ // the game's list was open once; the page for him or her comes first; it was left, and that may be asked about
+static bool mgo_open_first(uint8_t *m, int row) // what can be customized
+{
+    if (!s_mgo.ok || !s_mgo.first) return false; list_shut(m); s_m_at = row >= 0 && row < 6 ? row : 0; s_first_left = false; s_first_row = -1; s_drawn = s_worn; n32(m, 0x70) = MGO_STEP; n32(m, 0x7c0) = ITEMS; mgo_show(7); mgo_top(m); return true;
+}
+static void mgo_leave(uint8_t *m, int page, int row) { mgo_show(framed(page) ? 10 : 0); hint(0); n32(m, 0x70) = 6; go(m, 6); on_page(m, page, row); if (!s_listed) n32(m, 0x78) = 5; s_listed = true; } // to a page of the game's own kind
+static void mgo_close(uint8_t *m, int row = R_GEAR) { if (mgo_open_first(m, row)) return; mgo_show(0); hint(0); n32(m, 0x70) = 6; go(m, 6); on_page(m, START, row); if (!s_listed) n32(m, 0x78) = 5; s_listed = true; }
 static bool mgo_open_sex(uint8_t *m) // whom to customize, before everything else
 {
-    if (!s_mgo.ok || !s_mgo.both || !gear_can_woman()) return false; if (s_listed && !s_mgo_on) base_call(m, 0x162c380); s_m_at = s_she; s_item_since = GetTickCount(); n32(m, 0x70) = MGO_STEP; n32(m, 0x7c0) = ITEMS; mgo_show(4); mgo_top(m); put("editor: him or her is asked, it is %s", s_she ? "her" : "him"); return true;
+    if (!s_mgo.ok || !s_mgo.both || !gear_can_woman()) return false; list_shut(m); s_m_at = s_she; s_item_since = GetTickCount(); n32(m, 0x70) = MGO_STEP; n32(m, 0x7c0) = ITEMS; mgo_show(4); mgo_top(m); put("editor: him or her is asked, it is %s", s_she ? "her" : "him"); return true;
 }
 static int s_next_slot = -1; static LONG s_next_after; int gear_edit_tab() { for (int i = 0; i < 4; i++) if (WEAR_ORDER[i] == s_slot) return i; return 0; }
 static void items_menu(uint8_t *m, int row, bool ok, bool back) // true as in Metal Gear Online: OK equips, and leaving takes off what was only tried on
@@ -1317,21 +1413,41 @@ static void items_menu(uint8_t *m, int row, bool ok, bool back) // true as in Me
     if (p & 32 && shades) { equip(); piece_rows(); if (s_piece.n) { s_drawn = s_worn; s_piece.text[3] = T_SLOT + s_slot; menu_sound(m, 9); to_page(m, PIECE, 0); return; } }
     if (ok) { equip(); menu_sound(m, 9); return; } if (back) { item_try(s_item_on); to_page(m, GEAR, gear_edit_tab()); }
 }
+static void use_this(uint8_t *m) { n32((uint8_t *)n64(m, 0x48), 0x50) = 1; ((void (*)(uint8_t *, float, float, float))(s_ed_exe + 0x1629710))(m - 0x20, 0, 0, 0); go(m, 12); n32(m, 0x7c0) = START; }
 static int s_own_page = START, s_own_row; // where to go on after the face
 static void mgo_colours(int which) { s_m_which = which; const int n = (int)wear_count(shade_id()); s_m_at = s_m_had[which]; s_m_top = std::max(0, std::min(s_m_at / 5 - 3, (n + 4) / 5 - 8)); s_item_since = GetTickCount(); s_item_row = s_m_at; s_m_drawn = s_worn; mgo_show(2); }
-static void mgo_redraw() { s_m_help = -1; if (s_mgo_on == 4) return; if (s_mgo_on != 2) mgo_sides(s_mgo.tab[0], s_mgo.tab[6], 0); else if (s_m_kinds == 3) mgo_sides(s_mgo.swatch[0], s_mgo.swatch[3], 4); }
+static void mgo_redraw() { s_m_help = -1; if (s_mgo_on >= 4) return; if (s_mgo_on != 2) mgo_sides(s_mgo.tab[0], s_mgo.tab[6], 0); else if (s_m_kinds == 3) mgo_sides(s_mgo.swatch[0], s_mgo.swatch[3], 4); }
 static void mgo_menu(uint8_t *m) // OK equips, and leaving takes off what was only tried on
 {
-    if (!s_other && InterlockedExchange(&s_again, 0)) { s_sex_next = s_mgo_on == 4; s_own_page = START; s_own_row = s_sex_next ? 0 : R_GEAR; mgo_show(0); leave_to(m, 1); } if (leaving(m)) return; if (!s_mgo_on) { mgo_close(m); return; }
+    if (!s_other && InterlockedExchange(&s_again, 0)) { s_sex_next = s_mgo_on == 4; s_own_page = START; s_own_row = s_sex_next ? 0 : s_mgo_on == 7 ? s_m_at : s_mgo_on > 4 ? R_MOVES : R_GEAR; mgo_show(0); leave_to(m, 1); } if (leaving(m)) return; if (!s_mgo_on || s_mgo_on == 10) { mgo_close(m, s_first_row >= 0 ? s_first_row : R_GEAR); return; } // such as after a no to going out: it goes back to the step it came from
     if (s_next_slot >= 0) { if (s_polls - s_next_after < 2) return; const int to = s_next_slot; s_next_slot = -1; if (to < 4) mgo_open(m, to); else mgo_open_view(m, to - 4); return; } if (asking()) { InterlockedExchange(&s_press, 0); hint(256); return; }
     const DWORD now = GetTickCount(); const bool ok = pressed(m, 0x31443165e927ull), back = !ok && pressed(m, 0x26b0735eeae0ull); LONG p = InterlockedExchange(&s_press, 0); const int to = stepped(m);
     static DWORD side; if (pressed(m, 0xd973f4bc8728ull)) p |= 64; if (pressed(m, 0xb420cfb11a5bull)) p |= 128; if (p & 192) { if (now - side < 200) p &= ~192; else side = now; } // the game's own LB and RB, and those that Cipher sees: the same press counts once
-    auto next = [&](int slot) { s_next_after = s_polls; s_next_slot = slot; }; auto help = [&](int page, const std::string &line, int what) { page = page * 32 + what; if (page != s_m_help) s_m_help = page, mgo_help(line, what); };
+    auto next = [&](int slot) { s_next_after = s_polls; s_next_slot = slot; }; auto help = [&](int page, const std::string &line, int what) { page = page * 4096 + what; if (page != s_m_help) s_m_help = page, mgo_help(line, what); };
     static int kind = -1, again; static DWORD since; if (const int k = pad_kind(); k != kind) kind = k, again = 3, since = now, mgo_redraw(); else if (again && now - since > 250) again--, since = now, mgo_redraw(); // keys or buttons: the game notices it by itself, and can be a little later
     if (s_mgo_on == 4) { // the one under the cursor comes, as there
         hint(256); help(3, mgo_say(0xe1cba1cf, "Select your gender."), 0); auto be = [&] { const bool her = s_m_at == 1; if (s_she == her) return; s_she = her; s_voiced[her] = -2; wear_want(W_BODY, 0, her); put("editor: the other body, %s", her ? "her" : "him"); };
         if (to == 1 || to == 2) { s_m_at ^= 1; s_item_since = now; menu_sound(m, 8); mgo_sex(false); } else if (now - s_item_since > 400) be();
         if (ok) { be(); menu_sound(m, 9); mgo_close(m, R_FACE); } else if (back) { menu_sound(m, 10); mgo_show(0); hint(0); s_sex_left = true; n32(m, 0x70) = ((int (*)(uint8_t *, int))(s_ed_exe + 0x1628b30))(m - 0x20, 6); } return;
+    }
+    if (s_mgo_on == 7) {
+        const bool named = own_name_at() != nullptr; hint(256 | (named ? 32 : 0)); help(6, "", named ? H_NAME : 0); if (g_typing) return; if (p & 32 && named) { name_start(4); menu_sound(m, 9); return; }
+        if (to == 1 || to == 2) { s_m_at = (s_m_at + (to == 2 ? 1 : 5)) % 6; menu_sound(m, 8); mgo_main(false); } const int row = s_m_at;
+        if (back) { menu_sound(m, 10); if (mgo_open_sex(m)) return; mgo_show(0); hint(0); s_first_left = true; s_first_row = row; n32(m, 0x428) &= ~2; n32(m, 0x70) = ((int (*)(uint8_t *, int))(s_ed_exe + 0x1628b30))(m - 0x20, 6); return; } if (!ok) return; menu_sound(m, 9);
+        if (row == R_FACE) { s_own_page = START; s_own_row = R_FACE; mgo_show(0); leave_to(m, 2); } else if (row == R_VOICE) mgo_leave(m, VOICES, 0); else if (row == R_GEAR) mgo_open_view(m, 0); else if (row == R_MOVES) { if (!mgo_open_moves(m)) mgo_leave(m, P_MOVES, 0); } else if (row == R_PRESETS) mgo_leave(m, PRESETS, 0);
+        else { mgo_show(10); help(7, "", 0); hint(0); use_this(m); s_first_row = R_USE; } return;
+    }
+    if (s_mgo_on == 5) {
+        const int n = moves_n(); const bool there = wheel_on(); hint(32 | 256 | 512); help(4, mgo_say(0, "Select an action."), (s_m_at ? H_LOOK : 0) | (there ? H_NO_WHEEL : H_WHEEL)); if (s_drawn != s_worn) { s_drawn = s_worn; mgo_moves(true); }
+        if (to == 1 || to == 2) { const int top = s_m_top; s_m_at = (s_m_at + (to == 2 ? 1 : n - 1)) % n; if (s_m_at < s_m_top) s_m_top = s_m_at; if (s_m_at > s_m_top + 6) s_m_top = s_m_at - 6; menu_sound(m, 8); mgo_moves(top != s_m_top); s_v_list = s_m_at; s_v_first = s_m_top; }
+        if (p & 512) { wear_want(W_GESTURE, 8, !there); menu_sound(m, 9); return; } if (p & 32) { const int g = gesture_find(move_at(s_m_at).id); if (g >= 0 && s_m_at) { if (gesture_stands()) InterlockedExchange(&s_show, g); else world_gesture(g); menu_sound(m, 9); } return; }
+        if (ok) { wear_want(W_GESTURE, PLACE[s_v_at], s_m_at); menu_sound(m, 9); put("editor: gesture %s goes %s", move_at(s_m_at).id.c_str(), PLACES[s_v_at]); } else if (back) menu_sound(m, 10); if (ok || back) mgo_show(6); return;
+    }
+    if (s_mgo_on == 6) { // where first, and then which one, as in Metal Gear Online
+        const bool there = wheel_on(); const int has = move_on(PLACE[s_v_at]); hint(32 | 256 | 512); help(5, mgo_say(0, "Select a slot."), (has ? H_LOOK : 0) | (there ? H_NO_WHEEL : H_WHEEL)); if (s_drawn != s_worn) { s_drawn = s_worn; mgo_choose(); }
+        if (to) { static const int G[3][3] = { { 8, 1, 2 }, { 7, 0, 3 }, { 6, 5, 4 } }; int y = 1, x = 1; for (int i = 0; i < 9; i++) if (G[i / 3][i % 3] == s_v_at) y = i / 3, x = i % 3; const int ny = std::max(0, std::min(2, y + (to == 1 ? -1 : to == 2 ? 1 : 0))), nx = std::max(0, std::min(2, x + (to == 3 ? -1 : to == 4 ? 1 : 0))); if (G[ny][nx] != s_v_at) { s_v_at = G[ny][nx]; menu_sound(m, 8); mgo_choose(); } }
+        if (p & 512) { wear_want(W_GESTURE, 8, !there); menu_sound(m, 9); return; } if (p & 32) { const int g = gesture_find(move_at(has).id); if (g >= 0 && has) { if (gesture_stands()) InterlockedExchange(&s_show, g); else world_gesture(g); menu_sound(m, 9); } return; }
+        if (ok) { const int n = moves_n(); s_m_at = std::max(0, std::min(has, n - 1)); s_m_top = std::max(0, std::min(s_m_at - 3, n - 7)); menu_sound(m, 9); mgo_show(5); } else if (back) { menu_sound(m, 10); mgo_close(m, R_MOVES); } return;
     }
     auto turn = [&](int at) { at = (at + (p & 128 ? 1 : 4)) % 5; menu_sound(m, 8); next(at ? MGO_ORDER[at - 1] : 4); }; // the overview comes first, then the four kinds
     if (s_mgo_on == 3) {
@@ -1356,19 +1472,28 @@ static void mgo_menu(uint8_t *m) // OK equips, and leaving takes off what was on
     if (p & 192 && s_m_kinds == 3) { shade(s_m_had[s_m_which]); menu_sound(m, 8); mgo_colours(!s_m_which); return; }
     if (ok) { shade(s_m_at); s_m_had[s_m_which] = s_m_at; menu_sound(m, 9); mgo_tiles(true); } else if (back) { shade(s_m_had[s_m_which]); menu_sound(m, 10); s_item_since = now; s_m_at = s_item_on; s_m_top = std::max(0, std::min(s_item_on - 3, (int)s_items.size() - 7)); mgo_show(1); }
 }
+static void frame_help(int what) // the buttons under the line, for the game's own lists
+{
+    static int kind = -1, again; static DWORD since; const DWORD now = GetTickCount(); if (const int k = pad_kind(); k != kind) kind = k, again = 3, since = now, s_m_help = -1; else if (again && now - since > 250) again--, since = now, s_m_help = -1; const int key = 8 * 4096 + what; if (key != s_m_help) s_m_help = key, mgo_help("", what);
+}
+static int page_now(uint8_t *m) { return n32(m, 0x7c0); } static int row_now(uint8_t *m) { return n32(m, 0x44c) + n32(m, 0x450); }
 static void dress_menu(uint8_t *m) // the side with the avatar as it is: at full height, in its clothes
 {
-    const int step = n32(m, 0x70), page = n32(m, 0x7c0); if (step == 1) { s_start_on = false; o_menu(m); if (n32(m, 0x70) == 2 && n32(m, 0x74) == 5) { s_she = g_set.woman && gear_can_woman(); s_press = 0; go(m, 6); on_page(m, s_own_page, s_own_row); n32(m, 0x78) = 5; s_own_page = START; s_own_row = 0; s_start_on = true; put("editor: its own page is open, for %s", s_she ? "her" : "him"); mgo_find(m); s_listed = s_sex_left = false; const bool first = s_sex_next; s_sex_next = false; if (!first || !mgo_open_sex(m)) s_listed = true; } return; }
-    if (s_start_on) { const float *a = (const float *)(m + 0xa0); const int k = page == ITEMS && s_mgo_on == 4 ? 9 : page == ITEMS && s_mgo_on == 3 ? 4 + (s_m_at & 3) : page == VOICES ? 2 : (page != PIECE && page != ITEMS) || s_slot == 3 ? 1 : s_slot == 2 ? 3 : s_slot == 1 ? 8 : 2; cam_stage({ k, a[0], a[1] }); }
+    const int step = n32(m, 0x70), page = n32(m, 0x7c0); if (step == 4 && n32(m, 0x74) == 6) s_list_on = true; if (step == 1) { s_list_on = s_start_on = false; o_menu(m); if (n32(m, 0x70) == 2 && n32(m, 0x74) == 5) { s_she = g_set.woman && gear_can_woman(); s_press = 0; go(m, 6); on_page(m, s_own_page, s_own_row); n32(m, 0x78) = 5; s_own_page = START; s_own_row = 0; s_start_on = true; put("editor: its own page is open, for %s", s_she ? "her" : "him"); mgo_find(m); s_listed = s_sex_left = s_first_left = false; s_first_row = -1; const bool first = s_sex_next; s_sex_next = false; if (!(first && mgo_open_sex(m)) && !(page_now(m) == START && mgo_open_first(m, row_now(m)))) s_listed = true; } return; }
+    if (s_start_on) { const float *a = (const float *)(m + 0xa0); const int k = page == ITEMS && s_mgo_on == 7 ? 1 : page == ITEMS && s_mgo_on > 4 ? 10 : page == ITEMS && s_mgo_on == 4 ? 9 : page == ITEMS && s_mgo_on == 3 ? 4 + (s_m_at & 3) : page == VOICES ? 2 : (page != PIECE && page != ITEMS) || s_slot == 3 ? 1 : s_slot == 2 ? 3 : s_slot == 1 ? 8 : 2; cam_stage({ k, a[0], a[1] }); }
+    if (step == 2 && s_start_on && n32(m, 0x74) == 6 && page == START && !s_other && !asking() && !s_sex_left && mgo_open_first(m, s_first_row >= 0 ? s_first_row : row_now(m))) return; // without the game's list in between
     if (s_sex_left && step == 6) { s_sex_left = false; if (mgo_open_sex(m)) return; } // no, it isn't left
+    if (step == 6 && (s_first_left || (page == START && !s_other && !asking())) && mgo_open_first(m, s_first_row >= 0 ? s_first_row : row_now(m))) return; // it isn't left, or something was asked
+    if (step == 6 && !s_mgo_on && framed(page) && !s_other) mgo_show(10);
+    if (s_mgo_on == 10 && step != MGO_STEP) { if (step == 0 || step == 1 || step == 13) mgo_show(0); else crumb_place(true); } // the question is on
     if (step == MGO_STEP) { crumb_place(true); mgo_menu(m); if (n32(m, 0x70) == MGO_STEP) o_menu(m); return; }
     if (step == 6 && page >= START && page <= ITEMS) {
-        n32(m, 0x428) |= 2; if (!s_other && InterlockedExchange(&s_again, 0)) { s_own_page = page == PIECE || page == ITEMS ? GEAR : page; leave_to(m, 1); } if (leaving(m)) return; if (asking()) { hint(0); return; } const int row = n32(m, 0x44c) + n32(m, 0x450); s_hint_row = row; if (page != ITEMS) hints(m, page == START ? own_name_at() ? 2048 : 0 : page == VOICES ? 4 : page == PRESETS ? 8 | (wear_used(row) ? 2048 : 0) : page == P_MOVES && row > 0 ? 16 : 0); wear_lines(m, page); if (n32(m, 0x70) != 6) return;
+        n32(m, 0x428) |= 2; if (!s_other && InterlockedExchange(&s_again, 0)) { s_own_page = page == PIECE || page == ITEMS ? GEAR : page; leave_to(m, 1); } if (leaving(m)) return; if (asking()) { hint(0); return; } const int row = n32(m, 0x44c) + n32(m, 0x450); s_hint_row = row; if (s_mgo_on == 10 && framed(page)) frame_help(page == VOICES ? H_VOICE : H_SAVE | (wear_used(row) ? H_NAME_Y : 0)); if (page != ITEMS) hints(m, (s_mgo_on == 10 ? 256 : 0) | (page == START ? own_name_at() ? 2048 : 0 : page == VOICES ? 4 : page == PRESETS ? 8 | (wear_used(row) ? 2048 : 0) : page == P_MOVES && row > 0 ? 16 : 0)); wear_lines(m, page); if (n32(m, 0x70) != 6) return;
         const bool ok = on_list(m, 0xc340b1c864d4ull), back = !ok && on_list(m, 0xfc664c0c2666ull); const bool her = s_she;
         if (page == START && ok) {
             if (row == R_FACE) { s_own_page = START; s_own_row = R_FACE; leave_to(m, 2); }
-            else if (row == R_VOICE) to_page(m, VOICES, 0); else if (row == R_GEAR && mgo_open_view(m, 0)) return; else if (row == R_GEAR) { for (int i = 0; i < 4; i++) { s_gear.row[i] = s_gear.row[G_NONE]; if (swatch_any()) s_gear.row[i].kind = 2, s_gear.row[i].id = I_SLOT + WEAR_ORDER[i]; } to_page(m, GEAR, 0); } else if (row == R_MOVES) to_page(m, P_MOVES, 0); else if (row == R_PRESETS) to_page(m, PRESETS, 0);
-            else if (row == R_USE) { base_call(m, 0x162c380); n32((uint8_t *)n64(m, 0x48), 0x50) = 1; ((void (*)(uint8_t *, float, float, float))(s_ed_exe + 0x1629710))(m - 0x20, 0, 0, 0); go(m, 12); n32(m, 0x7c0) = START; }
+            else if (row == R_VOICE) to_page(m, VOICES, 0); else if (row == R_GEAR && mgo_open_view(m, 0)) return; else if (row == R_GEAR) { for (int i = 0; i < 4; i++) { s_gear.row[i] = s_gear.row[G_NONE]; if (swatch_any()) s_gear.row[i].kind = 2, s_gear.row[i].id = I_SLOT + WEAR_ORDER[i]; } to_page(m, GEAR, 0); } else if (row == R_MOVES && mgo_open_moves(m)) return; else if (row == R_MOVES) to_page(m, P_MOVES, 0); else if (row == R_PRESETS) to_page(m, PRESETS, 0);
+            else if (row == R_USE) { list_shut(m); use_this(m); }
             return;
         }
         if (page == START && back && mgo_open_sex(m)) { menu_sound(m, 10); n32(m, 0x428) &= ~2; hint(0); return; }
@@ -1433,7 +1558,9 @@ static void h_tile(uint8_t *t)
     ask<uint64_t>(n64(t, 0x30), 0x2e8, n64(t, 0x58), 0xffffffffu); ask<uint64_t>(n64(t, 0x30), 0x518, n64(t, 0x58), p, 0xcafb3bbf9889ull);
 }
 // Its side for clothes has the avatar as he or she is dressed, and the face editor leaves that one alone: it doesn't take hold of the model, and says that it did
-static EditFn o_begin; typedef uint8_t (*BegunFn)(uint8_t *); static BegunFn o_begun; static void h_begin(uint8_t *e) { if (g_dress) { static int said; if (said++ < 5) put("editor: the face editor waits"); return; } o_begin(e); } static uint8_t h_begun(uint8_t *e) { return g_dress ? 1 : o_begun(e); }
+static EditFn o_begin; static uint8_t *s_begin; static DWORD s_begin_at; static bool packs_quiet() { const DWORD now = GetTickCount(); const int st = player_state(); return now - g_pack_read >= 300 && (st != 2 || now - g_pack_read >= 1500); } typedef uint8_t (*BegunFn)(uint8_t *); static BegunFn o_begun; static void h_begin(uint8_t *e) { s_begin = nullptr; if (g_dress) { static int said; if (said++ < 5) put("editor: the face editor waits"); return; } s_begin_at = GetTickCount(); if (packs_quiet()) o_begin(e); else s_begin = e, put("editor: the avatar is still being loaded, it waits"); }
+// It takes its models out of the avatar's packs. When those are just being read again, they are not there: it crashed
+static uint8_t h_begun(uint8_t *e) { if (g_dress) return 1; if (s_begin == e) { if (!packs_quiet() && GetTickCount() - s_begin_at < 5000) return 0; s_begin = nullptr; put("editor: it goes on after %lu ms", GetTickCount() - s_begin_at); o_begin(e); return 0; } return o_begun(e); }
 static bool s_pages_ok; bool gear_dress_can() { return g_set.customize && s_pages_ok && gear_can_woman() && look_can_face() && mgo_there(); }
 static void start_hook(uint8_t *b, void *(*hook)(uint8_t *, int, const void *))
 {
@@ -1452,35 +1579,52 @@ static void start_hook(uint8_t *b, void *(*hook)(uint8_t *, int, const void *))
 // Online. The player's place is its middle, which is lower while sitting, so it has to be let go once to stand on the floor. It would crouch then, if not told to stand.
 // Nothing of that is to be seen. An empty request waits for the end of the animation that is on, and sitting is 16 seconds long.
 // Player.HeliSpaceToPrepareSpace is of no use here: after that, the game doesn't load any character until it is over
-static bool s_stood; static DWORD s_there_since; static bool s_arms_on; int gear_arms(bool there) { return !s_arms_on ? -1 : s_stood && there; } // without the avatar, its weapons would hang in the air
+// As in Metal Gear Online, the avatar is first seen crouching, and gets up: when the editor opens, and after changing between him and her
+enum { RISE_NO, RISE_DUE, RISE_CROUCH, RISE_UP }; static int s_rise; static bool s_rise_first, s_rise_gone, s_rise_off; static DWORD s_rise_at;
+const char *gear_rise_clip() { const char *g = gesture_rise(); return s_rise_off ? nullptr : g ? g : "/Assets/tpp/motion/SI_game/fani/bodies/snap/snapnon/snapnon_q_idl_q2s_l.gani"; } // or the player's own
+static bool s_stood; static bool stands_there() { return s_stood && (s_rise == RISE_NO || s_rise >= RISE_UP || (s_rise == RISE_DUE && !s_rise_gone)); } // the old one is there until the new one is being loaded
+static DWORD s_there_since; static bool s_arms_on; int gear_seen() // for the picture: -1 not in the editor, 0 the avatar isn't there yet, 1 it is, 2 it is and gets up, 3 and that for the first time
+{
+    if (!g_edit_here || !g_dress) return -1; const int st = player_state(); return (st == 1 || st == 3) && stands_there() ? s_rise < RISE_UP ? 1 : s_rise_first ? 3 : 2 : 0;
+}
+int gear_arms(bool there) { return !s_arms_on ? -1 : stands_there() && there; } // without the avatar, its weapons would hang in the air
 static bool move_go(int which) // what RequestToInterruptDirectMotion does: to that animation now, then to the first one
 {
     static int can = -1; uint8_t *b = s_ed_exe; if (!b) return false; if (can < 0) { can = !memcmp(b + 0x9db4c0, "\x80\x0d\xe1\x0d\x24\x02\x08\x33\xc0\xc3", 10) && !memcmp(b + 0x11993f4, "\xf6\x85\x88\x03\x00\x00\x20\x0f", 8); if (!can) put("! editor: the animations of the player are not as expected"); } if (!can) return false;
-    uint8_t *ask = b + 0x2c1bf20; const uint32_t who = 0; memcpy(ask + 0x150, &who, 4); ask[0x154] = (uint8_t)which; ask[0x155] = 0; ask[0x388] |= 0x20; return true;
+    uint8_t *ask = b + 0x2c1bf20; const uint32_t who = 0; memcpy(ask + 0x150, &who, 4); ask[0x154] = (uint8_t)which; ask[0x155] = 0; ask[0x388] |= 0x20; InterlockedExchange(&s_cut, 1); return true;
 }
 // A gesture to look at, s_show. One animation has to be over before the game takes another, so the standing stops for it
-static const char *show_step(int move, DWORD now) // null and s_show < 0: it is over
+static bool s_show_cut; static const char *show_step(int move, DWORD now) // null and s_show < 0: it is over
 {
-    enum { PLAYS = 5, FREE = 0x44 }; static int step, shown = -1; static DWORD at, stop; const int g = s_show; if (g != shown) { shown = g; step = 0; at = now; stop = 0; }
+    enum { PLAYS = 5, FREE = 0x44 }; static int step, shown = -1; static DWORD at, stop; const int g = s_show; if (s_show_cut && (g != shown || step == 0)) { s_show = shown = -1; return nullptr; } if (g != shown) { shown = g; step = 0; at = now; stop = 0; }
     if (step == 0) { if (move == PLAYS) { if (now - at > 3000) { put("! editor: the standing doesn't stop for the gesture"); s_show = shown = -1; return nullptr; } if (stop && now - stop < 200) return nullptr; stop = mark(now); return "stop"; } step = 1; at = now; }
     if (step == 1) { if (move == PLAYS) { step = 2; at = now; return nullptr; } if (now - at > 1500) { put("! editor: the gesture didn't start (move %x)", move); s_show = shown = -1; return nullptr; } if (!stop || now - stop > 250) { stop = mark(now); world_gesture(g); } return move == FREE ? "up" : nullptr; }
-    if (move == PLAYS && now - at < 15000) return nullptr; static int said; if (said++ < 12) put("editor: gesture %s took %.1f s", gesture_id(g), (now - at) / 1000.f); s_show = shown = -1; return nullptr;
+    if (move == PLAYS && s_show_cut) { if (stop && now - stop < 200) return nullptr; stop = mark(now); return "stop"; } if (move == PLAYS && now - at < 15000) return nullptr; static int said; if (said++ < 12) put("editor: gesture %s took %.1f s", gesture_id(g), (now - at) / 1000.f); s_show = shown = -1; return nullptr;
+}
+static bool rise(int move, bool plays, DWORD now) // whether it is on. It is the last animation of what the script asked for
+{
+    if (!s_rise || !s_stood) return false; auto over = [&](const char *why) { if (why) put("! editor: the avatar doesn't get up: %s", why); s_rise = RISE_NO; cam_stage_hide(false); return false; }; const int crouch = 1 + (int)std::min<size_t>(gesture_idles().size(), 5); const DWORD t = now - s_rise_at;
+    if (s_rise == RISE_DUE) { if (s_rise_off) return over(nullptr); if (!s_rise_gone) return t < 4000 ? false : over(nullptr); if (!plays) return t < 6000 ? false : over("it doesn't stand"); if (!move_go(crouch)) return over("the animations are not as expected"); s_rise = RISE_CROUCH; s_rise_at = now; return true; }
+    if (move != 5) { s_rise_off = true; return over("the animation is over"); }
+    if (s_rise == RISE_CROUCH && t >= 100 + (DWORD)(gesture_rise_from() * 1000)) { s_rise = RISE_UP; cam_stage_hide(false); static int n; if (n++ < 12) put("editor: the avatar gets up, %lu ms", t); } // until then it goes over from standing
+    if (s_rise == RISE_UP && t >= 700 + (DWORD)(std::max(.6f, gesture_rise_takes()) * 1000)) { s_rise = RISE_NO; return false; } return true; // one after the other in one request: asking for another one in between waits for the end of the one that is on
 }
 const char *gear_stand(bool on) // what the script is to do now: "play", "stop", "up", or null
 {
-    enum { WAIT, ASKED, PLAYS }; enum { M_PLAYS = 5, M_FREE = 0x44 }; static int step, tries, falls, turn; static DWORD at, from, other, next, rise, begun; static int said; const DWORD now = GetTickCount(); if (g_dress) gesture_base(); // as in Metal Gear Online: 8 seconds, the first move, 12 seconds, the second one, and again
-    if (!on) { step = WAIT; tries = falls = 0; s_there_since = other = rise = begun = 0; s_stood = s_arms_on = false; s_show = -1; if (g_dress) cam_stage_hide(true); return nullptr; } if (!begun) begun = mark(now); if (!s_stood && now - begun > 7000) { s_stood = true; put("! editor: the avatar doesn't stand yet"); } cam_stage_hide(!s_stood);
-    const int st = player_state(), move = player_move(); if (st != 1 && st != 3) { s_there_since = 0; return nullptr; } s_arms_on = true; if (!s_there_since) { s_there_since = mark(now); next = now + 8000; turn = 0; } if (now - s_there_since < 30) return nullptr; const float high = cam_person_up(); const auto &moves = gesture_idles();
+    enum { WAIT, ASKED, PLAYS }; enum { M_PLAYS = 5, M_FREE = 0x44 }; static int step, tries, falls, turn; static DWORD at, from, other, next, freed, begun, busy; static int body = -1; static int said; const DWORD now = GetTickCount(); if (g_dress) gesture_base(); // as in Metal Gear Online: 8 seconds, the first move, 12 seconds, the second one, and again
+    if (!on) { step = WAIT; tries = falls = 0; s_there_since = other = freed = begun = 0; s_stood = s_arms_on = false; s_rise = RISE_NO; s_show = -1; if (g_dress) cam_stage_hide(true); return nullptr; } if (!begun) begun = mark(now); if (!s_stood && now - begun > 7000) { s_stood = true; put("! editor: the avatar doesn't stand yet"); } cam_stage_hide(!stands_there());
+    const int st = player_state(), move = player_move(); if (st != 1 && st != 3) { s_there_since = 0; if (s_rise) s_rise = RISE_DUE, s_rise_gone = true, s_rise_at = now; return nullptr; } s_arms_on = true; { static DWORD told; const float up = cam_person_up(); if (!s_stood && now - begun < 3000 && now - told > 60) { told = now; static int n; if (n++ < 60) put("editor: at the start, %lu ms, move %x, its middle at %.2f m, %s", now - begun, move, up, "not seen"); } } if (!s_there_since || body != g_set.woman) { if (s_stood && body >= 0 && body != g_set.woman) { s_rise_gone = !s_there_since; s_rise = RISE_DUE; s_rise_first = false; s_rise_at = now; cam_stage_hide(!stands_there()); } s_there_since = mark(now); next = now + 8000; turn = 0; if (s_show >= 0) s_show_cut = true; else if (busy && (int)(busy - now) > 0) move_go(0); busy = 0; body = g_set.woman; } /* another model starts with standing, and not in the middle of what the last one did */ if (now - s_there_since < 30) return nullptr; const float high = cam_person_up(); const auto &moves = gesture_idles();
+    if (s_show < 0) s_show_cut = false; if (s_show < 0 && s_stood && rise(move, move == M_PLAYS && step == PLAYS && (!s_rise_first || now - begun >= 1200), now)) { next = now + 8000; return nullptr; }
     if (s_show >= 0 && s_stood) { const char *r = show_step(move, now); if (s_show >= 0) return r; step = WAIT; tries = 0; other = 0; at = now; next = now + 8000; return nullptr; }
     if (move == M_PLAYS) {
         if (step == WAIT) { if (s_stood) step = PLAYS, from = now; else { if (!other) other = mark(now); if (now - other < 1000) return nullptr; other = mark(now); if (said++ < 40) put("editor: another animation is on, it is stopped"); return "stop"; } }
         if (step == ASKED) { step = PLAYS; from = now; next = now + 8000; if (said++ < 40) put("editor: the avatar stands, after %d tries, its middle at %.2f m", tries + 1, high); }
-        if (now - from > 1000) tries = 0; if (!s_stood) { if (high < .6f && falls < 2) { if (now - from < 60) return nullptr; falls++; step = WAIT; at = now; other = 0; return "stop"; } if (now - from > 250) { s_stood = true; cam_stage_hide(false); } return nullptr; }
-        if ((int)(now - next) >= 0) { next = now + 8000; int of[2], n = 0; for (int i = 0; i < (int)moves.size() && i < 7 && n < 2; i++) if (moves[i].her == g_set.woman) of[n++] = i; if (n) { const int k = of[turn % n]; next = now + (turn++ & 1 ? 8000 : 12000) + (DWORD)(moves[k].seconds * 1000); if (move_go(k + 1) && said++ < 40) put("editor: way %d to stand around, %.1f s", k, moves[k].seconds); } } return nullptr;
+        if (now - from > 1000) tries = 0; if (!s_stood) { if (high < .6f && falls < 2) { if (now - from < 60) return nullptr; falls++; step = WAIT; at = now; other = 0; return "stop"; } if (now - from > 250) { s_stood = true; if (!s_rise_off) s_rise = RISE_DUE, s_rise_first = s_rise_gone = true, s_rise_at = now; cam_stage_hide(!stands_there()); } return nullptr; }
+        if ((int)(now - next) >= 0) { next = now + 8000; int of[2], n = 0; for (int i = 0; i < (int)moves.size() && i < 5 && n < 2; i++) if (moves[i].her == g_set.woman) of[n++] = i; if (n) { const int k = of[turn % n]; next = now + (turn++ & 1 ? 8000 : 12000) + (DWORD)(moves[k].seconds * 1000); busy = mark(now + (DWORD)(moves[k].seconds * 1000)); if (move_go(k + 1) && said++ < 40) put("editor: way %d to stand around, %.1f s", k, moves[k].seconds); } } return nullptr;
     }
     other = 0; if (step == PLAYS) { step = WAIT; if (said++ < 40) put("editor: the animation is over after %.1f s (move %x)", (now - from) / 1000.f, move); if (now - from < 1000) tries++; at = now; }
-    if (step == ASKED) { if (now - at < 600) return nullptr; step = WAIT; if (said++ < 40) put("editor: the animation didn't start (move %x)", move); if (++tries == 3) gesture_base_off(); at = now; }
-    if (!gesture_base() && now - begun < 3000) return nullptr; if (tries > 8 && now - at < 3000) return nullptr; if (move == M_FREE && !s_stood) { if (!rise) rise = mark(now); if (now - rise < 700) return "up"; } step = ASKED; at = now; return "play";
+    if (step == ASKED) { if (now - at < 600) return nullptr; step = WAIT; if (said++ < 40) put("editor: the animation didn't start (move %x)", move); if (++tries == 2 && !s_rise_off) s_rise_off = true, put("! editor: without the way the avatar gets up"); if (tries == 4) gesture_base_off(); at = now; }
+    if (!gesture_base() && now - begun < 3000) return nullptr; if (tries > 8 && now - at < 3000) return nullptr; if (move == M_FREE && !s_stood) { if (!freed) freed = mark(now); if (now - freed < 700) return "up"; } step = ASKED; at = now; return "play";
 }
 int gear_edit_other() { return s_other; } void gear_edit_go() { InterlockedCompareExchange(&s_other, 2, 1); } static LONG s_to;
 void gear_edit_swap() { if (const LONG d = InterlockedExchange(&s_to_dress, 0)) { g_dress = d == 1; s_to = g_set.woman ? 2 : 1; return; } g_dress = false; s_to = g_set.woman ? 1 : 2; InterlockedExchange(&s_swap, s_to); } bool gear_edit_swapped() { return !s_swap && g_set.woman == (s_to == 2); }

@@ -24,22 +24,22 @@ bool chat_wants(const char *name) { return !_strnicmp(name, DIR_LAYOUT, sizeof D
 void chat_added(int files) { s_there = files >= 33; s_message = files >= 35; if (!s_there) put("! preset texts: only %d of 33 files were found in Metal Gear Online", files); } // they are in the game's pack now
 static uint64_t (*s_hash)(const char *);
 // Two of its pictures are not in the game: they are looked for in Metal Gear Online, on a thread. If they are not there either, they get an empty one, because the game shows white boxes otherwise.
-static const uint64_t PICTURES[2] = { 0x15694c690b2f3a5full, 0x1569a86e67bbf20eull }; static const uint64_t PATH = 0x7ffffffffffffull;
+static uint64_t PICTURES[3] = { 0x15694c690b2f3a5full, 0x1569a86e67bbf20eull }; /* the third one has the pictures of its markers */ static volatile bool s_signs; static const uint64_t PATH = 0x7ffffffffffffull;
 static std::mutex s_mtx; static std::map<uint64_t, std::vector<uint8_t>> s_pics; static volatile LONG s_hunt; // 0 not looked for, 1 looking, 2 done
 static DWORD WINAPI hunt_thread(void *)
 {
-    const DWORD t0 = GetTickCount(); std::vector<uint64_t> want(PICTURES, PICTURES + 2); std::map<uint64_t, std::vector<uint8_t>> got; const bool all = mgo_pictures(want, got, s_hash("/Assets/mgo/pack/ui/mgo_ui_default_data.pftxs"));
-    for (uint64_t h : PICTURES) if (!got.count(h)) { // 4 x 4, see-through
+    const DWORD t0 = GetTickCount(); std::vector<uint64_t> want(PICTURES, PICTURES + 3); std::map<uint64_t, std::vector<uint8_t>> got; const bool all = mgo_pictures(want, got, s_hash("/Assets/mgo/pack/ui/mgo_ui_default_data.pftxs"));
+    s_signs = got.count(PICTURES[2]) != 0; for (uint64_t h : PICTURES) if (!got.count(h)) { // 4 x 4, see-through
         static const uint32_t HEAD[20] = { 0x58455446, 0x4001eb85, 0x00040004, 0x00010004, 0x01110201, 1, 0, 0x01000001, 1, 0, 0, 0, 0, 0, 0, 0, 0, 16, 32, 0x00010100 }, PART[8] = { 0x00100010, 0x80000008, 0, 0, 0, 0, 0, 0 };
         got[h].assign((const uint8_t *)HEAD, (const uint8_t *)(HEAD + 20)); got[(h & PATH) | g_tex_type[1] << 51].assign((const uint8_t *)PART, (const uint8_t *)(PART + 8)); put("preset texts: picture %016llx was not found, left out", h);
     }
     { std::lock_guard<std::mutex> lk(s_mtx); s_pics.swap(got); } s_hunt = 2; put("preset texts: looked for pictures, %s, %lu ms", all ? "found" : "not all there", GetTickCount() - t0); return 0;
 }
 static void chat_hunt() { if (s_hash && !InterlockedCompareExchange(&s_hunt, 1, 0)) if (HANDLE t = CreateThread(0, 0, hunt_thread, 0, 0, 0)) CloseHandle(t); }
-void chat_start(uint64_t (*hash)(const char *)) { s_hash = hash; chat_hunt(); }
+void chat_start(uint64_t (*hash)(const char *)) { s_hash = hash; PICTURES[2] = hash("/Assets/mgo/ui/texture/icons/mgo_ui_TextIcons2_alp.ftex"); chat_hunt(); }
 const std::vector<uint8_t> *chat_picture(uint64_t h)
 {
-    if ((h & PATH) != (PICTURES[0] & PATH) && (h & PATH) != (PICTURES[1] & PATH)) return nullptr;
+    if ((h & PATH) != (PICTURES[0] & PATH) && (h & PATH) != (PICTURES[1] & PATH) && (h & PATH) != (PICTURES[2] & PATH)) return nullptr;
     static volatile LONG waited; while (s_hunt == 1 && waited < 4000) { Sleep(20); InterlockedExchangeAdd(&waited, 20); } if (s_hunt != 2) return nullptr;
     std::lock_guard<std::mutex> lk(s_mtx); const auto f = s_pics.find(h); return f == s_pics.end() ? nullptr : &f->second;
 }
@@ -239,6 +239,21 @@ void chat_sound(P util, P with) { s_util = util; s_sound = with; }
 // The name has a color that only Metal Gear Online knows by its name
 typedef uint8_t (*ColorFn)(P, uint32_t, float *); static ColorFn o_color; static uint8_t h_color(P me, uint32_t name, float *to) { const uint8_t r = o_color(me, name, to); if (!r && name == 0x2849fe0e && to) { to[0] = .39f; to[1] = .82f; to[2] = .98f; to[3] = 1; return 1; } return r; }
 void chat_ready(uint8_t *base, HookBoth hook) { s_base = base; static const uint8_t COLOR[] = { 0x40,0x57,0x48,0x83,0xec,0x30,0x48,0xc7,0x44,0x24,0x20,0xfe,0xff,0xff,0xff }; if (!IsBadReadPtr(base + 0x1dab770, sizeof COLOR) && !memcmp(base + 0x1dab770, COLOR, sizeof COLOR)) o_color = (ColorFn)hook(base + 0x1dab770, sizeof COLOR, (void *)h_color); auto is = [&](uint32_t at, std::vector<uint8_t> b) { return !IsBadReadPtr(base + at, b.size()) && !memcmp(base + at, b.data(), b.size()); }; s_ok = is(0x1dabd50, { 0x48,0x83,0xec,0x38,0x44,0x89,0x4c,0x24 }) && is(0x1dac220, { 0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9,0xe8 }) && is(0x1dabe90, { 0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9,0xe8 }); s_state = CLOSED; if (!s_ok) put("! preset texts: not available in this version"); }
+
+// The pictures of Metal Gear Online's markers for texts, <I=G=CIPHER_M0> to M2. A sheet of pictures is a texture that the game's fonts know by a name, and this is how it adds its own ones
+bool chat_signs()
+{
+    static int can = -1; if (!can || !s_base || !o_color || s_hunt != 2 || !s_signs) return false; uint8_t *b = s_base;
+    if (can < 0) { // another mod may have put a jump at the start of one, such as for its own pictures. It can be called all the same
+        static const struct { uint32_t at; const char *is; int n; } F[5] = { { 0x1da70b0, "\x40\x53\x48\x83\xec\x30\x48\xc7", 8 }, { 0x1dd62c0, "\x48\x89\x5c\x24\x10\x48\x89\x74", 8 }, { 0x917960, "\x4c\x8b\xdc\x4d\x89\x43\x18\x48\x89\x54\x24\x10", 12 }, { 0x1dbb760, "\x48\x89\x54\x24\x10\x55\x53\x56", 8 }, { 0x1dbbdc0, "\x4c\x89\x44\x24\x18\x48\x89\x54", 8 } };
+        can = 1; for (auto &f : F) { const uint8_t *c = b + f.at; if (!memcmp(c, f.is, f.n)) continue; const bool jump = c[0] == 0xe9 || (c[0] == 0xff && c[1] == 0x25) || (c[0] == 0x48 && c[1] == 0xb8 && c[10] == 0xff && c[11] == 0xe0); put("%sscope: %x starts with %02x %02x %02x %02x %02x %02x %02x %02x%s", jump ? "" : "! ", f.at, c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], jump ? ", another mod uses it too" : ", not as expected"); if (!jump) can = 0; }
+        if (!can) { put("! scope: the pictures of markers can't be added in this version"); return false; } }
+    P fonts = *(P *)(b + 0x2c8fab8); static P had; if (!fonts) return false; if (fonts == had) return true; static DWORD at; static int tries; if (at && GetTickCount() - at < 500) return false; P loader = ((P (*)())(b + 0x1da70b0))(); if (!loader) return false;
+    const uint64_t file = PICTURES[2]; P tex = nullptr; const bool asked = ((uint8_t (*)(P, uint64_t, int))(b + 0x1dbb760))(loader, file, 2) != 0; if (asked) ((P *(*)(P, P *, uint64_t))(b + 0x1dbbdc0))(loader, &tex, file); if (!tex) { at = GetTickCount() | 1; if (++tries >= 10) can = 0; put("! scope: the pictures of markers were not loaded (%d)", asked); return false; }
+    const uint64_t sheet = 0x5eb5445a660dull; ((void (*)(P, uint64_t, P *, float, float, float, float))(b + 0x917960))(fonts, sheet, &tex, .125f, .125f, 1, 1); // this takes the texture over
+    static const uint32_t NAMES[3] = { 0xbac67d79, 0x7af645b8, 0x3a5e6602 }; for (int i = 0; i < 3; i++) { const float x = i * .125f, y = .5f; ((void (*)(P, uint32_t, uint32_t, float, float, float, float))(b + 0x1dd62c0))(fonts, NAMES[i], (uint32_t)sheet, x, y, x, y); }
+    had = fonts; put("scope: the pictures of markers are there"); return true;
+}
 
 // ---- for the controller, on another thread ----
 bool chat_there() { return s_made; }

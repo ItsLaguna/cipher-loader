@@ -149,22 +149,24 @@ void player_pulse() // on the thread that draws: says so when the game stops upd
 // In the avatar editor, the weapons come and go with the model. The game keeps them while the model is loaded again, so they would hang in the air.
 // This is what Player.SetVisibilityToEquip ends in, but right after the game's update and not whenever a script runs, so it is the same picture
 static uint8_t *s_exe;
-static void weapons(uint8_t *me)
+static void weapons(uint8_t *me) // in the sortie preparation too, where they would hang in the air as well, and where hidden ones are hidden
 {
-    if (!g_dress) return; uint8_t *state = nullptr, *all = nullptr, *c = nullptr, *t = nullptr, *u = nullptr, st = 0, slot = 0xff; void **vt = nullptr; uint32_t i = 0; if (!get(me + 0x234, &i) || i >= 16 || !get(me + 0xb0, &state) || !state || !get(state + i, &st)) return;
-    const int want = gear_arms(st == READY); if (want < 0) return; if (!get(me + 0xe8, &c) || !c || !get(c, &vt)) return;
+    static bool was_there; const bool there = gear_sortie_any(); if (!g_dress && !there && !was_there) return; const bool leave = was_there && !there && !g_dress; was_there = there; uint8_t *state = nullptr, *all = nullptr, *c = nullptr, *t = nullptr, *u = nullptr, st = 0, slot = 0xff; void **vt = nullptr; uint32_t i = 0; if (!get(me + 0x234, &i) || i >= 16 || !get(me + 0xb0, &state) || !state || !get(state + i, &st)) return;
+    static DWORD gone; if (st != READY) gone = GetTickCount() | 1; else if (gone && (int)(GetTickCount() - gone) > 150) gone = 0; const int want = g_dress ? gear_arms(st == READY) : leave ? 1 : !gone && !(there && gear_flipped(250)); if (want < 0) return; static DWORD away; if (!want) away = GetTickCount() | 1; if (!g_dress && !leave && want && !g_set.hide_back && !g_set.hide_hip && !(away && (int)(GetTickCount() - away) < 1000)) return; /* nothing to hide, so the game decides */ if (!get(me + 0xe8, &c) || !c || !get(c, &vt)) return;
     static const uint8_t IS[] = { 0x48,0x83,0xec,0x08,0x4d,0x8b,0xd9,0x4c,0x8b,0x49,0x18 }; static void **is = nullptr; static int said; if (is != vt) { if (IsBadReadPtr(vt + 0x32, 8) || IsBadReadPtr(vt[0x32], sizeof IS) || memcmp(vt[0x32], IS, sizeof IS)) { if (said++ < 3) put("! editor: the weapons can't be hidden while the avatar is loaded (%llx)", (unsigned long long)((uint8_t *)vt - s_exe)); return; } is = vt; }
     if (!get(c + 0x18, &all) || !all || !get(all + 0x78, &t) || !get(t + i, &slot) || slot == 0xff || !get(all + 0x50, &t) || !get(t + slot * 8, &u) || !u || !get(u + 0x78, &u) || !u || !get(u + 0x240, &u) || !u || !get(u + 8, &u) || !u) return;
-    struct { uint64_t name; uint8_t kind, which, on, pad[5]; } say = { 0xb764bcef1e7ull, 2, 0, 0, {} }; for (int k = 0; k < 2; k++) { say.which = (uint8_t)(1 << k); say.on = want && !(k ? g_set.hide_back : g_set.hide_hip); int r = 0; ((int *(*)(void *, int *, uint32_t, const void *))vt[0x32])(c, &r, i, &say); }
-    static int was = -1, n; if (want != was) { was = want; if (n++ < 40) put("editor: the weapons are %s, state %d", want ? "back with the avatar" : "away with the avatar", st); }
+    struct { uint64_t name; uint8_t kind, which, on, pad[5]; } say = { 0xb764bcef1e7ull, 2, 0, 0, {} }; for (int k = 0; k < 2; k++) { say.which = (uint8_t)(1 << k); say.on = want && (leave || !(k ? g_set.hide_back : g_set.hide_hip)); int r = 0; ((int *(*)(void *, int *, uint32_t, const void *))vt[0x32])(c, &r, i, &say); }
+    static int was = -1, n; if (want != was) { was = want; if (n++ < 40) put("weapons: %s, state %d", want ? "back with the avatar" : "away with the avatar", st); }
 }
-// In the sortie preparation the player sleeps, and only wakes up for another uniform. Then nothing changes on it either, so for this it is woken up until it is there again
+// In the sortie preparation the player sleeps, and the game only wakes it up for two seconds when another uniform is selected. Asleep, a model isn't loaded, and one that is ready
+// isn't shown. So it is woken up in the same way here, for all of the game's update and not only for this part of it, and is put to sleep again two seconds after it is back
 static void awake(uint8_t *me)
 {
-    uint32_t *f = (uint32_t *)(me + 0x284); bool wants = false; static DWORD last; static int said; const DWORD now = GetTickCount(); for (auto &c : s_char) wants |= c.dress || c.asked; if (wants) last = now;
-    if (!gear_flipped() || !(wants || now - last < 1500) || IsBadWritePtr(f, 4) || !(*f & 0x80)) { o_frame(me); return; } if (said++ < 1) put("player: it sleeps, and is woken up for the change"); *f &= ~0x80u; o_frame(me); *f |= 0x80;
+    uint32_t *f = (uint32_t *)(me + 0x284); static bool ours; static DWORD last; static int said; const DWORD now = GetTickCount(); bool wants = false; for (auto &c : s_char) wants |= c.dress || c.asked || (c.st >= 0 && c.st != READY && c.st != NONE); if (wants || gear_flipped(600)) last = now;
+    if (IsBadWritePtr(f, 4)) return; if (!gear_sortie()) { ours = false; return; } // it is over, or another page: the game knows what it wants there
+    if (gear_flipped(20000) && now - last < 2000) { if (*f & 0x80) { *f &= ~0x80u; ours = true; if (said++ < 20) put("sortie: the character is woken up"); } } else if (ours) { ours = false; if (!wants) { *f |= 0x80; if (said++ < 20) put("sortie: the character sleeps again"); } }
 }
-static void h_frame(uint8_t *me) { look_me(me); look_faces(); look(me); effect_frame(me); self(me); status(me); lips_frame(); awake(me); weapons(me); gear_sortie_poll(); }
+static void h_frame(uint8_t *me) { look_me(me); look_faces(); look(me); effect_frame(me); self(me); status(me); lips_frame(); awake(me); o_frame(me); weapons(me); gear_sortie_poll(); menu_texts(); }
 void player_start(uint8_t *base)
 {
     s_exe = base;

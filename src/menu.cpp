@@ -11,9 +11,11 @@ static volatile bool s_want, s_open; static volatile DWORD s_seen; static volati
 static int s_show; // s_show: what the menu was filled for last. 0: the game's own
 static const uint64_t OURS = 0xc1f4e2a00000ull; // names of texts that the game doesn't have: + voice, loud and line
 static uint64_t text_id(int line, bool loud) { return OURS + radio_voice() * 64 + loud * 32 + line; }
+enum : uint64_t { IDROID_AVATAR = 0x7edbaed7a4b9 }; // what the iDroid says about Avatar, under Customize: the 16th of its table at 966750
 static uint8_t *s_exe;
 static const char *h_text(void *ui, uint64_t id)
 {
+    if ((id & 0xffffffffffffull) == IDROID_AVATAR && g_set.customize && gear_can_edit()) return "Modify your character.";
     const uint64_t n = (id & 0xffffffffffffull) - OURS; if (n >= RADIO_VOICES * 64) return o_text(ui, id);
     static std::mutex mtx; static std::map<uint64_t, std::string> kept; std::lock_guard<std::mutex> lk(mtx); InterlockedIncrement(&s_asked); // kept, because the game goes on using them
     const uint64_t k = n | (uint64_t)(uint32_t)radio_lang() << 32; auto f = kept.find(k); if (f == kept.end()) f = kept.emplace(k, radio_text_of((int)(n / 64), (int)(n & 31), n & 32, true)).first; return f->second.c_str();
@@ -42,9 +44,9 @@ static bool unstick(uint8_t *me, uint16_t who)
 }
 static void mark(uint8_t *me, const uint8_t *at, uint16_t who, MarkFn game, bool on)
 {
-    float p[3] = {}; if (at && !IsBadReadPtr(at, 12)) memcpy(p, at, 12); const bool support = mark_support(me), off = !support && on && unstick(me, who); if (!off) game(me, at, who);
+    float p[3] = {}; if (at && !IsBadReadPtr(at, 12)) memcpy(p, at, 12); const bool support = mark_support(me), off = !support && on && unstick(me, who); if (!off) { if (!support) marks_before(); game(me, at, who); }
     const uint8_t *st = mark_state(me); const bool placed = !support && !off && st && st[0x2ce] == 1, scope = s_scope && (int)(GetTickCount() - s_scope) < 700; const int l = g_set.ping_type > 2 ? -1 : g_set.ping_line[g_set.ping_type];
-    static int n; if (n++ < 60) put("ping: %s at %.1f %.1f %.1f%s%s", support ? "support" : placed ? "a marker" : off ? "no marker on it any more" : "no marker any more", p[0], p[1], p[2], on ? (" on " + std::to_string(who)).c_str() : "", !scope ? ", not said" : l < 0 ? ", silent" : "");
+    if (placed) marks_after(g_set.ping ? g_set.ping_type : -1); static int n; if (n++ < 60) put("ping: %s at %.1f %.1f %.1f%s%s", support ? "support" : placed ? "a marker" : off ? "no marker on it any more" : "no marker any more", p[0], p[1], p[2], on ? (" on " + std::to_string(who)).c_str() : "", !scope ? ", not said" : l < 0 ? ", silent" : "");
     static DWORD last; const DWORD now = GetTickCount(); if (!placed || !scope || l < 0 || l > 31 || (last && now - last < 800)) return; last = now;
     voice_tune(g_set.customize && radio_voice() < 8 ? g_set.voice_pitch : 0), world_radio(radio_event(l, g_set.radio_loud)); chat_said(radio_text(l, g_set.radio_loud, true));
 }
@@ -67,7 +69,7 @@ static void h_fill(uint8_t *side, uint8_t *menu, uint8_t which)
 }
 static void text_start() // once the game has made its table
 {
-    static bool done; if (done) return; done = true; DWORD old, tmp; void **t = *(void ***)(s_base + UI); if (t != (void **)(s_base + UI_TABLE)) { put("! radio: the texts of the menu can't be set"); return; }
+    static bool done; if (done || !s_base || !*(void **)(s_base + UI)) return; done = true; DWORD old, tmp; void **t = *(void ***)(s_base + UI); if (t != (void **)(s_base + UI_TABLE)) { put("! radio: the texts of the menu can't be set"); return; }
     o_text = (TextFn)t[UI_TEXT]; if (VirtualProtect(t + UI_TEXT, 16, PAGE_READWRITE, &old)) { for (int i = 0; i < 2; i++) if (t[UI_TEXT + i] == (void *)o_text) InterlockedExchangePointer(t + UI_TEXT + i, (void *)h_text); VirtualProtect(t + UI_TEXT, 16, old, &tmp); } // it is there twice
 }
 static void h_sense(uint8_t *me) // each frame, before the game looks at the buttons for the menu
@@ -99,5 +101,6 @@ void menu_start(uint8_t *base)
     s_ok = true; put("command menu ready");
 }
 bool menu_ok() { return s_ok; }
+void menu_texts() { text_start(); }
 void menu_radio(bool on) { s_want = on; }
 bool menu_open() { return s_open && GetTickCount() - s_seen < 250; }

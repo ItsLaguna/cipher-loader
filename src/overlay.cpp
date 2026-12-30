@@ -452,6 +452,26 @@ struct Arrow { // the arrow of a dropdown is a button to ImGui
 };
 static bool begin_combo(const char *label, const char *now, int flags = 0) { Arrow a; return ImGui::BeginCombo(label, now, flags); }
 static bool combo(const char *label, int *v, const char *const items[], int n) { Arrow a; return ImGui::Combo(label, v, items, n); }
+// Fonts of one's own: .ttf and .otf files in cipher\fonts
+static bool font_ok(const std::vector<uint8_t> &b) // would ImGui get along with it? It stops the game with some that it can't read
+{
+    auto u32 = [&](size_t o) { return (uint32_t)b[o] << 24 | b[o + 1] << 16 | b[o + 2] << 8 | b[o + 3]; }; if (b.size() < 12) return false; const uint32_t kind = u32(0); if (kind != 0x00010000 && kind != 0x74727565 && kind != 0x4f54544f) return false; const size_t n = b[4] << 8 | b[5]; if (b.size() < 12 + n * 16) return false;
+    int have = 0; bool shapes = false; for (size_t i = 0; i < n; i++) { const size_t o = 12 + i * 16; const uint32_t t = u32(o), at = u32(o + 8), len = u32(o + 12); if (at > b.size() || len > b.size() - at) return false; for (uint32_t w : { 0x636d6170u, 0x68656164u, 0x68686561u, 0x686d7478u }) have += t == w && len; shapes |= (t == 0x676c7966 || t == 0x43464620) && len; } return have == 4 && shapes;
+}
+static std::vector<uint8_t> font_read(const std::wstring &p) { std::vector<uint8_t> b; FILE *f = _wfopen(p.c_str(), L"rb"); if (!f) return b; fseek(f, 0, SEEK_END); const long n = ftell(f); if (n > 0 && n < 64 << 20) { fseek(f, 0, SEEK_SET); b.resize(n); if (fread(b.data(), 1, n, f) != (size_t)n) b.clear(); } fclose(f); return b; }
+static std::wstring font_dir() { return g_home + L"\\fonts"; }
+static std::vector<std::string> s_fonts; static volatile bool s_font_new; static std::string s_font_picked; static std::mutex s_font_mtx; static volatile LONG s_font_asking;
+static void fonts_look()
+{
+    s_fonts.clear(); WIN32_FIND_DATAW d; HANDLE h = FindFirstFileW((font_dir() + L"\\*").c_str(), &d); if (h == INVALID_HANDLE_VALUE) return;
+    do { const std::string n = narrow(d.cFileName); const size_t e = n.rfind('.'); if (!(d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && e != std::string::npos && (!_stricmp(n.c_str() + e, ".ttf") || !_stricmp(n.c_str() + e, ".otf"))) s_fonts.push_back(n); } while (FindNextFileW(h, &d)); FindClose(h); std::sort(s_fonts.begin(), s_fonts.end());
+}
+static DWORD WINAPI font_ask(void *)
+{
+    static wchar_t b[MAX_PATH]; b[0] = 0; OPENFILENAMEW o = {}; o.lStructSize = sizeof o; o.hwndOwner = g_game_hwnd; o.lpstrFilter = L"Fonts (*.ttf, *.otf)\0*.ttf;*.otf\0"; o.lpstrFile = b; o.nMaxFile = MAX_PATH; o.lpstrTitle = L"A font for Cipher"; o.Flags = OFN_EXPLORER | OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR | OFN_HIDEREADONLY;
+    if (GetOpenFileNameW(&o)) { const std::wstring from = b, name = from.substr(from.find_last_of(L"\\/") + 1); if (!font_ok(font_read(from))) feed("! %s is not a font that Cipher can use", narrow(name).c_str()); else { CreateDirectoryW(font_dir().c_str(), 0); const std::wstring to = font_dir() + L"\\" + name; if (_wcsicmp(to.c_str(), from.c_str()) && !CopyFileW(from.c_str(), to.c_str(), FALSE)) feed("! %s could not be copied to cipher\\fonts", narrow(name).c_str()); else { std::lock_guard<std::mutex> lk(s_font_mtx); s_font_picked = narrow(name); s_font_new = true; } } }
+    InterlockedExchange(&s_font_asking, 0); return 0;
+}
 static void apply_look()
 {
     float base = std::min(2.5f, std::max(0.85f, s_bh / 1440.0f)); s_scale = base * g_set.ui_scale; // 1.0 at 1440p
@@ -460,6 +480,9 @@ static void apply_look()
     if (g_set.font == 0) {
         char win[MAX_PATH] = {}; GetWindowsDirectoryA(win, MAX_PATH);
         for (auto n : { "segoeui.ttf", "arial.ttf", "tahoma.ttf" }) { std::string p = std::string(win) + "\\Fonts\\" + n; if (GetFileAttributesA(p.c_str()) != INVALID_FILE_ATTRIBUTES && (f = io.Fonts->AddFontFromFileTTF(p.c_str(), px, nullptr, R))) break; }
+    }
+    if (g_set.font == 3 && !g_set.font_file.empty() && g_set.font_file.find_first_of("/\\:") == std::string::npos) {
+        const std::vector<uint8_t> b = font_read(font_dir() + L"\\" + wide(g_set.font_file)); if (!font_ok(b)) feed("! The font %s can't be used", g_set.font_file.c_str()); else { void *own = IM_ALLOC(b.size()); memcpy(own, b.data(), b.size()); f = io.Fonts->AddFontFromMemoryTTF(own, (int)b.size(), px, nullptr, R); }
     }
     if (!f && g_set.font == 2) { ImFontConfig c; c.SizePixels = floorf(px * 13 / 15 + .5f); f = io.Fonts->AddFontDefault(&c); }
     if (!f) f = io.Fonts->AddFontFromMemoryCompressedTTF(roboto_compressed_data, roboto_compressed_size, px, nullptr, R);
@@ -831,7 +854,7 @@ static std::string size_text(uint64_t n) { char t[32]; if (n >= 1073741824ull) s
 static ImVec2 s_win_pos, s_win_size; static bool s_reset_size;
 static void backups_popup()
 {
-    static bool s_ih = true, s_only_on; static char name[80]; static std::string pick; static int ask; const BackupState st = backup_state(); // ask: 1 what to put back, 2 delete, 3 replace a list, 4 replace a full one
+    static bool s_ih = true, s_own, s_only_on; static char name[80]; static std::string pick; static int ask; const BackupState st = backup_state(); // ask: 1 what to put back, 2 delete, 3 replace a list, 4 replace a full one
     if (!st.added.empty() && !ImGui::IsPopupOpen("backups")) ImGui::OpenPopup("backups");
     ImGui::SetNextWindowPos(ImVec2(s_win_pos.x + s_win_size.x * .5f, s_win_pos.y + s_win_size.y * .5f), ImGuiCond_Always, ImVec2(.5f, .5f));
     ImGui::SetNextWindowSizeConstraints(ImVec2(520 * s_scale, 0), ImVec2(640 * s_scale, 460 * s_scale)); if (!ImGui::BeginPopup("backups")) return;
@@ -851,8 +874,8 @@ static void backups_popup()
         if (mine) {
             ImGui::Spacing(); ImGui::Indent(16 * s_scale); ImGui::PushTextWrapPos(edge);
             if (ask == 1) {
-                if (b.ih) { ImGui::Checkbox("Infinite Heaven's settings too", &s_ih); ImGui::Spacing(); }
-                if (ImGui::Button("Everything")) { backup_restore(b.file, false, s_ih); ask = 0; } tip(b.full ? "The list as it was, and the mods that are missing." : "The list as it was: order, folders, separators, names, and what is on."); ImGui::SameLine(); if (ImGui::Button("Only turn mods on and off")) { backup_restore(b.file, true, s_ih); ask = 0; } tip("Your list keeps its order and folders."); ImGui::SameLine(); if (ImGui::Button("Cancel")) ask = 0;
+                if (b.ih) ImGui::Checkbox("Infinite Heaven's settings too", &s_ih); if (b.own) { ImGui::Checkbox("Cipher's settings too", &s_own); tip("With your avatar, its presets, your gestures and radio lines, and how Cipher looks.\nThey come back the next time the game starts. Those of now are kept in cipher\\settings_before_reset.ini."); } if (b.ih || b.own) ImGui::Spacing();
+                if (ImGui::Button("Everything")) { backup_restore(b.file, false, s_ih, b.own && s_own); ask = 0; } tip(b.full ? "The list as it was, and the mods that are missing." : "The list as it was: order, folders, separators, names, and what is on."); ImGui::SameLine(); if (ImGui::Button("Only turn mods on and off")) { backup_restore(b.file, true, s_ih, b.own && s_own); ask = 0; } tip("Your list keeps its order and folders."); ImGui::SameLine(); if (ImGui::Button("Cancel")) ask = 0;
                 ImGui::TextDisabled("%s", "Mods that are not in it are turned off, never deleted. Your list of now is kept as \"Before the last restore\".");
             } else { const char *yes = ask == 2 ? "Delete it" : "Replace it"; ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(ask == 2 ? "Delete this backup for good?" : "There is one with this name."); ImGui::SameLine(0, 14 * s_scale); if (ImGui::Button(yes)) { if (ask == 2) backup_delete(b.file); else backup_save(b.name, ask == 4, s_only_on); ask = 0; } ImGui::SameLine(); if (ImGui::Button("Cancel")) ask = 0; }
             ImGui::PopTextWrapPos(); ImGui::Unindent(16 * s_scale); ImGui::Spacing();
@@ -874,7 +897,7 @@ static void draw_list()
     if (g_mods.empty()) { ImGui::Spacing(); note("No mods yet. Use Add mods, drop .mgsv or .zip files onto the game window, or put them in cipher\\mods and press Rescan."); }
     else if (s_find[0] && !found) { ImGui::Spacing(); note("No mod with that in its name, file name or author."); }
     else if (ImGui::BeginTable("t", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_PadOuterX)) {
-        ImGui::TableSetupColumn("Mod (top = highest priority, right-click for options)"); ImGui::TableSetupColumn("Files", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Files").x + 30 * s_scale); ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true); ImGui::TableHeadersRow(); ImGui::PopItemFlag();
+        ImGui::TableSetupColumn(g_set.last_wins ? "Mod (top = lowest priority, right-click for options)" : "Mod (top = highest priority, right-click for options)"); ImGui::TableSetupColumn("Files", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Files").x + 30 * s_scale); ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true); ImGui::TableHeadersRow(); ImGui::PopItemFlag();
         std::vector<std::string> path; std::vector<bool> open; bool hiding = false; std::string hide_in; // hiding: under a closed separator, up to the next one or the end of its folder
         auto visible = [&]() { for (bool o : open) if (!o) return false; return true; };
         for (int i = 0; i < (int)g_mods.size(); i++) {
@@ -901,7 +924,7 @@ static void draw_list()
             else if (c.later) tag(C_INFO, "(next area)", "These files change the next time the game loads them: when you go\nto another area or back to the ACC. No restart needed.");
             if (c.dll_bad) tag(C_BAD, "(not running)", c.dll.c_str());
             if (m.enabled && m.needs_ih && !ih) tag(C_WARN, "(needs Infinite Heaven)", "This mod is an add-on for Infinite Heaven, which is not in the list or turned off.");
-            if (m.enabled && gd->breaks_ih.count(m.id)) tag(C_BAD, "(breaks Infinite Heaven)", "This mod replaces some of Infinite Heaven's scripts, which may stop it from working.\nMove Infinite Heaven above it, or turn one of them off.");
+            if (m.enabled && gd->breaks_ih.count(m.id)) tag(C_BAD, "(breaks Infinite Heaven)", "This mod replaces some of Infinite Heaven's scripts, which may stop it from working.\nGive Infinite Heaven the higher place, or turn one of them off.");
             if (c.failed) { snprintf(b, sizeof b, "(%d failed)", c.failed); tag(C_BAD, b, "These files could not be used, so the game has its own.\nThe reason is in recent activity and in cipher.log."); }
             if (m.refused) tag(C_WARN, "(incomplete)", "This mod wants to replace some of the game's own files.\nCipher doesn't allow that, so it may not work.");
             const std::string &name = g_set.file_names ? m.id : m.shown();
@@ -929,7 +952,7 @@ static void draw_list()
     if (dp && (dp->IsDataType("ITEM") || dp->IsDataType("FOLDER"))) { ImGui::Button("Drop here to move to the top level", ImVec2(-1, 0)); drop_target(-1, "", later); }
     else if (s_held.any()) { ImGui::AlignTextToFramePadding(); ImGui::TextColored(C_INFO, "Up / down: move.  Let go of A: done.  B: put back."); }
     else {
-        help_circle("Drag a mod onto another row to move it. A line shows where it will go.\nHold Ctrl or Shift and click to select several, then drag one to move them all.\nDrop it on a folder to put it inside, or on this bar to take it out.\nMods higher in the list win when two of them change the same file.\nRight-click one and choose Always win to put it before all others.\nPacks changed by several mods are merged.\n\nClick a separator to hide or show what is under it.\nDrag it to move it with everything under it.\n\nOn a controller, hold A (Cross) on a row and press up or down to move it.\nRight-click a mod, folder or separator for more options.\n\nYou can also drop .mgsv or .zip files, or mod folders, onto the game window.\nA newer version of a mod takes the old one's place.");
+        help_circle("Drag a mod onto another row to move it. A line shows where it will go.\nHold Ctrl or Shift and click to select several, then drag one to move them all.\nDrop it on a folder to put it inside, or on this bar to take it out.\nWhen two of them change the same file, the higher one wins, or the\nlower one if Settings, Behaviour says so.\nRight-click one and choose Always win to put it before all others.\nPacks changed by several mods are merged.\n\nClick a separator to hide or show what is under it.\nDrag it to move it with everything under it.\n\nOn a controller, hold A (Cross) on a row and press up or down to move it.\nRight-click a mod, folder or separator for more options.\n\nYou can also drop .mgsv or .zip files, or mod folders, onto the game window.\nA newer version of a mod takes the old one's place.");
         next_button("Add mods"); if (ImGui::Button("Add mods")) mods_add_dialog();
         next_button("New folder"); if (ImGui::Button("New folder")) { s_name_buf[0] = 0; ImGui::OpenPopup("newfolder"); }
         next_button("New separator"); if (ImGui::Button("New separator")) { s_name_buf[0] = 0; ImGui::OpenPopup("newsep"); }
@@ -1442,7 +1465,7 @@ static void draw_radio(bool &save)
             ImGui::EndTable();
         }
         ImGui::Spacing(); if (ping_ok()) { save |= check("Say a line for markers", &g_set.ping); tip("When you place a marker with the Int-Scope, as in Metal Gear Online.\nIn the Int-Scope, X (Square) or the key below changes between enemy, attack, defend and no line.");
-            if (g_set.ping) { ImGui::Indent(in); for (int i = 0; i < 3; i++) { int &l = g_set.ping_line[i]; ImGui::PushID(900 + i); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(PING[i]); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(200 * s_scale);
+            if (g_set.ping) { ImGui::Indent(in); save |= check("Markers in their color", &g_set.ping_look); tip("Orange, red or green, with the sign of its kind in the middle instead of the letter,\nas in Metal Gear Online. The map keeps the game's own ones."); for (int i = 0; i < 3; i++) { int &l = g_set.ping_line[i]; ImGui::PushID(900 + i); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(PING[i]); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(200 * s_scale);
                 if (begin_combo("##p", l < 0 ? "(nothing)" : radio_shown(l).c_str(), ImGuiComboFlags_HeightLarge)) { if (ImGui::Selectable("(nothing)", l < 0)) { l = -1; save = true; } for (int n = 0; n < 32; n++) { ImGui::PushID(n); if (ImGui::Selectable(radio_shown(n).c_str(), n == l)) { l = n; save = true; } ImGui::PopID(); } ImGui::EndCombo(); } ImGui::PopID(); }
                 ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Key"); ImGui::SameLine(110 * s_scale); if (ImGui::Button(s_capture_key == 3 ? "Press a key... (Esc cancels)###pingkey" : (key_name(g_set.ping_key) + "###pingkey").c_str())) s_capture_key = 3; tip("Changes what a marker says, while you look through the Int-Scope.\nTake one that the game doesn't use there, because it gets it too.");
                 static const char *const ICONS[] = { "As the controller", "PlayStation", "Xbox" }; ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Buttons"); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(200 * s_scale); if (begin_combo("##icons", ICONS[g_set.pad_icons], 0)) { for (int i = 0; i < 3; i++) if (ImGui::Selectable(ICONS[i], g_set.pad_icons == i)) { g_set.pad_icons = i; save = true; } ImGui::EndCombo(); } tip("The buttons in Cipher's hints at the bottom of the screen.");
@@ -1645,7 +1668,12 @@ static void draw_settings()
         ImGui::PushItemWidth(260 * s_scale);
         static const char *themes[] = { "Dark", "Light", "Classic" }, *fonts[] = { "System (Segoe UI / Arial)", "Roboto", "Pixel (ImGui default)" };
         if (combo("Theme", &g_set.theme, themes, 3)) look = save = true;
-        if (combo("Font", &g_set.font, fonts, 3)) look = save = true;
+        if (begin_combo("Font", g_set.font == 3 ? g_set.font_file.c_str() : fonts[g_set.font])) {
+            if (ImGui::IsWindowAppearing()) fonts_look(); for (int i = 0; i < 3; i++) if (ImGui::Selectable(fonts[i], g_set.font == i)) { g_set.font = i; look = save = true; }
+            for (auto &n : s_fonts) if (ImGui::Selectable(n.c_str(), g_set.font == 3 && g_set.font_file == n)) { g_set.font = 3; g_set.font_file = n; look = save = true; } ImGui::EndCombo();
+        }
+        if (s_font_new) { std::lock_guard<std::mutex> lk(s_font_mtx); s_font_new = false; g_set.font = 3; g_set.font_file = s_font_picked; look = save = true; }
+        if (ImGui::Button("Add a font") && !InterlockedExchange(&s_font_asking, 1)) { if (HANDLE h = CreateThread(0, 0, font_ask, 0, 0, 0)) CloseHandle(h); else InterlockedExchange(&s_font_asking, 0); } tip("A .ttf or .otf file. It is copied to cipher\\fonts, where you can also put fonts yourself.");
         slider("Size", &g_set.ui_scale, .6f, 2, "%.2fx"); if (ImGui::IsItemDeactivatedAfterEdit()) look = save = true;
         if (slider("Background opacity", &g_set.opacity, .3f, 1, "%.2f")) look = true;
         save |= ImGui::IsItemDeactivatedAfterEdit();
@@ -1687,6 +1715,7 @@ static void draw_settings()
         save |= check("Enable new mods automatically", &g_set.new_mods_enabled);
         save |= check("Show startup popup", &g_set.toast);
         if (g_set.toast) { ImGui::SameLine(0, gap); ImGui::SetNextItemWidth(160 * s_scale); slider("##toastsec", &g_set.toast_seconds, 2, 20, "%.0f s"); save |= ImGui::IsItemDeactivatedAfterEdit(); }
+        if (check("The bottom of the list wins", &g_set.last_wins)) { save = true; std::lock_guard<std::mutex> lk(g_mods_mtx); mods_changed(); } tip("Top = lowest priority, as in other mod managers with a load order.\nWhen two mods change the same file, the lower one is used, and new mods go to the bottom.\nYour list stays in the order it is in, so other mods may win after this.");
         save |= check("Show file names in the list", &g_set.file_names); tip("The list of mods shows the names of the files instead of the names of the mods.");
         save |= check("Lock the window", &g_set.lock_window); tip("Cipher's window can't be moved or resized.\nOtherwise it moves by its title bar and resizes by its edges.");
         save |= check("Show recent activity", &g_set.show_activity); tip("Panel at the bottom of the Mods tab listing what Cipher just did.");
@@ -1706,7 +1735,7 @@ static void draw_settings()
     if (confirm("Reset this tab?###tabreset", "Updates, appearance, controls, behaviour and advanced go back to their defaults.", "Your mods, Tweaks, Infinite Heaven's options and the open/close key stay as they are.", "Reset")) {
         settings_keep(); const Settings d; Settings &g = g_set; g.update_check = d.update_check; g.theme = d.theme; g.font = d.font; g.ui_scale = d.ui_scale; g.opacity = d.opacity; g.rounding = d.rounding; g.custom_accent = d.custom_accent;
         memcpy(g.accent, d.accent, sizeof g.accent); memcpy(g.custom_part, d.custom_part, sizeof g.custom_part); memcpy(g.part, d.part, sizeof g.part); g.pad_toggle = d.pad_toggle; g.pad_combo = d.pad_combo; g.pad_back = d.pad_back; g.block_input = d.block_input;
-        g.new_mods_enabled = d.new_mods_enabled; g.toast = d.toast; g.toast_seconds = d.toast_seconds; g.show_activity = d.show_activity; g.file_names = d.file_names; g.lock_window = d.lock_window; g.trace_log = d.trace_log; g.live_models = d.live_models; g.live_textures = d.live_textures; g.hide_swaps = d.hide_swaps;
+        g.new_mods_enabled = d.new_mods_enabled; g.toast = d.toast; g.toast_seconds = d.toast_seconds; g.show_activity = d.show_activity; g.file_names = d.file_names; if (g.last_wins != d.last_wins) { g.last_wins = d.last_wins; std::lock_guard<std::mutex> lk(g_mods_mtx); mods_changed(); } g.lock_window = d.lock_window; g.trace_log = d.trace_log; g.live_models = d.live_models; g.live_textures = d.live_textures; g.hide_swaps = d.hide_swaps;
         s_pad_msg.clear(); look = save = true;
     }
     next_button("Restart game"); restart_button("settings"); next_button("Reset window size"); if (ImGui::Button("Reset window size")) s_reset_size = true;
@@ -1795,14 +1824,36 @@ static void hold_picture(IDXGISwapChain *sc)
     }
     bb->Release();
 }
+// In Metal Gear Online's editor the avatar doesn't pop up, it appears softly. Here the last picture without it, which is the same in every other way, is
+// kept and laid over the part of the screen where it stands, and fades away
+static ID3D11Texture2D *s_soft; static ID3D11ShaderResourceView *s_soft_view; static ID3D11BlendState *s_soft_mix; static float s_soft_now; static bool s_soft_all; // all of the screen, when it doesn't change otherwise
+static void soft_mix(const ImDrawList *, const ImDrawCmd *c) { const float k = s_soft_now * (float)(intptr_t)c->UserCallbackData / 32, f[4] = { k, k, k, k }; s_ctx->OMSetBlendState(s_soft_mix, f, 0xffffffff); }
+static void soft_drop() { if (s_soft_view) s_soft_view->Release(); if (s_soft) s_soft->Release(); s_soft_view = nullptr; s_soft = nullptr; }
+static bool soft_keep(IDXGISwapChain *sc) // whether there is something to draw
+{
+    static int STILL = 120, FADE = 450; static DWORD since; static bool kept; static int said; const int seen = gear_seen(); s_soft_now = 0; if (seen < 0) { if (s_soft) soft_drop(); kept = false; since = 0; return false; }
+    if (seen) { if (!kept) return false; const DWORD now = GetTickCount(); if (!since) { since = now | 1; STILL = seen >= 2 ? 20 : 120; FADE = seen >= 2 ? 330 : 450; s_soft_all = seen == 3; if (said++ < 10) put("editor: the avatar appears"); } const int t = (int)(now - since); if (t > STILL + FADE) { kept = false; since = 0; return false; } s_soft_now = t < STILL ? 1 : 1 - (t - STILL) / (float)FADE; s_soft_now = s_soft_now * s_soft_now * (3 - 2 * s_soft_now); return true; }
+    since = 0; ID3D11Texture2D *bb = nullptr; if (FAILED(sc->GetBuffer(0, __uuidof(ID3D11Texture2D), (void **)&bb))) return false; D3D11_TEXTURE2D_DESC d, k = {}; bb->GetDesc(&d); if (s_soft) s_soft->GetDesc(&k);
+    if (d.SampleDesc.Count == 1 && (!s_soft || k.Width != d.Width || k.Height != d.Height)) {
+        soft_drop(); const DXGI_FORMAT f = d.Format; const bool r = f == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, b = f == DXGI_FORMAT_B8G8R8A8_UNORM_SRGB; d.BindFlags = D3D11_BIND_SHADER_RESOURCE; d.CPUAccessFlags = d.MiscFlags = 0; d.Usage = D3D11_USAGE_DEFAULT; d.MipLevels = 1; if (r) d.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS; if (b) d.Format = DXGI_FORMAT_B8G8R8A8_TYPELESS;
+        D3D11_SHADER_RESOURCE_VIEW_DESC v = {}; v.Format = r ? DXGI_FORMAT_R8G8B8A8_UNORM : b ? DXGI_FORMAT_B8G8R8A8_UNORM : f; v.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; v.Texture2D.MipLevels = 1;
+        if (!s_soft_mix) { D3D11_BLEND_DESC m = {}; auto &t = m.RenderTarget[0]; t.BlendEnable = TRUE; t.SrcBlend = t.SrcBlendAlpha = D3D11_BLEND_BLEND_FACTOR; t.DestBlend = t.DestBlendAlpha = D3D11_BLEND_INV_BLEND_FACTOR; t.BlendOp = t.BlendOpAlpha = D3D11_BLEND_OP_ADD; t.RenderTargetWriteMask = 7; if (FAILED(s_dev->CreateBlendState(&m, &s_soft_mix))) s_soft_mix = nullptr; }
+        if (!s_soft_mix || FAILED(s_dev->CreateTexture2D(&d, NULL, &s_soft)) || FAILED(s_dev->CreateShaderResourceView(s_soft, &v, &s_soft_view))) { soft_drop(); if (said++ < 3) put("! editor: the avatar can't appear softly (format %d)", (int)f); } }
+    kept = s_soft && s_soft_view; if (kept) s_ctx->CopyResource(s_soft, bb); bb->Release(); return false;
+}
+static void soft_draw()
+{
+    const ImVec2 s = ImGui::GetIO().DisplaySize; ImDrawList *l = ImGui::GetBackgroundDrawList(); auto part = [&](float from, float to, int k) { l->AddCallback(soft_mix, (void *)(intptr_t)k); l->AddImage((ImTextureID)(intptr_t)s_soft_view, ImVec2(floorf(s.x * from), 0), ImVec2(floorf(s.x * to), s.y), ImVec2(floorf(s.x * from) / s.x, 0), ImVec2(floorf(s.x * to) / s.x, 1)); };
+    if (s_soft_all) part(0, 1, 32); else { enum { N = 31 }; const float a = .24f, b = .40f; for (int i = 0; i < N; i++) part(a + (b - a) * i / N, a + (b - a) * (i + 1) / N, i + 1); part(b, 1, 32); } l->AddCallback(ImDrawCallback_ResetRenderState, nullptr); // the lists on the left aren't touched, and there is no edge
+}
 static void render(IDXGISwapChain *sc)
 {
     static thread_local bool inside; if (inside || s_failed) return;
     if (!s_init && !init(sc)) return;
     DXGI_SWAP_CHAIN_DESC d; if (FAILED(sc->GetDesc(&d)) || d.OutputWindow != g_game_hwnd) return;
     { static DWORD at, n; DWORD now = GetTickCount(); n++; if (now - at >= 1000) { s_fps = at ? n * 1000 / (now - at) : 0; at = now; n = 0; } }
-    inside = true; pad_poll(); pad_hold(); live_frame(s_dev, s_ctx); hold_picture(sc);
-    if (s_visible || GetTickCount() < s_toast_until || s_wheel == 2 || cam_hinted() || pose_hinted() || ping_hinted() || edit_hinted() || sortie_hinted()) {
+    inside = true; pad_poll(); pad_hold(); live_frame(s_dev, s_ctx); hold_picture(sc); const bool soft = soft_keep(sc);
+    if (soft || s_visible || GetTickCount() < s_toast_until || s_wheel == 2 || cam_hinted() || pose_hinted() || ping_hinted() || edit_hinted() || sortie_hinted()) {
         if (d.BufferDesc.Height && d.BufferDesc.Height != s_bh) { s_bh = d.BufferDesc.Height; s_restyle = true; }
         if (s_restyle) { s_restyle = false; ImGui_ImplDX11_InvalidateDeviceObjects(); apply_look(); }
         { int &f = ImGui::GetIO().ConfigFlags; if (s_pad_capture || s_away) f &= ~ImGuiConfigFlags_NavEnableGamepad; else f |= ImGuiConfigFlags_NavEnableGamepad; if (s_away) f |= ImGuiConfigFlags_NoMouse; else f &= ~ImGuiConfigFlags_NoMouse; }
@@ -1819,7 +1870,7 @@ static void render(IDXGISwapChain *sc)
             io.ConfigInputTrickleEventQueue = !late; ImGui::NewFrame(); if (s_visible && !s_away && (opened || !g.NavWindow)) ImGui::SetNextWindowFocus();
             if (s_leaving) { s_leaving = false; if (s_away) { ImGui::ClosePopupsExceptModals(); ImGui::ClearActiveID(); ImGui::FocusWindow(nullptr); } }
         }
-        draw_ui(); if (s_wheel == 2) wheel_draw(); if (cam_hinted()) cam_draw(); else if (pose_hinted()) pose_draw(); else if (ping_hinted()) ping_draw(); if (edit_hinted()) edit_draw(); else if (sortie_hinted()) sortie_draw();
+        if (soft) soft_draw(); draw_ui(); if (s_wheel == 2) wheel_draw(); if (cam_hinted()) cam_draw(); else if (pose_hinted()) pose_draw(); else if (ping_hinted()) ping_draw(); if (edit_hinted()) edit_draw(); else if (sortie_hinted()) sortie_draw();
         if (s_visible && !s_away && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) && !ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow | ImGuiHoveredFlags_AllowWhenBlockedByActiveItem | ImGuiHoveredFlags_AllowWhenBlockedByPopup)) leave();
         if (!s_visible && g_ui_open) { g_ui_open = s_away = false; ImGui::GetIO().MouseDrawCursor = false; } // closed with X
         ImGui::Render(); ID3D11Texture2D *bb = nullptr; ID3D11RenderTargetView *rt = nullptr;

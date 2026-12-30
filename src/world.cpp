@@ -214,6 +214,7 @@ if W.alone and tm.cipherDress and edit==1 then pcall(function() Player.SetPadMas
 if W.up and tm.cipherDress and edit==1 then pcall(function() Player.RequestToSetTargetStance(PlayerStance.STAND) end) end
 if W.stand and tm.cipherDress and edit==1 then pcall(function() if W.stand=="stop" then Player.RequestToStopDirectMotion() elseif W.stand=="play" then
   local t={"cipherStand",{W.base,true,"","","",true}} for i,p in ipairs(W.idles or {}) do t[#t+1]={p,false,"","","",true} end
+  if W.rise then t[#t+1]={W.rise,false,"","","",true} end
   Player.RequestToPlayDirectMotion(t) end end) end
 if W.box~=nil then pcall(function() local u=get"TppUiCommand" -- the name of a preset. The popup takes over another text as long as it shows
   if W.box then if not tm.cipherBox then u.SetPopupType("POPUP_TYPE_NO_BUTTON") u.SetPopupText(W.box) u.ShowPopup("cipher_name") tm.cipherBox=true end u.SetPopupText(W.box)
@@ -335,7 +336,7 @@ void world_script(void *L, int (*call)(void *, int, int, int)) // before one of 
     static int avatar_was; if (g_set.avatar != avatar_was) { avatar_was = g_set.avatar; avatar_n = 0; }
     static bool who; look_unlock(g_set.avatar != 0); if (g_set.avatar || who) { who = true; w += "who=" + std::to_string(g_set.avatar) + (g_set.acc_direct ? ",direct=true" : "") + sel_text() + ","; }
     if (int a = g_set.avatar) if (a < 0 || !avatar_n || (avatar_n < 5 && now - avatar_at > 5000)) { snprintf(b, sizeof b, "avatar=%d,state=%d,%s", a, player_state(), player_settled() ? "calm=true," : ""); w += b; } // not over and over, should the game keep changing it back
-    static const char *stand; static DWORD bare; if (stand && g_dress) { w += "stand=\"" + std::string(stand) + "\","; if (player_move() == 0x44) w += "up=true,"; const char *base = gesture_base(); w += "base=\"" + std::string(base ? base : "/Assets/tpp/motion/SI_game/fani/bodies/snap/snapnon/snapnon_s_edit_idl.gani") + "\",idles={"; const auto &v = gesture_idles(); for (size_t i = 0; i < v.size() && i < 7; i++) w += "\"" + v[i].path + "\","; w += "},"; }
+    static const char *stand; static DWORD bare; if (stand && g_dress) { w += "stand=\"" + std::string(stand) + "\","; if (player_move() == 0x44) w += "up=true,"; const char *base = gesture_base(); w += "base=\"" + std::string(base ? base : "/Assets/tpp/motion/SI_game/fani/bodies/snap/snapnon/snapnon_s_edit_idl.gani") + "\",idles={"; const auto &v = gesture_idles(); for (size_t i = 0; i < v.size() && i < 5; i++) w += "\"" + v[i].path + "\","; w += "},"; if (gear_rise_clip()) w += "rise=\"" + std::string(gear_rise_clip()) + "\","; }
     { static std::string box; static DWORD box_at; const std::string t = name_popup(); if (!t.empty() && (t != box || now - box_at > 200)) { w += "box=\""; for (uint8_t c : t) { char d[8]; snprintf(d, sizeof d, "\\%03u", c); w += d; } w += "\","; box_at = now; } else if (t.empty() && !box.empty()) w += "box=false,"; box = t;
       if (const std::string a = ask_popup(); !a.empty()) { w += "ask=\""; for (uint8_t c : a) { char d[8]; snprintf(d, sizeof d, "\\%03u", c); w += d; } w += "\","; } }
     if (g_dress && now - bare > 500 && player_state() == 1 && character_there()) { bare = now; w += "bare=true,alone=true,"; }

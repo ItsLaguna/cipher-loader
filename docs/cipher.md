@@ -54,6 +54,8 @@ Everything is in a `cipher` folder next to `mgsvtpp.exe`:
 | `ih_restore.txt` | Infinite Heaven's settings from a backup, on their way back |
 | `look.tmp` | Only there while a look is loading, see [Looks](#tweaks) |
 | `incoming/` | Mods being added. Usually not there |
+| `fonts/` | Fonts that you added for the window |
+| `settings_restored.ini` | Cipher's settings from a backup, until the next start |
 | `imgui.ini` | Size and position of the window |
 
 ## The window
@@ -64,7 +66,7 @@ Open it with **F9**, or **Back + Start** on a controller. Both can be changed in
 
 ### Mods tab
 
-The top of the list has the highest priority. New mods are added at the top.
+The top of the list has the highest priority. New mods are added at the top. With **The bottom of the list wins** in the settings it is the other way around, and new mods are added at the bottom.
 
 - **Search** by name, file name or author with the box above the list.
 - **Move a mod** by dragging it onto another row. A line shows where it will go. Drop it on a folder to put it inside, or on the bar under the list to take it out.
@@ -123,7 +125,9 @@ Mods that are not in the backup are turned off, and never deleted. If the backup
 
 **Infinite Heaven's settings too** also puts its options back to how they were in the backup, without a restart. If Infinite Heaven isn't running, they come back the next time it does, in a mission or the Aerial Command Center. Options of its add-ons that aren't loaded yet follow after a restart.
 
-To use a backup from somewhere else, drop it onto the game window or use **Add mods**. Backups are files in `cipher/backups`. Cipher's own settings are not part of them.
+To use a backup from somewhere else, drop it onto the game window or use **Add mods**. Backups are files in `cipher/backups`. 
+
+**Cipher's settings too** also brings back Cipher's own settings, such as your avatar, its presets and how the window looks. They come back the next time the game starts, and those from before are kept in `settings_before_reset.ini`. Backups from before 0.23.1 don't have them.
 
 ### Updating a mod
 
@@ -247,7 +251,7 @@ For your own avatar. Snake never wears any of it. Everything is read from the co
 - **Details of the face** has hair, hair color, skin, eyes, eyebrows, beard, scars and paint.
 - **Shape of the face** has sliders for each part of it. A change shows when you let go of the slider. The small ones are easiest to see up close.
 
-**In the game** the same is in the iDroid under Mother Base, Customize, Avatar, in the helicopter. It first asks for him or her, and then has the face, voice, gear, gestures and presets. **Rename** there changes the name that you gave yourself in the prologue. Under Gear, the piece under the cursor is tried on, and OK equips it. **LB / RB** (**Q / E**) go to the next kind of gear, and **X** (**C**) opens the colors of a piece that has some. Without **Use This Avatar**, everything is as it was before.
+**In the game** the same is in the iDroid under Mother Base, Customize, Avatar, in the helicopter. It first asks for him or her, and then has the face, voice, gear, gestures and presets. **Rename** (X, Square or C) there changes the name that you gave yourself in the prologue. Under Gear, the piece under the cursor is tried on, and OK equips it. **LB / RB** (**Q / E**) go to the next kind of gear, and **X** (**C**) opens the colors of a piece that has some. Without **Use This Avatar**, everything is as it was before.
 
 **Gear** is the outfit, headgear, eyewear and vest, with the colors and patterns each one has.
 
@@ -284,7 +288,7 @@ The radio lines of Metal Gear Online, for your avatar, Snake and Ocelot. Turn on
 - After you turn it on, the lines come with the next mission or area you go to.
 - It needs a controller. The sounds, the texts and the layout are read from the copy of Metal Gear Online in your game folder (`mgo`). Nothing is copied or written.
 
-**Say a line for markers** is for the Int-Scope: when you place a marker with it, your character says a line. **X** (Square), or **B** on the keyboard, in the Int-Scope changes between enemy, attack, defend and no line, and the first three have a line of their own. The one that is on shows below **Change Function**. It is on while the radio is.
+**Say a line for markers** is for the Int-Scope: when you place a marker with it, your character says a line. **X** (Square), or **B** on the keyboard, in the Int-Scope changes between enemy, attack, defend and no line, and the first three have a line of their own. The one that is on shows below **Change Function**. It is on while the radio is. **Markers in their color** gives the markers in the world the color and the sign of their kind, as in Metal Gear Online. Those that you place on the map, and those with no line, keep the game's look.
 
 **Preset texts** are the text messages of Metal Gear Online, on its own screen. They are off until you turn them on, and need the radio to be on.
 
@@ -356,6 +360,8 @@ Some mods need real files in the game folder: IHHook is a DLL, and Infinite Heav
 
 Infinite Heaven looks in `snakebite.xml` to find out what is installed. Cipher writes that file for it.
 
+IHHook is not made for Metal Gear Online, but it is loaded there too, because both games share a folder, and can close it. When you go to Metal Gear Online from inside the game, Cipher moves IHHook's `dinput8.dll` out of the way for that moment, and back once Metal Gear Online has started. Nothing in Metal Gear Online is changed.
+
 With Infinite Heaven on, many script mods can be changed while you play, see [Scripts through Infinite Heaven](#scripts-through-infinite-heaven).
 
 In Zeta, open **Zeta Menu, Mod Management, Cipher**. Each mod has:
@@ -402,11 +408,13 @@ A mod that doesn't say where it comes from can't be checked until you set its pa
 | Updates | Check for updates when the game starts | See [Updates](#updates) |
 | Appearance | Theme, Font, Size, Background opacity, Corner rounding, Custom accent colour | How the window looks |
 | Appearance | Custom tick box colour, Custom slider colour, Custom field colour, Custom background colour | A colour of their own, each separate from the others. Fields are text boxes, dropdowns and the colour fields. All but the background go before the accent colour. The text goes by the theme, so choose the Light theme for a light background |
+| Appearance | Add a font | Takes a `.ttf` or `.otf` file of yours, which is then in the list of fonts |
 | Controls | Open/close key | F9 by default. Press the button, then a key |
 | Controls | Controller shortcut | Press Change, hold two or more buttons, then let go |
 | Controls | Switch to game and back | The controller shortcut for switching between the [game and the window](#the-window) while it stays open. L3 + R3 by default |
 | Controls | Block game input while using Cipher | Keyboard, mouse and controller reach only Cipher while its window is highlighted |
 | Behaviour | Enable new mods automatically | Whether a new mod starts turned on |
+| Behaviour | The bottom of the list wins | Top = lowest priority, as in some other mod managers |
 | Behaviour | Show startup popup | The message when the game starts, and for how long |
 | Behaviour | Show file names in the list | The names of the files instead of the names of the mods |
 | Behaviour | Lock the window | It can't be moved or resized. Otherwise it moves by its title bar |
@@ -498,6 +506,8 @@ IHHook changes some of the same functions. The two are made to work side by side
 | `gear.cpp`, `lips.cpp` | The avatar's gear, body and face from Metal Gear Online |
 | `mgo_ui.h` | Names in the layouts of Metal Gear Online's customization screens |
 | `scope.cpp` | The row for markers in the Int-Scope |
+| `marks.cpp` | The look of markers in the world |
+| `away.cpp` | Keeping IHHook out of Metal Gear Online |
 | `surface.cpp`, `swatch.cpp` | Metals and patterns of the gear, and their pictures in the window |
 | `sliders.h` | The sliders for the shape of the face |
 | `arms.cpp` | Keeps the female avatar's elbows bent |
