@@ -9,8 +9,9 @@
 #include <xinput.h>
 #define DIRECTINPUT_VERSION 0x0800
 #include <dinput.h>
-volatile bool g_ui_open, g_pad_hold, g_pad_wheel; volatile WORD g_radio_hide;
+volatile bool g_ui_open, g_pad_hold, g_pad_wheel, g_key_wheel; volatile WORD g_radio_hide;
 static bool keys_off() { return (g_ui_open && g_set.block_input) || g_cam_on || g_typing; }
+static bool posing() { return pose_on() || pose_asked(); } // a gesture is held: no weapon in the hands, and the keys are for the gesture. Esc and Tab still work
 static bool pad_off() { return keys_off() || g_pad_hold; }
 static BOOL (WINAPI *o_SetCursorPos)(int, int);
 static BOOL (WINAPI *o_GetCursorPos)(POINT *);
@@ -31,8 +32,14 @@ static BOOL WINAPI h_GetCursorPos(POINT *p)
 static UINT WINAPI h_GetRawInputData(HRAWINPUT h, UINT cmd, void *data, UINT *size, UINT hdr)
 {
     UINT r = o_GetRawInputData(h, cmd, data, size, hdr);
-    if (!keys_off() || cmd != RID_INPUT || !data || r == (UINT)-1) return r;
+    if (cmd != RID_INPUT || !data || r == (UINT)-1) return r;
     RAWINPUT *i = (RAWINPUT *)data;
+    if (!keys_off()) {
+        const bool wheel = g_key_wheel, held = posing(); if (!wheel && !held) return r;
+        if (i->header.dwType == RIM_TYPEMOUSE) { RAWMOUSE &m = i->data.mouse; if (wheel) { if (!(m.usFlags & MOUSE_MOVE_ABSOLUTE)) wheel_mouse(m.lLastX, m.lLastY); m.usFlags = 0; m.lLastX = m.lLastY = 0; } m.usButtonData = 0; m.usButtonFlags &= RI_MOUSE_LEFT_BUTTON_UP | RI_MOUSE_RIGHT_BUTTON_UP | RI_MOUSE_MIDDLE_BUTTON_UP | RI_MOUSE_BUTTON_4_UP | RI_MOUSE_BUTTON_5_UP; }
+        else if (held && i->header.dwType == RIM_TYPEKEYBOARD && !(i->data.keyboard.Flags & RI_KEY_BREAK) && i->data.keyboard.VKey != VK_ESCAPE && i->data.keyboard.VKey != VK_TAB) { i->data.keyboard.Flags |= RI_KEY_BREAK; i->data.keyboard.Message = WM_KEYUP; }
+        return r;
+    }
     if (i->header.dwType == RIM_TYPEMOUSE) {
         RAWMOUSE &m = i->data.mouse; if (g_cam_on && !g_ui_open) { bool rel = !(m.usFlags & MOUSE_MOVE_ABSOLUTE); int wheel = m.usButtonFlags & RI_MOUSE_WHEEL ? (SHORT)m.usButtonData : 0; if ((rel && (m.lLastX || m.lLastY)) || wheel) cam_mouse(rel ? m.lLastX : 0, rel ? m.lLastY : 0, wheel); }
         m.usFlags = 0; m.lLastX = m.lLastY = 0; m.usButtonData = 0;

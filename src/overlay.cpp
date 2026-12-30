@@ -97,7 +97,7 @@ static bool header(const char *name, ImGuiTreeNodeFlags flags = 0) { Steady s(na
 template <class... A> static bool node(const char *id, ImGuiTreeNodeFlags flags, const char *fmt, A... a) { Steady s(id); return ImGui::TreeNodeEx(id, flags, fmt, a...); }
 
 static int s_pad_capture;  // setting the shortcut: 0 off, 3 waiting for all buttons to be let go (the press on Change), 1 waiting for buttons, 2 holding
-static int s_pad_which;    // which one: 0 opens and closes, 1 switches between the game and the window, 2 opens the gesture wheel, 3 the no-clip camera
+static int s_pad_which;    // which one: 0 opens and closes, 1 switches between the game and the window, 2 for gestures, 3 the no-clip camera
 static int &pad_of(int which) { return which == 3 ? g_set.pad_cam : which == 2 ? g_set.pad_wheel : which ? g_set.pad_back : g_set.pad_combo; }
 static int pad_clash(int which, int c) // another shortcut that is in this one, or the other way round: that would always do both
 {
@@ -112,7 +112,7 @@ static std::string pad_combo_name(int c)
     std::string s; for (auto &x : n) if (c & x.bit) s += (s.empty() ? "" : " + ") + std::string(x.name);
     return s.empty() ? "(none)" : s;
 }
-static XINPUT_GAMEPAD s_pad; static int s_pads; // all controllers taken together, and how many there are
+static XINPUT_GAMEPAD s_act; /* and with the keys that are for gestures */ static XINPUT_GAMEPAD s_pad; static int s_pads; // all controllers taken together, and how many there are
 // The gesture wheel: its buttons open it, the right stick chooses, letting go plays. One of the buttons is enough to keep
 // it open, or the thumb would be missing for the stick. The game sees them being let go when it opens. A single button has to be held for a moment.
 // s_wheel: 0 closed, 1 Y is held, 2 open, 3 closed again but the stick is not back in the middle.
@@ -125,19 +125,42 @@ static void pose_tone(float x, float y) // RT plays a note while the stick is pu
     static const float NOTES[16] = { -12, -10, -8, -7, -5, -3, -1, 0, 0, 2, 4, 5, 7, 9, 11, 12 }; static int at; static DWORD last; const DWORD now = GetTickCount(); if (!g_set.tone) return;
     const bool far1 = x * x + y * y >= .25f; if (far1) last = now;
     if (far1) { float a = fmodf(atan2f(x, y) / 6.2831853f * 8 - .5f + 16, 8); float v = fmodf(12 - a, 8); const float mid = at + .5f; float d = fabsf(v - mid); if (d > 4) d = 8 - d; if (d > .58f) at = std::min(7, (int)v); } // from the bottom, against the clock. It holds on to a note a little
-    tone_set(s_pad.bRightTrigger > 60 && now - last < 100, NOTES[at + (s_pad.bLeftTrigger > 60 ? 8 : 0)]);
+    tone_set(s_act.bRightTrigger > 60 && now - last < 100, NOTES[at + (s_act.bLeftTrigger > 60 ? 8 : 0)]);
+}
+static volatile LONG s_mouse_x, s_mouse_y; static bool s_by_key, s_pose_stop; static DWORD s_pose_note; void wheel_mouse(int dx, int dy) { InterlockedExchangeAdd(&s_mouse_x, dx); InterlockedExchangeAdd(&s_mouse_y, dy); }
+// The keyboard does it, too. Its key counts as the buttons of the controller: held it opens the wheel, for which the mouse is the right stick, and without the wheel
+// a tap is enough. While a gesture is held, W A S D are the left stick, the left mouse button and Shift play notes, Q mirrors, and the right one ends it
+static WORD gesture_keys(WORD all, bool busy) // the buttons that they stand for
+{
+    static bool was, spoiled; static DWORD since, pulse; const DWORD now = GetTickCount(); s_act = s_pad; const WORD Y = (WORD)g_set.pad_wheel; const bool on = pose_on();
+    if (busy || !g_set.gestures || (s_visible && !s_away) || g_typing || s_capture_key || GetForegroundWindow() != g_game_hwnd) { const bool open = g_key_wheel; was = false; pulse = 0; s_by_key = false; return open ? all | XINPUT_GAMEPAD_B : all; }
+    auto key = [](int k) { return (GetAsyncKeyState(k) & 0x8000) != 0; }; const bool down = key(g_set.gesture_key); WORD out = all;
+    if (down && !was) since = now, spoiled = false; if (down && g_set.gesture_key == VK_MENU && (key(VK_TAB) || key(VK_F4) || key(VK_RETURN) || key(VK_ESCAPE))) spoiled = true; // Alt + Tab
+    if (!g_set.wheel_shown) { if (!down && was && !spoiled && now - since < 600) pulse = mark(now + 900); if (pulse && (s_wheel > 1 || (int)(now - pulse) > 0)) pulse = 0; s_by_key = pulse != 0; if (pulse) out = Y; }
+    else if (down && now - since > 120) { s_by_key = true; out = spoiled || (s_wheel == 2 && key(VK_RBUTTON)) ? (WORD)((all | XINPUT_GAMEPAD_B) & ~Y) : Y; } else if (!down && s_wheel != 2) s_by_key = false;
+    was = down;
+    if (g_key_wheel && s_wheel == 3) s_mouse_x = s_mouse_y = 0; // the stick is back in the middle
+    if (g_key_wheel) { const float R = 110 * std::max(1.f, s_scale); float x = (float)s_mouse_x, y = (float)s_mouse_y; const float l = sqrtf(x * x + y * y); if (l > R) { x *= R / l; y *= R / l; InterlockedExchange(&s_mouse_x, (LONG)x); InterlockedExchange(&s_mouse_y, (LONG)y); } s_act.sThumbRX = (SHORT)(x / R * 32767); s_act.sThumbRY = (SHORT)(-y / R * 32767); }
+    if (on && !g_key_wheel) {
+        float x = (float)(key('D') - key('A')), y = (float)(key('W') - key('S')); static float sx, sy; static DWORD last; const float step = std::min(1.f, (now - last) / 130.f); last = now; const float l = sqrtf(x * x + y * y); if (l > 1) x /= l, y /= l; sx += std::max(-step, std::min(step, x - sx)); sy += std::max(-step, std::min(step, y - sy)); // a stick takes its time, too
+        if (sx || sy) s_act.sThumbLX = (SHORT)(sx * 32767), s_act.sThumbLY = (SHORT)(sy * 32767); if (key(VK_LBUTTON)) s_act.bRightTrigger = 255; if (key(VK_SHIFT)) s_act.bLeftTrigger = 255;
+        if (key('Q') && !(Y & XINPUT_GAMEPAD_LEFT_SHOULDER)) out |= XINPUT_GAMEPAD_LEFT_SHOULDER; if (key('E') && !(Y & XINPUT_GAMEPAD_X)) out |= XINPUT_GAMEPAD_X; if (key(VK_RBUTTON)) out |= Y & XINPUT_GAMEPAD_B ? XINPUT_GAMEPAD_A : XINPUT_GAMEPAD_B;
+    }
+    return out;
 }
 static void pose_poll(WORD all, bool busy)
 {
     static bool on, still, swapped; static WORD was; static int at = -1, next = -1; static DWORD since, asked, ended; const DWORD now = GetTickCount(); const WORD down = all & ~was, wheel = (WORD)g_set.pad_wheel; was = all;
     if (!pose_asked()) asked = 0; else if (!asked) asked = mark(now); else if (now - asked > 3000) { asked = 0; pose_ask(-1); world_gesture_stop(); g_pose_ok = false; put("! gestures: the one that was asked for was not found, they are not held any more"); } // or it would never end
     const bool now_on = pose_on(); if (now_on != on) { on = now_on; still = swapped = false; at = next = -1; ended = 0; if (!on && !pose_ending()) put("! gestures: the game left it before its end"); s_pose_hint = on ? now + 6000 : 0; if (!on) tone_off(); } if (!on) return;
-    if (!s_pads || !g_set.gestures || (!busy && !s_wheel && down & (wheel & XINPUT_GAMEPAD_B ? XINPUT_GAMEPAD_A : XINPUT_GAMEPAD_B))) pose_end(), ended = ended ? ended : mark(now);
+    const bool stop = s_pose_stop; s_pose_stop = false;
+    if (!g_set.gestures || stop || (!busy && !s_wheel && down & (wheel & XINPUT_GAMEPAD_B ? XINPUT_GAMEPAD_A : XINPUT_GAMEPAD_B))) pose_end(), ended = ended ? ended : mark(now);
     if (ended && now - ended > 3000) { ended = mark(now); world_gesture_stop(); }
     if (busy || ended || (s_visible && !s_away)) { tone_off(); if (pose_mixed()) { int none[8]; for (int &i : none) i = -1; blend_input(0, 0, pose_first(), none, swapped); } return; }
-    const float x = s_pad.sThumbLX / 32767.f, y = s_pad.sThumbLY / 32767.f, far2 = x * x + y * y; if (far2 < .09f) still = true; // it may still be pushed from walking
+    const float x = s_act.sThumbLX / 32767.f, y = s_act.sThumbLY / 32767.f, far2 = x * x + y * y; if (far2 < .09f) still = true; // it may still be pushed from walking
     if (still && !s_wheel && far2 > .12f) if (const int rest = gesture_find(g_set.neutral); gesture_there(rest) && rest != pose_first()) pose_want(rest, true); // another one that was chosen stays until the stick moves
     if (!s_wheel && down & XINPUT_GAMEPAD_LEFT_SHOULDER & ~wheel) swapped = !swapped;
+    if (!s_wheel && down & XINPUT_GAMEPAD_X & ~wheel) { g_set.tone = (g_set.tone + 1) % 5; if (!g_set.tone) tone_off(); settings_save(); s_pose_hint = std::max(s_pose_hint, now + 4000); }
     pose_tone(still && !s_wheel ? x : 0, still && !s_wheel ? y : 0);
     if (pose_mixed()) { int slot[8]; for (int i = 0; i < 8; i++) { slot[i] = gesture_find(g_set.wheel[i]); if (!gesture_there(slot[i])) slot[i] = -1; } blend_input(still ? x : 0, still ? y : 0, pose_first(), slot, swapped); return; }
     if (!still) return;
@@ -147,15 +170,20 @@ static void pose_poll(WORD all, bool busy)
 }
 static void wheel_poll(WORD all, bool busy)
 {
-    static DWORD played, length; DWORD now = GetTickCount(); const WORD Y = (WORD)g_set.pad_wheel, B = XINPUT_GAMEPAD_B; const bool one = !(Y & (Y - 1)); const float x = s_pad.sThumbRX / 32767.f, y = s_pad.sThumbRY / 32767.f, far2 = x * x + y * y;
+    static DWORD played, length; DWORD now = GetTickCount(); const WORD Y = (WORD)g_set.pad_wheel, B = XINPUT_GAMEPAD_B; const bool one = !(Y & (Y - 1)); const float x = s_act.sThumbRX / 32767.f, y = s_act.sThumbRY / 32767.f, far2 = x * x + y * y;
     if (played && now - played > length) played = 0;
-    if (played && !g_pose_ok && now - played > 700 && s_pad.sThumbLX * (float)s_pad.sThumbLX + s_pad.sThumbLY * (float)s_pad.sThumbLY > 20000.f * 20000) { played = 0; world_gesture_stop(); } // walking away ends it
-    if (!g_set.gestures || busy || (s_visible && !s_away) || !s_pads) { s_wheel = 0; g_pad_wheel = false; return; }
+    if (played && !g_pose_ok && now - played > 700 && s_act.sThumbLX * (float)s_act.sThumbLX + s_act.sThumbLY * (float)s_act.sThumbLY > 20000.f * 20000) { played = 0; world_gesture_stop(); } // walking away ends it
+    if (!g_set.gestures || busy || (s_visible && !s_away)) { s_wheel = 0; g_pad_wheel = g_key_wheel = false; return; }
     if (!s_wheel && all & Y && !one) world_wheel(); // so that it is known by then if it can open
     if (!s_wheel && all == Y) { s_wheel = 1; s_wheel_since = now; }
     if (s_wheel == 1) {
         world_wheel(); if (all != Y || now - s_wheel_since > 1000) { s_wheel = all & Y ? 4 : 0; return; } // 4: too late, or something else was pressed too
-        if ((!one || now - s_wheel_since >= 350) && (world_state().can || pose_on())) { WorldState w = world_state(); s_wheel = 2; s_wheel_at = -1; s_wheel_hint = !w.gestures && !pose_on(); g_pad_wheel = true; }
+        if (g_set.wheel_shown ? false : pose_on() && (!one || s_by_key || now - s_wheel_since >= 350)) { s_pose_stop = true; s_wheel = 4; return; } // the same again ends it
+        if ((!one || s_by_key || now - s_wheel_since >= 350) && (world_state().can || pose_on())) { WorldState w = world_state();
+            if (!g_set.wheel_shown) { // as in Metal Gear Online: Neutral, and the left stick goes to the others. Without a Neutral, the first one that there is
+                int g = gesture_find(g_set.neutral); for (int i = 0; i < 8 && !gesture_there(g); i++) g = gesture_find(g_set.wheel[(int[]){ 0, 2, 4, 6, 1, 3, 5, 7 }[i]]);
+                if (!w.gestures) s_pose_note = now + 4000; else if (gesture_there(g)) { world_gesture(g); played = now; length = 4200; } s_wheel = 4; return; }
+            g_key_wheel = s_by_key; s_mouse_x = s_mouse_y = 0; s_wheel = 2; s_wheel_at = -1; s_wheel_hint = !w.gestures && !pose_on(); g_pad_wheel = true; }
     } else if (s_wheel == 2) {
         world_wheel(); if (far2 > .3f) s_wheel_at = (int)(atan2f(x, y) / 6.2831853f * 8 + 8.5f) % 8; // from the top, clockwise
         if (all & B & ~Y) { s_wheel = 3; s_wheel_since = now; }
@@ -163,7 +191,7 @@ static void wheel_poll(WORD all, bool busy)
             int g = s_wheel_hint ? -1 : gesture_find(s_wheel_at >= 0 ? g_set.wheel[s_wheel_at] : g_set.neutral); if (gesture_there(g)) { if (pose_on()) pose_want(g, true); else world_gesture(g); played = now; length = 4200; }
             s_wheel = 3; s_wheel_since = now;
         }
-    } else if (s_wheel == 3) { if (!(all & (Y | B)) && (far2 < .06f || now - s_wheel_since > 600)) { s_wheel = 0; g_pad_wheel = false; } }
+    } else if (s_wheel == 3) { if (!(all & (Y | B)) && (far2 < .06f || now - s_wheel_since > 600)) { s_wheel = 0; g_pad_wheel = g_key_wheel = false; } }
     else if (s_wheel == 4 && !(all & Y)) s_wheel = 0;
 }
 static void wheel_draw()
@@ -181,7 +209,7 @@ static void wheel_draw()
     }
     const int rest = gesture_find(g_set.neutral); const bool there = gesture_there(rest) && !s_wheel_hint, on = there && s_wheel_at < 0; // Neutral, for letting go without the stick
     d->AddCircleFilled(c, r - 7 * s_scale, col(on ? ImGuiCol_CheckMark : ImGuiCol_WindowBg, on ? .92f : .78f), 48);
-    auto lines = wrap(s_wheel_hint ? "Not loaded yet" : there ? gesture_name(rest) : "Gestures", 100 * s_scale); const size_t names = lines.size(); lines.push_back(s_wheel_hint ? "next mission" : "B: cancel");
+    auto lines = wrap(s_wheel_hint ? "Not loaded yet" : there ? gesture_name(rest) : "Gestures", 100 * s_scale); const size_t names = lines.size(); lines.push_back(s_wheel_hint ? "next mission" : g_key_wheel ? "Right click: cancel" : "B: cancel");
     float ty = c.y - ImGui::GetTextLineHeight() * lines.size() / 2; for (size_t i = 0; i < lines.size(); i++) { const ImVec2 s = ImGui::CalcTextSize(lines[i].c_str()); d->AddText(ImVec2((float)(int)(c.x - s.x / 2), (float)(int)ty), on ? IM_COL32_WHITE : col(i >= names ? ImGuiCol_TextDisabled : ImGuiCol_Text, 1), lines[i].c_str()); ty += ImGui::GetTextLineHeight(); }
 }
 // The radio of Metal Gear Online, for the avatar, Snake and Ocelot. It is in the game's own menu, see menu.cpp. RB changes between the two while the
@@ -210,14 +238,15 @@ static void radio_poll(WORD all, bool busy)
     head_mode(!me ? 0 : g_set.radio_side ? 2 : 1); held = (held | (down & ours)) & all; g_radio_hide = ours | held; // until they are let go
 }
 static bool cam_hinted() { return g_cam_on && (int)(g_cam_hint - GetTickCount()) > 0 && !g_ui_open; }
-static bool pose_hinted() { return s_pose_hint && (int)(s_pose_hint - GetTickCount()) > 0 && pose_on() && !g_ui_open && s_wheel != 2; }
+static bool pose_noted() { return s_pose_note && (int)(s_pose_note - GetTickCount()) > 0 && !g_ui_open; }
+static bool pose_hinted() { return pose_noted() || (s_pose_hint && (int)(s_pose_hint - GetTickCount()) > 0 && pose_on() && !g_ui_open && s_wheel != 2); }
 static bool ping_hinted() { return s_scoped && !scope_shown() && !g_ui_open; }
 // Whether the hints show keys or buttons: what was used last
 static bool with_keys()
 {
     static bool keys; const XINPUT_GAMEPAD &p = s_pad; if (!s_pads) return keys = true;
     if (p.wButtons || p.bLeftTrigger > 60 || p.bRightTrigger > 60 || abs(p.sThumbLX) > 12000 || abs(p.sThumbLY) > 12000 || abs(p.sThumbRX) > 12000 || abs(p.sThumbRY) > 12000) return keys = false;
-    for (int k : { (int)'W', (int)'A', (int)'S', (int)'D', (int)'E', (int)'F', (int)'Q', (int)'R', (int)VK_LBUTTON, (int)VK_RBUTTON, (int)VK_SHIFT, (int)VK_CONTROL, (int)VK_SPACE, (int)VK_TAB, g_set.ping_key }) if (GetAsyncKeyState(k) & 0x8000) keys = true; return keys;
+    for (int k : { (int)'W', (int)'A', (int)'S', (int)'D', (int)'E', (int)'F', (int)'Q', (int)'R', (int)VK_LBUTTON, (int)VK_RBUTTON, (int)VK_SHIFT, (int)VK_CONTROL, (int)VK_SPACE, (int)VK_TAB, g_set.ping_key, g_set.gesture_key }) if (GetAsyncKeyState(k) & 0x8000) keys = true; return keys;
 }
 // The game sees every controller as an Xbox one. So this asks Windows for the maker, and looks for a mod that changes the game's pictures of buttons
 static bool with_shapes(); int pad_kind() { return with_keys() ? 0 : with_shapes() ? 2 : 1; }
@@ -282,10 +311,16 @@ void set_body(bool woman)
     g_set.woman = woman; if (woman && g_set.avatar_voice < 0) { g_set.avatar_voice = g_set.radio_voice = g_set.radio_voice < 4 ? 4 : g_set.radio_voice; spoke = true; } else if (!woman && spoke) { g_set.avatar_voice = -1; spoke = false; }
     if (woman && g_set.gear[3].empty()) { g_set.gear[3] = "inb_m03"; put_on_for_her = true; } else if (!woman && put_on_for_her) { g_set.gear[3].clear(); put_on_for_her = false; }
 }
+static const char *const TONES[] = { "None", "Melody", "Guitar", "Bass", "Drums" };
 static void pose_draw()
 {
-    const int w = g_set.pad_wheel; std::string one = "Left stick  Other gestures"; if (pose_mixed() && !(w & XINPUT_GAMEPAD_LEFT_SHOULDER)) one += "      {LB}  Mirror"; one += w & XINPUT_GAMEPAD_B ? "      {A}  Stop" : "      {B}  Stop";
-    const char *t[] = { one.c_str(), "{RT} with the left stick  Play a note      {LT}  Higher" }; bottom_text(t, g_set.tone ? 2 : 1);
+    if (pose_noted()) { const char *t = "Gestures are not loaded yet, they come with the next mission or area"; bottom_text(&t, 1); return; }
+    const int w = g_set.pad_wheel; const bool keys = with_keys(), a = w & XINPUT_GAMEPAD_B, mirror = pose_mixed() && !(w & XINPUT_GAMEPAD_LEFT_SHOULDER), kind = !(w & XINPUT_GAMEPAD_X); const std::string sound = std::string("Sound: ") + TONES[g_set.tone];
+    if (hint_live()) { // the game's own rows. A key is its number there: A is 68, the mouse has 99 and 100
+        std::vector<HintRow> v; auto row = [&](int k, int b, int key, const std::string &t, bool flash = false) { HintRow r; if (keys) r.key = key; else r.kind = k, r.button = b; r.text = t; r.flash = flash; v.push_back(r); };
+        row(1, 0, 90, keys ? "Other gestures (W A S D)" : "Other gestures"); if (mirror) row(0, 6, 84, "Mirror"); if (kind) row(0, 0, 72, sound, true); if (g_set.tone) row(0, 5, 99, g_set.tone == 4 ? "Play the drums" : "Play a note"), row(0, 4, 9, g_set.tone == 4 ? "Cymbals" : "Higher notes"); row(0, a ? 1 : 2, 100, "Stop"); hint_say(v); return; }
+    std::string one = keys ? "{#W} {#A} {#S} {#D}  Other gestures" : "Left stick  Other gestures", two; if (mirror) one += keys ? "      {#Q}  Mirror" : "      {LB}  Mirror"; one += keys ? "      Right click  Stop" : a ? "      {A}  Stop" : "      {B}  Stop";
+    if (kind) two = std::string(keys ? "{#E}  " : "{X}  ") + sound; if (g_set.tone) two += keys ? "      Left click with a direction  Play a note      {#Shift}  Higher" : "      {RT} with the left stick  Play a note      {LT}  Higher"; const char *t[] = { one.c_str(), two.c_str() }; bottom_text(t, two.empty() ? 1 : 2);
 }
 // In the avatar editor, where Metal Gear Online has them: a face at random at the bottom right, and the voice below its list
 static bool sortie_hinted() { return gear_sortie() && !g_ui_open && !g_typing; }
@@ -362,7 +397,7 @@ static void pad_poll() // the controller shortcut opens and closes the window
     const bool combo3 = (all & g_set.pad_cam) == g_set.pad_cam; if (g_set.cam_fly && combo3 && !held3 && !release && (!s_visible || s_away)) { cam_toggle(false); release = true; }
     held = combo; held2 = combo2; held3 = combo3; if (!all) release = false;
     if (cam_poll(s_pad, release ? 0 : all)) release = all != 0;
-    const bool no = release || g_cam_on; pose_poll(all, no); wheel_poll(all, no); radio_poll(all, no); edit_poll(all, no);
+    const bool no = release || g_cam_on; const WORD with = gesture_keys(all, no); pose_poll(with, no); wheel_poll(with, no); radio_poll(all, no); edit_poll(all, no);
     if (release) s_pad = {}; // and do nothing in the window that just opened
     g_pad_hold = release; // the shortcut's own buttons don't reach the game
 }
@@ -419,7 +454,8 @@ static LRESULT CALLBACK wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp)
         if (msg == WM_CHAR) { wchar_t c = (wchar_t)wp; if (!IsWindowUnicode(h) && wp < 256) { const char one = (char)wp; if (MultiByteToWideChar(CP_ACP, 0, &one, 1, &c, 1) != 1) c = 0; } if (c) name_char(c, (lp & 0x40000000) != 0); } return 0;
     }
     bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
-    if (s_capture_key && down) { int *const K[] = { &g_set.toggle_key, &g_set.cam_key, &g_set.ping_key }; bool free = wp != VK_ESCAPE; for (int i = 0; i < 3; i++) if (i != s_capture_key - 1 && *K[i] == (int)wp) free = false; if (free) { *K[s_capture_key - 1] = (int)wp; settings_save(); } s_capture_key = 0; return 0; }
+    if (wp == VK_MENU && g_set.gestures && g_set.gesture_key == VK_MENU && !s_capture_key && (msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP || msg == WM_KEYUP)) return 0; // or the window goes to its menu, and the game stands still
+    if (s_capture_key && down) { int *const K[] = { &g_set.toggle_key, &g_set.cam_key, &g_set.ping_key, &g_set.gesture_key }; bool free = wp != VK_ESCAPE; for (int i = 0; i < 4; i++) if (i != s_capture_key - 1 && *K[i] == (int)wp) free = false; if (free) { *K[s_capture_key - 1] = (int)wp; settings_save(); } s_capture_key = 0; return 0; }
     if (s_scoped && down && (int)wp == g_set.ping_key && !(lp & 0x40000000) && (!s_visible || s_away)) ping_next();
     if (down && (int)wp == g_set.toggle_key && !(lp & 0x40000000)) { if (s_visible && s_away) show(true); else toggle(); return 0; } // the only key there is, so it also highlights the window
     if (g_set.cam_fly && down && (int)wp == g_set.cam_key && !(lp & 0x40000000) && (!s_visible || s_away)) { cam_toggle(true); return 0; }
@@ -1400,10 +1436,12 @@ static void pad_shortcut(int which, int standard, float button, const char *abou
 }
 static void draw_gestures(bool &save)
 {
-    std::string how = "The gestures of Metal Gear Online, for you."; if (g_set.pad_wheel & (g_set.pad_wheel - 1)) how += "\n\nPress " + pad_combo_name(g_set.pad_wheel) + ", keep one of them held, choose with the right stick and let go."; else how += "\n\nHold " + pad_combo_name(g_set.pad_wheel) + ", choose with the right stick and let go."; how += " B cancels.\n\nA gesture is held until you press B, and the left stick changes it.";
+    const bool shown = g_set.wheel_shown, two = g_set.pad_wheel & (g_set.pad_wheel - 1); const std::string pad = pad_combo_name(g_set.pad_wheel), key = key_name(g_set.gesture_key); std::string how = "The gestures of Metal Gear Online, for you.\n\n";
+    if (shown) how += "Controller: " + std::string(two ? "press " + pad + ", keep one of them held" : "hold " + pad) + ", choose with the right stick and let go.\nKeyboard: hold " + key + ", choose with the mouse and let go."; else how += "Press " + pad + ", or " + key + " on the keyboard, to start with Neutral. The same again ends it.";
+    how += "\n\nWhile you hold a gesture, the left stick or W A S D changes it. B or the right mouse button ends it.";
     if (!part("Gestures", how)) return;
     static const char *const AT[] = { "Up", "Up right", "Right", "Down right", "Down", "Down left", "Left", "Up left" }; int from = gesture_state(); bool ok = g_world_ok && (from == GESTURES_IH || from == GESTURES_MGO);
-    ImGui::BeginDisabled(!ok && !g_set.gestures); save |= check("Gesture wheel", &g_set.gestures); ImGui::EndDisabled();
+    ImGui::BeginDisabled(!ok && !g_set.gestures); save |= check("Turn on##gestures", &g_set.gestures); ImGui::EndDisabled();
     if (g_set.gestures && ok) {
         ImGui::Spacing(); const float in = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x; ImGui::Indent(in);
         if (ImGui::BeginTable("wheel", 4, ImGuiTableFlags_SizingFixedFit | ImGuiTableFlags_NoHostExtendX)) {
@@ -1419,15 +1457,17 @@ static void draw_gestures(bool &save)
                 } else if (about) tip(about);
                 ImGui::PopID();
             };
-            cell(8, "Neutral", g_set.neutral, false, "The one in the middle: open the wheel and let go without moving the stick.\nYou stay in it, and the left stick mixes it with the others.\nLetting go of the stick always comes back to it.\nEmpty: letting go in the middle does nothing.");
+            cell(8, "Neutral", g_set.neutral, false, "The one in the middle, which a gesture starts with.\nThe left stick or W A S D mixes it with the others, and letting go comes back to it.\nEmpty: it starts with the first of the others.");
             for (int k = 0; k < 8; k++) { const int i = k / 2 + (k & 1) * 4; cell(i, AT[i], g_set.wheel[i], k & 1, nullptr); }
             ImGui::EndTable();
         }
-        ImGui::Spacing(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Buttons"); ImGui::SameLine(110 * s_scale); const char *about = "Opens the wheel. One of them is enough to keep it open.";
+        ImGui::Spacing(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Buttons"); ImGui::SameLine(110 * s_scale); const char *about = "Starts a gesture, or opens the wheel. One of them is enough to keep it open.";
         pad_shortcut(2, 0x8040, 110 * s_scale + ImGui::CalcTextSize(pad_combo_name(g_set.pad_wheel).c_str()).x + 16 * s_scale, about, save);
+        ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Key"); ImGui::SameLine(110 * s_scale); if (ImGui::Button(s_capture_key == 4 ? "Press a key... (Esc cancels)###gesturekey" : (key_name(g_set.gesture_key) + "###gesturekey").c_str())) s_capture_key = 4; tip("The same on the keyboard. The game doesn't use Alt.\nTake one that the game doesn't use, because it gets it too.");
+        ImGui::Spacing(); if (check("Show the wheel", &g_set.wheel_shown)) save = true; tip("Choose from a wheel on the screen. Without it, a gesture starts with Neutral, as in Metal Gear Online.");
         if (g_pose_ok) {
-            static const char *const TONE[] = { "None", "Melody", "Guitar", "Bass" }; ImGui::Spacing(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Sound"); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(130 * s_scale);
-            if (begin_combo("##tone", TONE[g_set.tone])) { for (int i = 0; i < 4; i++) if (ImGui::Selectable(TONE[i], i == g_set.tone)) { g_set.tone = i; save = true; } ImGui::EndCombo(); } tip("While you hold a gesture, RT plays a note and the left stick chooses it. LT is for the higher ones. Only you hear it.");
+            ImGui::Spacing(); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Sound"); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(130 * s_scale);
+            if (begin_combo("##tone", TONES[g_set.tone])) { for (int i = 0; i < 5; i++) if (ImGui::Selectable(TONES[i], i == g_set.tone)) { g_set.tone = i; save = true; } ImGui::EndCombo(); } tip("While you hold a gesture, RT plays a note and the left stick chooses it. LT is for the higher ones. X, or E on the keyboard, changes the sound. Only you hear it.");
             if (g_set.tone) { ImGui::SameLine(0, 12 * s_scale); ImGui::SetNextItemWidth(130 * s_scale); float v = g_set.tone_volume * 100; if (slider("##tonevol", &v, 0, 100, "Volume %.0f%%")) g_set.tone_volume = v / 100; save |= ImGui::IsItemDeactivatedAfterEdit(); }
         }
         ImGui::Unindent(in);
@@ -1465,7 +1505,7 @@ static void draw_radio(bool &save)
             ImGui::EndTable();
         }
         ImGui::Spacing(); if (ping_ok()) { save |= check("Say a line for markers", &g_set.ping); tip("When you place a marker with the Int-Scope, as in Metal Gear Online.\nIn the Int-Scope, X (Square) or the key below changes between enemy, attack, defend and no line.");
-            if (g_set.ping) { ImGui::Indent(in); save |= check("Markers in their color", &g_set.ping_look); tip("Orange, red or green, with the sign of its kind in the middle instead of the letter,\nas in Metal Gear Online. The map keeps the game's own ones."); for (int i = 0; i < 3; i++) { int &l = g_set.ping_line[i]; ImGui::PushID(900 + i); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(PING[i]); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(200 * s_scale);
+            if (g_set.ping) { ImGui::Indent(in); save |= check("Markers in their color", &g_set.ping_look); tip("Orange, red or green, with the sign of its kind in the middle instead of the letter,\nas in Metal Gear Online, and on the iDroid's map too."); for (int i = 0; i < 3; i++) { int &l = g_set.ping_line[i]; ImGui::PushID(900 + i); ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted(PING[i]); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(200 * s_scale);
                 if (begin_combo("##p", l < 0 ? "(nothing)" : radio_shown(l).c_str(), ImGuiComboFlags_HeightLarge)) { if (ImGui::Selectable("(nothing)", l < 0)) { l = -1; save = true; } for (int n = 0; n < 32; n++) { ImGui::PushID(n); if (ImGui::Selectable(radio_shown(n).c_str(), n == l)) { l = n; save = true; } ImGui::PopID(); } ImGui::EndCombo(); } ImGui::PopID(); }
                 ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Key"); ImGui::SameLine(110 * s_scale); if (ImGui::Button(s_capture_key == 3 ? "Press a key... (Esc cancels)###pingkey" : (key_name(g_set.ping_key) + "###pingkey").c_str())) s_capture_key = 3; tip("Changes what a marker says, while you look through the Int-Scope.\nTake one that the game doesn't use there, because it gets it too.");
                 static const char *const ICONS[] = { "As the controller", "PlayStation", "Xbox" }; ImGui::AlignTextToFramePadding(); ImGui::TextUnformatted("Buttons"); ImGui::SameLine(110 * s_scale); ImGui::SetNextItemWidth(200 * s_scale); if (begin_combo("##icons", ICONS[g_set.pad_icons], 0)) { for (int i = 0; i < 3; i++) if (ImGui::Selectable(ICONS[i], g_set.pad_icons == i)) { g_set.pad_icons = i; save = true; } ImGui::EndCombo(); } tip("The buttons in Cipher's hints at the bottom of the screen.");

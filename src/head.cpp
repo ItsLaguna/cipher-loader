@@ -31,9 +31,9 @@ static uint8_t h_window(void *me, void *name, Window *w, int a, int b)
 {
     if (!s_there || !w || (uint32_t)w->name != 0x2fcc715f || w->count != 1 || !w->list) return o_window(me, name, w, a, b);
     static Layout list[2]; list[0] = w->list[0]; list[1] = { HELP_LAYOUT, 0x5966f7fb13e5, 0xf03a988a5087, 0, 1 }; Window with = *w; with.list = list; with.count = 2;
-    const uint8_t r = o_window(me, name, &with, a, b); put("radio: the menu was opened with the title and the buttons (%d)", r); if (r) { s_owner = me; chat_window(w, a, b); } return r;
+    const uint8_t r = o_window(me, name, &with, a, b); put("radio: the menu was opened with the title and the buttons (%d)", r); if (r) { s_owner = me; chat_window(w, a, b); hint_window(w, a, b); } return r;
 }
-typedef uint8_t (*CloseFn)(void *); static CloseFn o_gone; static uint8_t h_gone(void *me) { if (me && me == s_owner) { s_owner = nullptr; chat_gone(); } return o_gone(me); }
+typedef uint8_t (*CloseFn)(void *); static CloseFn o_gone; static uint8_t h_gone(void *me) { if (me && me == s_owner) { s_owner = nullptr; chat_gone(); hint_gone(); } return o_gone(me); }
 
 // ---- filling it ----
 typedef void *P; static inline void **table(void *o) { return *(void ***)o; }
@@ -95,5 +95,5 @@ void head_start(uint8_t *base, HookBoth hook)
     static const uint8_t GONE[] = { 0x40,0x53,0x48,0x83,0xec,0x20,0x48,0x8b,0xd9,0x48,0x8b,0x49,0x18,0x48,0x85,0xc9 }; uint8_t *g = base + 0x934330; if (!IsBadReadPtr(g, sizeof GONE) && !memcmp(g, GONE, sizeof GONE) && (o_gone = (CloseFn)hook(g, 16, (void *)h_gone))) chat_ready(base, hook);
     for (int i = 0; i < 3; i++) o_view[i] = (ViewFn)(void *)(base + VIEW[i]);
     for (uint32_t t : TABLES) { void **v = (void **)(base + t); DWORD old, tmp; if (VirtualProtect(v, 24, PAGE_READWRITE, &old)) { for (int i = 0; i < 3; i++) InterlockedExchangePointer(v + i, NEW[i]); VirtualProtect(v, 24, old, &tmp); } }
-    s_base = base;
+    s_base = base; hint_start(base);
 }

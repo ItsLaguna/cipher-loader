@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.23.2
+
+- **Changed:** **gestures work as in Metal Gear Online** now: **L3 + Y** (Triangle) starts with Neutral right away, the left stick goes to the others, and the same again or **B** ends it. The wheel on the screen is an option, off at first (Tweaks, Customization, Gestures, Show the wheel).
+- **New:** gestures on the **keyboard**, with **Alt** or another key. W, A, S and D are the left stick, Q mirrors, the left mouse button plays notes, and the right one ends it. With the wheel, hold the key and choose with the mouse.
+- **New:** **X** (Square), or **E** on the keyboard, changes the **sound** while you hold a gesture, and there are **drums** now, the ones that Metal Gear Online gives to Snake, Ocelot and Quiet.
+- **Changed:** the hints for gestures are rows of the game's own, at the top left.
+- **Fixed:** the row for markers in the Int-Scope shows the right key when you play with a keyboard.
+- **New:** your markers have the **color and sign** of their kind on the **iDroid's map**, too.
+
 ## 0.23.1
 
 - **New:** the **gestures** in the avatar editor are on Metal Gear Online's own page, with their pictures. All nine places of the wheel are on it. Pick a place, then the gesture for it. X (Square) shows it.

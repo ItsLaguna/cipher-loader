@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.23.1"
+#define CIPHER_VERSION "0.23.2"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -68,7 +68,8 @@ struct Settings {
     int pad_back = 0xc0;           // switches between the game and the window while that stays open, L3 + R3
     int tone = 1; float tone_volume = .5f; // the sound while a gesture is held: 0 none, 1 melody, 2 guitar, 3 bass
     bool radio = false; int radio_voice = 0, radio_line[8] = { 20, 25, 15, 0, 3, 24, 31, 23 }; bool radio_side = false, radio_loud = false, chat = false; /* its preset texts */ bool ping = true, ping_look = true; int ping_type = 0, ping_line[3] = { 15, 4, 16 }; /* the lines for markers from the Int-Scope: enemy, attack, defend */ // Metal Gear Online's radio lines for Snake, Ocelot and the avatar: the left side from the top, then the right one, as it has them. side: its wheel was the last one
-    int pad_wheel = 0x8040;        // opens the gesture wheel, L3 + Y
+    int pad_wheel = 0x8040;        // for gestures, L3 + Y
+    int gesture_key = 0x12; bool wheel_shown = false; // the same on the keyboard, Alt. Whether it opens the wheel. Metal Gear Online has none, there it starts with Neutral
     bool block_input = true;       // the game gets no input while the window is open
     bool trace_log = false;        // every file the game opens goes in cipher.log
     float toast_seconds = 8;
@@ -337,6 +338,8 @@ void menu_start(uint8_t *base), menu_radio(bool on), menu_quiet(); void menu_tex
 // ---- chat.cpp: the preset texts of Metal Gear Online ----
 enum { CHAT_UP = 1, CHAT_DOWN = 2, CHAT_LEFT = 4, CHAT_RIGHT = 8, CHAT_YES = 16, CHAT_NO = 32, CHAT_MODE = 64, CHAT_WHO = 128, CHAT_LOG = 256 };
 extern const float MARK_COLORS[3][3]; void marks_start(uint8_t *base, HookBoth hook), marks_before(), marks_after(int kind); // the look of the markers in the world
+struct HintRow { int kind = 0, button = 0, key = 0; std::string text; bool flash = false; }; // kind 0: a button (X, A, B, Y, LT, RT, LB, RB), 1: the left stick. key: the game's number for one, instead. flash: when its text changes
+void hint_start(uint8_t *base), hint_layout(const void *layout, uint64_t files), hint_window(const void *like, int a, int b), hint_gone(), hint_say(const std::vector<HintRow> &rows); bool hint_live(); void *button_fonts(); bool button_picture(void *ui, void *icon, int kind, int button, int key), button_kept(void *icon); // hint.cpp: the game's own rows for hints
 bool chat_signs(); void chat_ready(uint8_t *base, HookBoth hook), chat_start(uint64_t (*hash)(const char *)), chat_message(std::vector<std::pair<std::string, std::vector<uint8_t>>> &files), chat_window(const void *like, int a, int b), chat_gone(), chat_sound(void *util, void *with), chat_added(int files), chat_ask(), chat_leave(), chat_press(int what);
 void chat_said(const std::string &line); /* a radio line, for the log */ bool chat_wants(const char *name), chat_there(), chat_found(), chat_open(); const std::vector<uint8_t> *chat_picture(uint64_t hash);
 
@@ -345,6 +348,6 @@ void overlay_start(uint8_t *base);
 extern HWND g_game_hwnd;
 #define PAD_LT 0x0400 // the triggers, as buttons that XInput has no names for
 #define PAD_RT 0x0800
-extern volatile bool g_ui_open, g_pad_hold, g_pad_wheel; extern volatile WORD g_radio_hide; /* the buttons of the radio, that are not for the game */ // g_pad_wheel: the gesture wheel is open, so its buttons are not for the game
+extern volatile bool g_ui_open, g_pad_hold, g_pad_wheel, g_key_wheel; void wheel_mouse(int dx, int dy); extern volatile WORD g_radio_hide; /* the buttons of the radio, that are not for the game */ // g_pad_wheel: the gesture wheel is open, so its buttons are not for the game
 void input_install();
 void input_ui_opened();

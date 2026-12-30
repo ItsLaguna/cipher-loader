@@ -264,17 +264,18 @@ For your own avatar. Snake never wears any of it. Everything is read from the co
 
 #### Gestures
 
-The gestures of Metal Gear Online, for the character you play as. Turn on **Gesture wheel** and pick the 8 that are on it. Their animations load together with every mission, so the wheel works right away.
+The gestures of Metal Gear Online, for the character you play as. Turn them on and pick Neutral and the 8 around it. Their animations load together with every mission, so they work right away.
 
-- Press **L3 + Y** (Triangle) to open the wheel, keep one of the two held, choose with the right stick and let go. **B** (Circle) cancels. **Change** sets other buttons, also a single one, which you then hold for a moment.
-- **Neutral** is the one in the middle, as in Metal Gear Online: open the wheel and let go without moving the stick. The left stick mixes it with the ones around it, and it comes back when you let go of the stick. If you choose another one on the wheel, that one stays until you move the left stick. Without a Neutral, it goes back to the one you chose.
-- You stay in place and hold the gesture until you press **B** (Circle), or **A** (Cross) if B is among the buttons that open the wheel.
+- Press **L3 + Y** (Triangle), or **Alt** on the keyboard, to start with **Neutral**, as in Metal Gear Online. Without a Neutral, it is the first of the others. **Change** and **Key** set others. A single button has to be held for a moment.
+- You stay in place and hold the gesture until you press the same again or **B** (Circle), or **A** (Cross) if B is among the buttons that start it. On the keyboard it is the same key or the right mouse button.
+- **Show the wheel** opens a wheel instead: keep a button held, choose with the right stick and let go, or hold the key and choose with the mouse. Letting go in the middle is Neutral. **B** or the right mouse button cancels. If you choose another one than Neutral, that one stays until you move the left stick.
+- On the keyboard, **W A S D** are the left stick, **Q** is LB, the left mouse button is RT and **Shift** is LT.
 - While you hold one, push the **left stick** to move to the gesture that is on your wheel in that direction. The poses are mixed by where the stick is, so half a push is halfway there, and turning the stick makes a dance. An empty place on the wheel is skipped. Let go to return to the one you chose. Opening the wheel again chooses another one.
 - The **mirrored** ones have left and right swapped, for example to have Roll dance, side go to both sides. Metal Gear Online has the same 14. Cipher makes them from the others.
 - **LB** mirrors the gesture you hold, and again to go back. The dances are left out, they have their own mirrored ones.
-- **RT** with the left stick plays a note, one of eight around the stick. **LT** is for the higher ones. **Sound** sets what it sounds like and how loud it is. Cipher makes the tones itself, and only you hear them.
+- **RT** with the left stick plays a note, one of eight around the stick. **LT** is for the higher ones. With the drums, the note decides which one is hit. **X** (Square), or **E** on the keyboard, goes to the next sound: melody, guitar, bass, drums or none. **Sound** in Cipher sets the same, and how loud it is. Cipher makes the tones itself, and only you hear them.
 - No weapon comes out while you hold a gesture.
-- It opens while you stand or crouch, not while you aim, ride, carry someone or do something else, and not in the Aerial Command Center or online missions. It needs a controller.
+- It opens while you stand or crouch, not while you aim, ride, carry someone or do something else, and not in the Aerial Command Center or online missions. 
 - The animations are read from the copy of Metal Gear Online in your game folder (`mgo`). Nothing is copied or written. With Infinite Heaven on, its copy of them is used. That is also where they come from if Metal Gear Online doesn't have them, even with Infinite Heaven turned off.
 
 #### Radio

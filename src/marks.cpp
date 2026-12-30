@@ -57,9 +57,33 @@ static void draw(uint8_t *me, const uint8_t *what)
     static int n; if (n++ < 1) put("markers: the first one has its color%s", sign ? " and its picture" : "");
 }
 static void h_draw(uint8_t *me, const uint8_t *what, float size) { o_draw(me, what, size); draw(me, what); }
+// The same on the iDroid's map. An icon there is a layout with its height above it, at +0 and +8, and the letter at +0xd8, which is written when the number at +0xe4 is another one.
+// How see-through a layout is, the game sets every frame, and it leaves the rest of the color as it is
+enum { MAP_ICON = 0xf1a910 }; typedef void (*MapFn)(uint8_t *, uint8_t *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t); static MapFn o_map;
+struct Pin { uint8_t *me = nullptr, *layout[2] = {}; uint64_t letter = 0, room = 0; float was[2][4] = {}; int kind = -1, number = -1; bool sign = false, on = false; DWORD seen = 0; }; static Pin s_pins[12];
+static void tint(uint8_t *layout, const float *rgb, float *was) // was: what it had, if that is wanted
+{
+    if (!layout) return; void **does = *(void ***)layout; alignas(16) float c[4] = { 1, 1, 1, 1 }; ((void (*)(void *, float *))does[0xc8 / 8])(layout, c); if (was) memcpy(was, c, 16); memcpy(c, rgb, 12); ((void (*)(void *, const float *))does[0xa0 / 8])(layout, c);
+}
+static void pin(uint8_t *me, uint8_t had, uint32_t id, uint32_t type, uint32_t flags)
+{
+    Pin *d = nullptr; for (auto &x : s_pins) if (x.me == me) { d = &x; break; } uint8_t *const layout[2] = { *(uint8_t **)me, *(uint8_t **)(me + 8) }; const uint64_t letter = *(uint64_t *)(me + 0xd8);
+    if (d && d->on && (d->layout[0] != layout[0] || d->letter != letter)) d->on = false; // the map was made again
+    const int number = me[0xe4]; const bool mine = id >> 16 == 1 && flags & 0x400000 && !((type - 0x3000) & 0xffffefff) && number != 0xff && layout[0] && letter; const int kind = mine && g_set.ping_look ? kind_of(number_of(number)) : -1;
+    if (kind < 0) { if (d && d->on) { d->on = false; for (int i = 0; i < 2; i++) if (layout[i] == d->layout[i]) tint(layout[i], d->was[i], nullptr); me[0xe4] = 0xff; } return; } // the game writes the letter again
+    const DWORD now = GetTickCount(); if (!d) { d = &s_pins[0]; for (auto &x : s_pins) if (!x.me || (!x.on && d->on) || (x.on == d->on && (int)(x.seen - d->seen) < 0)) { d = &x; if (!x.me) break; } const uint64_t room = d->room; *d = Pin(); d->room = room; d->me = me; } d->seen = now;
+    const bool sign = chat_signs(), fresh = !d->on; for (int i = 0; i < 2; i++) { tint(layout[i], MARK_COLORS[kind], fresh ? d->was[i] : nullptr); d->layout[i] = layout[i]; }
+    if (sign && (fresh || !d->sign || d->kind != kind || d->number != number || had != number)) { static const char *const SIGN[3] = { "<I=G=CIPHER_M0>", "<I=G=CIPHER_M1>", "<I=G=CIPHER_M2>" }; if (!d->room) ui_call(0x6f8, &d->room, 8); if (d->room) ui_call(0x738, letter, d->room, 8, SIGN[kind], (uint8_t)0, (uint8_t)1); }
+    d->on = true; d->letter = letter; d->kind = kind; d->number = number; d->sign = sign; static int n; if (n++ < 1) put("markers: the first one on the map has its color%s, number %d", sign ? " and its picture" : "", number);
+}
+static void h_map(uint8_t *map, uint8_t *me, uint32_t id, uint32_t which, uint32_t type, uint32_t flags, uint32_t x) { const uint8_t had = me[0xe4]; o_map(map, me, id, which, type, flags, x); pin(me, had, id, type, flags); }
+static void map_start(uint8_t *base, HookBoth hook)
+{
+    static const uint8_t IS[18] = { 0x4c,0x8b,0xdc,0x45,0x89,0x43,0x18,0x55,0x53,0x56,0x41,0x56,0x41,0x57,0x49,0x8d,0x6b,0xc8 }, FADE[] = { 0x48,0x85,0xd2,0x0f,0x84,0x88,0,0,0,0x53 }; if (IsBadReadPtr(base + MAP_ICON, 18) || memcmp(base + MAP_ICON, IS, 18) || memcmp(base + 0x50d380, FADE, sizeof FADE) || !(o_map = (MapFn)hook(base + MAP_ICON, 18, (void *)h_map))) put("! markers: on the map they keep the game's look"); else put("markers: on the map, too");
+}
 void marks_start(uint8_t *base, HookBoth hook)
 {
     static const uint8_t IS[18] = { 0x48,0x8b,0xc4,0x55,0x56,0x57,0x41,0x54,0x41,0x55,0x41,0x56,0x41,0x57,0x48,0x8d,0x68,0xa1 }, LETTER[] = { 0x48,0x89,0x5c,0x24,0x08,0x48,0x89,0x6c,0x24,0x10 }, COLOR[] = { 0x0f,0x28,0x02,0x0f,0x29,0x41,0x50,0xc3 }, UI[] = { 0x40,0x55,0x56,0x57 }; s_exe = base; const struct { uint32_t at; const uint8_t *is; size_t n; } ALL[4] = { { DRAW, IS, 18 }, { 0x8a6a80, LETTER, sizeof LETTER }, { 0x1ad4470, COLOR, sizeof COLOR }, { 0x50a360, UI, sizeof UI } };
     for (auto &a : ALL) if (IsBadReadPtr(base + a.at, a.n) || memcmp(base + a.at, a.is, a.n)) { put("! markers: they keep the game's look, %x is not as expected", a.at); return; }
-    if ((o_draw = (DrawFn)hook(base + DRAW, 18, (void *)h_draw))) put("markers: they can have their color"); else put("! markers: they keep the game's look");
+    if ((o_draw = (DrawFn)hook(base + DRAW, 18, (void *)h_draw))) put("markers: they can have their color"), map_start(base, hook); else put("! markers: they keep the game's look");
 }
