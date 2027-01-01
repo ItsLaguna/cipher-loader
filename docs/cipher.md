@@ -343,6 +343,16 @@ Lists the side ops you have done, with the numbers they have in the iDroid. **Re
 - It works in the Aerial Command Center, with the iDroid closed. The change is saved the next time the game saves.
 - The game's one-time side ops aren't listed, because its story checks whether they are done.
 
+#### Gadgets
+
+Three gadgets of Metal Gear Online, as support weapons. You have them from the start and they cost nothing: choose them before a mission, or have them dropped with supplies. The buttons here drop some in front of you while you play a mission.
+
+- **E. Locator:** throw it. From the moment it lies on the ground, it marks every enemy that stays within 10 meters of it, for 8 seconds.
+- **Fulton trap:** place it. The first enemy who comes within 3.5 meters is taken by Fulton. One who sleeps is taken once he wakes up.
+- **Plushie:** place it where guards can see it. Those who do walk up to it and stare at it for 20 to 30 seconds, then they shoot it. If something else calls them away, it is gone as well.
+
+Their models, pictures, effects and sounds come from your copy of Metal Gear Online. Without it they work too, but look like a stun grenade and mines. They can't be taken to FOB missions.
+
 ## Files in the game folder
 
 Some mods need real files in the game folder: IHHook is a DLL, and Infinite Heaven and Zeta are partly made of scripts they open on their own. In a `.mgsv` these are under `GameDir`. Cipher puts them in place and keeps a list of them.
@@ -506,9 +516,15 @@ IHHook changes some of the same functions. The two are made to work side by side
 | `effect.cpp` | What the outfit of a look does |
 | `gear.cpp`, `lips.cpp` | The avatar's gear, body and face from Metal Gear Online |
 | `mgo_ui.h` | Names in the layouts of Metal Gear Online's customization screens |
+| `gadget.cpp` | Metal Gear Online's gadgets |
+| `ring.cpp` | The blue wave of the E. Locator |
+| `plush.cpp` | What guards do about the plushie |
+| `bank.cpp` | The sounds of the gadgets |
+| `unfold.cpp` | The movements of the Fulton trap |
 | `scope.cpp` | The row for markers in the Int-Scope |
 | `marks.cpp` | The look of markers in the world |
 | `away.cpp` | Keeping IHHook out of Metal Gear Online |
+| `stealth.cpp` | The stealth camo on the avatar's vest and eyewear |
 | `surface.cpp`, `swatch.cpp` | Metals and patterns of the gear, and their pictures in the window |
 | `sliders.h` | The sliders for the shape of the face |
 | `arms.cpp` | Keeps the female avatar's elbows bent |

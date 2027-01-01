@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.24.0
+
+- **New:** three **gadgets of Metal Gear Online**, as support weapons. They are free, developed from the start, and in the lists before a mission and for supply drops. Their models, pictures, effects and sounds are read from your copy of Metal Gear Online.
+  - **E. Locator:** throw it, and for 8 seconds it marks every enemy that stays within 10 meters, with its blue wave.
+  - **Fulton trap:** place it, and it takes the first enemy who comes within 3.5 meters away by Fulton.
+  - **Plushie:** place it, and enemies who see it walk up to it and can't take their eyes off it, until they shoot it.
+- **New:** buttons that drop them in front of you (Tweaks, World, Gadgets).
+- The gadgets can't be taken to FOB missions.
+- **Fixed:** the **stealth camo** also hides your avatar's vest and eyewear.
+
 ## 0.23.2
 
 - **Changed:** **gestures work as in Metal Gear Online** now: **L3 + Y** (Triangle) starts with Neutral right away, the left stick goes to the others, and the same again or **B** ends it. The wheel on the screen is an option, off at first (Tweaks, Customization, Gestures, Show the wheel).

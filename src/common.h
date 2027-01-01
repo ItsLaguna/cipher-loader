@@ -15,7 +15,7 @@
 #include <unordered_map>
 #include <set>
 #include <map>
-#define CIPHER_VERSION "0.23.2"
+#define CIPHER_VERSION "0.24.0"
 
 // ---- log.cpp: cipher.log, the activity list and small helpers ----
 void log_open(const std::wstring &path);
@@ -225,6 +225,8 @@ enum { WORLD_WAIT, WORLD_OK, WORLD_ACC, WORLD_ONLINE }; // WAIT: loading, a cuts
 struct WorldState { int how = WORLD_WAIT, clock = -1, weather = -1, slot = -1, mission = 0, use = 0, type = -1, has_avatar = 1, can = 0, gestures = 0, want_weather = -2, fog_kind = 0; float fog = .1f, speed = -1; DWORD at = 0; }; // want_weather: -2 left to the game. speed: below 0 the game's own
 void world_start(uint8_t *base);
 extern volatile bool g_fov_ok, g_world_ok, g_hide_ok, g_far_ok;
+void stealth_start(uint8_t *base, void *(*hook)(uint8_t *, int, const void *)); // stealth.cpp
+void gadget_start(uint8_t *base, void *(*hook)(uint8_t *, int, const void *)), gadget_give(int which), gadget_script(bool (*run)(void *, const std::string &, std::string *), void *L, bool playing), gadget_files(uint64_t (*hash)(const char *)); bool gadget_ok(); const std::vector<uint8_t> *gadget_picture(uint64_t hash); bool gadget_uses(uint64_t hash), gadget_pack(uint64_t hash, const uint8_t *d, size_t n, std::vector<uint8_t> *to); // gadget.cpp, the export in gear.cpp
 void world_script(void *L, int (*call)(void *, int, int, int)), world_early(void *L, int (*call)(void *, int, int, int));
 WorldState world_state();
 void world_gesture(int i), world_gesture_stop(), world_wheel(); // i: see gesture.cpp

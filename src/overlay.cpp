@@ -1404,6 +1404,13 @@ static void draw_world(bool &save)
         why(true); part_end();
     }
     if (part("Completed side ops", "Reset a side op to do it again as if you had never completed it. The game keeps what you got for it.")) { draw_side_ops(); part_end(); }
+    if (part("Gadgets", "Gadgets of Metal Gear Online. You already have them: choose them as support weapons before a mission, or have them dropped with supplies. These buttons drop some in front of you.")) {
+        const bool can = gadget_ok() && world_state().how == WORLD_OK; ImGui::BeginDisabled(!can);
+        if (ImGui::Button("E. Locator")) gadget_give(0); tip("Throw it. For 8 seconds it marks every enemy that stays within 10 meters of it.");
+        ImGui::SameLine(0, 12 * s_scale); if (ImGui::Button("Fulton trap")) gadget_give(1); tip("Place it. The first enemy who comes within 3.5 meters is taken by Fulton. One who sleeps is taken once he wakes up.");
+        ImGui::SameLine(0, 12 * s_scale); if (ImGui::Button("Plushie")) gadget_give(2); tip("Place it. Enemies who see it walk up to it and can't take their eyes off it for 20 to 30 seconds. Then they shoot it.");
+        ImGui::EndDisabled(); if (!can) ImGui::Spacing(), note(gadget_ok() ? "They can be dropped while you play a mission." : "Not available with this version of the game."); part_end();
+    }
     (void)save;
 }
 static void draw_weapons(bool &save)

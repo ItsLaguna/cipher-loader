@@ -86,6 +86,15 @@ static uint8_t *mgo_find(uint64_t hash, size_t *size, bool pictures)
     } while (!r && FindNextFileW(f, &fd));
     FindClose(f); return r;
 }
+int mgo_kind(uint64_t like, bool (*use)(const uint8_t *, size_t)) // all files of the same kind, whatever their names are, until one is right. The kind is at the top of the hash. Returns how many there were, below 0 if none was
+{
+    const std::wstring dir = g_home.substr(0, g_home.find_last_of(L'\\')) + L"\\mgo\\"; WIN32_FIND_DATAW fd; HANDLE f = FindFirstFileW((dir + L"*.dat").c_str(), &fd); if (f == INVALID_HANDLE_VALUE) return -1; int n = 0; bool ok = false;
+    do {
+        Dat d; if (!wcsncmp(fd.cFileName, L"texture", 7) || !dat_open(d, dir + fd.cFileName)) continue;
+        for (uint64_t e : d.list) { if ((uint32_t)e >> 19 != (uint32_t)(like >> 51)) continue; uint64_t h = 0; size_t z = 0; uint8_t *p = dat_read(d, e, 0x10000000, &h, &z); if (!p) continue; n++; ok = h >> 51 == like >> 51 && use(p, z); free(p); if (ok) break; }
+    } while (!ok && FindNextFileW(f, &fd));
+    FindClose(f); return ok ? n : -1 - n;
+}
 uint8_t *mgo_read(uint64_t hash, size_t *size) { return mgo_find(hash, size, false); }
 uint8_t *mgo_big(uint64_t hash, size_t *size) { return mgo_find(hash, size, true); } // from the archives with textures
 

@@ -63,7 +63,7 @@ static Stream *new_stream(uint8_t *data, uint64_t size) {
 typedef uint8_t (*FindFn)(uint64_t, void *, uint64_t *, uint64_t *, void *, void **, uint32_t);
 static FindFn s_find; static __thread DWORD s_reading; // this thread, while it is in game_read
 static INIT_ONCE s_once = INIT_ONCE_STATIC_INIT;
-static BOOL CALLBACK setup(PINIT_ONCE, void *, void **) { mods_start(s_game_hash); gesture_start(s_game_hash); voice_start(s_game_hash); radio_start(s_game_hash); head_files(s_game_hash); chat_start(s_game_hash); extra_start(s_game_hash); surface_start(s_game_hash); swatch_start(s_game_hash); gear_start(s_game_hash); return TRUE; } // at the first file request, when the game's functions can be used
+static BOOL CALLBACK setup(PINIT_ONCE, void *, void **) { mods_start(s_game_hash); gesture_start(s_game_hash); voice_start(s_game_hash); radio_start(s_game_hash); head_files(s_game_hash); chat_start(s_game_hash); gadget_files(s_game_hash); extra_start(s_game_hash); surface_start(s_game_hash); swatch_start(s_game_hash); gear_start(s_game_hash); return TRUE; } // at the first file request, when the game's functions can be used
 static bool gear_body_size(uint64_t h, size_t *n) { const auto *v = gear_body_pack(h); if (v) *n = v->size(); return v; }
 static uint8_t h_first(uint64_t h, void *name, uint64_t *off, uint64_t *size, void *mount, void **st)
 {
@@ -77,7 +77,7 @@ static uint8_t h_first(uint64_t h, void *name, uint64_t *off, uint64_t *size, vo
     if (r >= 0 && !st) { if (off) *off = 0; if (size) *size = x->file(r).size; return 1; } // only asked if it exists
     if (size_t n = 0; r < 0 && !st && (gesture_pack(h, &n) || voice_pack(h, &n) || extra_pack(h, &n) || gear_body_size(h, &n))) { if (off) *off = 0; if (size) *size = n; return 1; }
     if (r < 0 && !st && radio_file(h, nullptr)) { if (off) *off = 0; if (size) *size = radio_size(); return 1; }
-    if (r < 0) if (std::vector<uint8_t> own; const auto *v = chat_picture(h) ? chat_picture(h) : gear_picture(h, &own) || (st && s_reading != GetCurrentThreadId() && surface_file(h, &own)) ? &own : nullptr) {
+    if (r < 0) if (std::vector<uint8_t> own; const auto *v = chat_picture(h) ? chat_picture(h) : gadget_picture(h) ? gadget_picture(h) : gear_picture(h, &own) || (st && s_reading != GetCurrentThreadId() && surface_file(h, &own)) ? &own : nullptr) {
         if (off) *off = 0; if (size) *size = v->size(); if (!st) return 1;
         if (uint8_t *b = (uint8_t *)malloc(v->size())) { memcpy(b, v->data(), v->size()); if (Stream *s = new_stream(b, v->size())) { *st = s; return 1; } free(b); }
     }
@@ -163,6 +163,7 @@ static int32_t *h_open(Request *q, int32_t *res, void *path, void *params, uint3
         if (q->type != 2) put("! gear: %016llx was opened in another way (%d)", h, (int)q->type);
         else if (size_t n = 0; uint8_t *orig = read_original(q->stream, &n)) { if (gear_pack(h, orig, n, &v)) if (uint8_t *b = (uint8_t *)malloc(v.size())) { memcpy(b, v.data(), v.size()); if (Stream *s = new_stream(b, v.size())) { s_release(q->stream); q->stream = s; put("gear: the game loads %016llx (%u bytes)", h, (unsigned)v.size()); } else free(b); } free(orig); }
     }
+    if (std::vector<uint8_t> v; h && *r >= 0 && q->type == 2 && gadget_uses(h)) if (size_t n = 0; uint8_t *orig = read_original(q->stream, &n)) { if (gadget_pack(h, orig, n, &v)) if (uint8_t *b = (uint8_t *)malloc(v.size())) { memcpy(b, v.data(), v.size()); if (Stream *s = new_stream(b, v.size())) { s_release(q->stream); q->stream = s; put("gadgets: the game loads %016llx (%u bytes)", h, (unsigned)v.size()); } else free(b); } free(orig); }
     if (h && *r >= 0 && q->type == 2 && look_uses(h)) add_points(q, h);
     if (h && *r >= 0 && q->type == 2 && head_uses(h)) if (size_t n = 0; uint8_t *orig = read_original(q->stream, &n)) { if (uint8_t *b = head_add(orig, &n)) { if (Stream *s = new_stream(b, n)) { s_release(q->stream); q->stream = s; } else free(b); } free(orig); }
     return r;
@@ -194,13 +195,13 @@ static void start()
     uint8_t *base = (uint8_t *)GetModuleHandleW(0);
     put("# Cipher " CIPHER_VERSION ", exe stamp %08lx", ((IMAGE_NT_HEADERS64 *)(base + ((IMAGE_DOS_HEADER *)base)->e_lfanew))->FileHeader.TimeDateStamp);
     away_start(base, exe.substr(0, cut)); freeze_start(hook); Found fd; s_tls = TlsAlloc();
-    if (!scan_game(base, &fd) || s_tls == TLS_OUT_OF_INDEXES || !(g_tramp = (uint8_t *)VirtualAlloc(0, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE))) {
+    if (!scan_game(base, &fd) || s_tls == TLS_OUT_OF_INDEXES || !(g_tramp = (uint8_t *)VirtualAlloc(0, 16384, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE))) {
         put("# FAILED: this exe does not match (%d %d %d %d), nothing was changed", fd.nfind, fd.nhash, fd.nrelease, fd.nopen); return;
     }
     s_find = (FindFn)fd.find; s_game_hash = (HashFn)fd.hash; s_release = (ReleaseFn)fd.release;
     o_first = (FirstFn)copy_start(fd.first, 14); o_open = (OpenFn)copy_start(fd.open, 18);
     int a = hook(fd.first, (void *)h_first), b = a && hook(fd.open, (void *)h_open); put(a && b ? "# ready" : "# FAILED: could not hook (%d %d)", a, b);
-    crash_start(base); live_start(base); player_start(base); world_start(base); menu_start(base); scope_start(base, hook_both); marks_start(base, hook_both); head_start(base, hook_both); effect_start(base, hook_both); pose_start(base, hook_both); blend_start(base, hook_both); arms_start(base, hook_both); wear_rules(base, hook_both); line_start(base, hook_both); gear_hook(base, hook_both); look_hook(base, hook_both); if (g_look_ok) knock_start(base, hook_both); lips_start(base, hook_both); overlay_start(base);
+    crash_start(base); live_start(base); player_start(base); world_start(base); menu_start(base); scope_start(base, hook_both); marks_start(base, hook_both); head_start(base, hook_both); effect_start(base, hook_both); pose_start(base, hook_both); blend_start(base, hook_both); arms_start(base, hook_both); gadget_start(base, hook_both); stealth_start(base, hook_both); wear_rules(base, hook_both); line_start(base, hook_both); gear_hook(base, hook_both); look_hook(base, hook_both); if (g_look_ok) knock_start(base, hook_both); lips_start(base, hook_both); overlay_start(base);
 }
 
 // ---- passing the real msacm32 functions through ----

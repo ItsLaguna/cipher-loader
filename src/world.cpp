@@ -286,16 +286,18 @@ void world_early(void *L, int (*call)(void *, int, int, int))
     }
     InterlockedExchange(&busy, 0);
 }
+static int (*s_call)(void *, int, int, int); static bool run_more(void *L, const std::string &src, std::string *out) { return run(L, s_call, src, out); }
 void world_script(void *L, int (*call)(void *, int, int, int)) // before one of the game's scripts, on their thread
 {
     static DWORD last, held[2], shown[2]; static void *game; static int seen[2] = { -1, -1 }, bad, mission, tries; static bool was_ready, soon; static DWORD avatar_at; static int avatar_n; static DWORD speed_at, ready_at;
     if (!g_world_ok) return;
     DWORD now = GetTickCount(); bool hide[2] = { g_set.hide_hip, g_set.hide_back }; void *G = *(void **)((uint8_t *)L + 0x20); if ((!soon && now - last < (g_set.avatar > 0 && s_state.how == WORLD_WAIT ? 10 : hide[0] || hide[1] || g_dress ? 30 : 100)) || (game && G != game)) return;
     static int s_packs; const int from = gesture_state(), want_pack = from == GESTURES_MGO; // in every mission, so they are there when the wheel is turned on. // Infinite Heaven's are loaded by itself
+    if (game && G == game) { s_call = call; bool play; { std::lock_guard<std::mutex> lk(s_mtx); play = s_state.how == WORLD_OK && now - s_state.at < 3000; } gadget_script(run_more, L, play); }
     static bool hud_was; const bool hud = g_cam_on && g_set.cam_clean; std::string w; char b[160]; WorldState st; bool asked_play = false; bool asked_time = false, asked_weather = false, asked_speed = false;
     {
         std::lock_guard<std::mutex> lk(s_mtx); st = s_state; bool looked = now - s_looked < 1000;
-        if (!looked && hud == hud_was && s_want.time < 0 && s_want.weather < 0 && !s_want.new_weather && s_want.speed < 0 && !s_want.new_speed && !g_set.avatar && s_play < 0 && !s_stop && s_radio.empty() && now - s_wheel >= 1000 && s_packs == want_pack && !hide[0] && !hide[1] && seen[0] != 0 && seen[1] != 0 && !gear_used() && !(gear_can_edit() && mgo_there())) return; // nothing to do
+        if (!looked && hud == hud_was && s_want.time < 0 && s_want.weather < 0 && !s_want.new_weather && s_want.speed < 0 && !s_want.new_speed && !g_set.avatar && s_play < 0 && !s_stop && s_radio.empty() && now - s_wheel >= 1000 && s_packs == want_pack && !hide[0] && !hide[1] && seen[0] != 0 && seen[1] != 0 && !gear_used() && !gadget_ok() && !(gear_can_edit() && mgo_there())) return; // nothing to do
         last = now; soon = false; if (now - st.at > 1000) st.how = WORLD_WAIT; bool ready = st.how == WORLD_OK || st.how == WORLD_ACC, back = ready && !was_ready; if (st.mission != mission) { back = ready; mission = st.mission; avatar_n = 0; } was_ready = ready; if (back || !ready) ready_at = now; // back: just loaded, so everything has to be said again
         if (ready) {
             if (s_want.time >= 0) { snprintf(b, sizeof b, "time=%d,", s_want.time); w += b; s_want.time = -1; asked_time = true; }
